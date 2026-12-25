@@ -1,5 +1,5 @@
 import { changeSp, createContext, gainEnergy, onAttackCompleted, resync, tickBreakControl, tickDot, tickHot } from './combat.ts';
-import { alive, blocked, emit, foes, isOffField, push, stats, touch, type Battle, type ResolvedOptions } from './internal.ts';
+import { alive, blocked, cannotAct, emit, foes, isOffField, push, stats, touch, type Battle, type ResolvedOptions } from './internal.ts';
 import type { ActionCommand, Ability, Ctx, Rules, UnitDef } from './kit.ts';
 import { makeRng } from './rng.ts';
 import type { StatusInstance } from './status.ts';
@@ -429,7 +429,7 @@ function chooseNext(b: Battle): void {
   resync(b);
   let best = -1;
   for (let i = 0; i < b.defs.length; i++) {
-    if (!alive(b, i)) continue;
+    if (!alive(b, i) || cannotAct(b, i)) continue;
     if (best < 0) {
       best = i;
       continue;

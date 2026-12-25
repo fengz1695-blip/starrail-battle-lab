@@ -1,5 +1,5 @@
 import { computeDamage, NOT_BROKEN_MULTIPLIER } from './damage.ts';
-import { alive, core, emit, foes, friends, push, stats, syncAll, syncSpeed, touch, type Battle } from './internal.ts';
+import { alive, cannotAct, core, emit, foes, friends, push, stats, syncAll, syncSpeed, touch, type Battle } from './internal.ts';
 import type { Ctx } from './kit.ts';
 import { nextRandom } from './rng.ts';
 import { combineReduction, scaleStats } from './stats.ts';
@@ -155,7 +155,7 @@ export function heal(b: Battle, src: number, target: number, scaling: Scaling, f
  */
 export function advanceUnit(b: Battle, i: number, fraction: number): void {
   const u = b.st.units[i];
-  if (!u.deployed || !u.alive || fraction <= 0) return;
+  if (!u.deployed || !u.alive || fraction <= 0 || cannotAct(b, i)) return;
   if (i === b.st.current) {
     u.nextAdvance = Math.min(1, u.nextAdvance + fraction);
     return;
@@ -183,7 +183,7 @@ export function delayUnit(b: Battle, i: number, fraction: number): void {
 /** Grant an extra turn: the unit acts right after the turn in progress, without moving anyone else. */
 export function grantExtraTurn(b: Battle, i: number): void {
   const u = b.st.units[i];
-  if (!u.alive) return;
+  if (!u.alive || cannotAct(b, i)) return;
   u.extraNext = true;
   if (i !== b.st.current) u.av = 0;
 }

@@ -1178,7 +1178,7 @@ function BattleView({
   if (!frame) return null;
   // Inactive countdown summons (Robin/Firefly/Lingsha) sit at AV ∞ until their kit activates them.
   const activeSummon = (u: UnitSnap): boolean => !u.summon || Number.isFinite(u.av);
-  const deployed = frame.units.filter((u) => u.deployed && u.alive && activeSummon(u));
+  const deployed = frame.units.filter((u) => u.deployed && u.alive && activeSummon(u) && !u.statuses.some((s) => s.id === 'robin:concerto'));
   const actorUnit = frame.actor !== undefined ? deployed.find((u) => u.index === frame.actor) : undefined;
   const orderUnits = [
     ...(actorUnit ? [actorUnit] : []),

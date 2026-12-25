@@ -2495,6 +2495,7 @@ export function robinKit(char: CharacterData): Kit {
     sp: 0,
     use: (ctx, self) => {
       const state = modState<RobinState>(ctx, self, id);
+      if (state.concerto) return; // already in Concerto: cannot act or re-enter until the countdown ends
       const l = lv(ctx, self, 'ult');
       state.concerto = true;
       state.e6Used = 0;
@@ -2515,8 +2516,9 @@ export function robinKit(char: CharacterData): Kit {
       }
       // Every ally except Robin takes their turn immediately.
       for (const ally of ctx.alliesOf(self)) if (ally !== self) ctx.advance(ally, 1);
-      // Robin leaves the action order until the countdown ends.
+      // Robin leaves the action order and cannot take turns / extra turns until the countdown ends.
       ctx.unit(self).av = Number.POSITIVE_INFINITY;
+      ctx.unit(self).extraNext = false;
       const cd = summonOf(ctx, self);
       if (cd >= 0) {
         const cdState = modState<{ active: boolean }>(ctx, cd, ROBIN_COUNTDOWN_ID);
@@ -2548,7 +2550,7 @@ export function robinKit(char: CharacterData): Kit {
       const enemies = ctx.enemiesOf(self);
       return [...enemies.map((t) => ({ ability: 'basic', targets: [t] })), ...enemies.map((t) => ({ ability: 'skill', targets: [t] }))];
     },
-    ultOptions: () => [{ ability: 'ult', targets: [] }],
+    ultOptions: (ctx, self) => (modState<RobinState>(ctx, self, id).concerto ? [] : [{ ability: 'ult', targets: [] }]),
     decide: (ctx, self) => {
       const enemies = ctx.enemiesOf(self);
       if (enemies.length === 0) return { ability: 'basic', targets: [] };
@@ -2556,6 +2558,7 @@ export function robinKit(char: CharacterData): Kit {
       if (state.skillLeft <= 0 && ctx.st.sp >= 1) return { ability: 'skill', targets: [enemies[0]] };
       return { ability: 'basic', targets: [enemies[0]] };
     },
+    cannotAct: (ctx, self) => modState<RobinState>(ctx, self, id).concerto,
     immune: (ctx, self, spec) => spec.kind === 'control' && ctx.status(self, 'robin:concerto') !== undefined,
     on: (event, ctx, self) => {
       const state = modState<RobinState>(ctx, self, id);

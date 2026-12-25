@@ -93,6 +93,14 @@ export function isOffField(b: Battle, i: number): boolean {
   return false;
 }
 
+/** True while any module of `i` forbids taking turns / extra turns / action advances (Robin in Concerto). */
+export function cannotAct(b: Battle, i: number): boolean {
+  const list = b.mods[i];
+  if (!list) return false;
+  for (let k = 0; k < list.length; k++) if (list[k].cannotAct?.(b.ctx, i)) return true;
+  return false;
+}
+
 /** Living units on the other side of `i`. */
 export function foes(b: Battle, i: number): number[] {
   const out: number[] = [];

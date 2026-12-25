@@ -86,6 +86,11 @@ export interface Module {
    */
   offField?: (ctx: Ctx, self: number) => boolean;
   /**
+   * Return true while the unit cannot take a turn or receive extra turns / action advances
+   * (e.g. Robin during Concerto). The unit stays targetable and on the field.
+   */
+  cannotAct?: (ctx: Ctx, self: number) => boolean;
+  /**
    * Return true when `self`'s attack on `target` should treat `element` as a weakness for Toughness
    * reduction (e.g. March 7th (Hunt) can break enemies weak to her 師父's element).
    */

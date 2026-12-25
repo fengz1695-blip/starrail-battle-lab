@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { advance, autoDriver, type Driver } from '../../engine/src/index.ts';
+import { advance, autoDriver, legalUlts, type Driver } from '../../engine/src/index.ts';
 import { createSimulation, type EnemyConfig, type SimConfig } from './index.ts';
 
 const logText = (b: { st: { log: { text: string }[] } }): string => b.st.log.map((e) => e.text).join('\n');
@@ -277,6 +277,37 @@ describe('Robin kit (Concerto, countdown, additional damage, team CD)', () => {
     expect(b.ctx.status(1, 'robin:concertoAtk')).toBeUndefined();
     expect(b.st.units[cdIdx].av).toBe(Number.POSITIVE_INFINITY);
     expect(b.ctx.stats(cdIdx).SPD!).toBe(0);
+  });
+
+  it('cannot take turns, be advanced, receive extra turns, or re-enter Ultimate during Concerto; acts immediately after countdown exit', () => {
+    const b = robinTeam();
+    b.st.units[0].energy = 160;
+    advance(b, { ults: () => [{ ability: 'ult', targets: [], unit: 0 }], action: () => { throw new Error('x'); } });
+    expect(b.ctx.status(0, 'robin:concerto')).toBeTruthy();
+    expect(b.st.units[0].av).toBe(Number.POSITIVE_INFINITY);
+    expect(b.st.units[0].extraNext).toBe(false);
+    // While in Concerto, Robin cannot cast her Ultimate again.
+    b.st.units[0].energy = 160;
+    expect(legalUlts(b).some((u) => u.unit === 0)).toBe(false);
+    const cd = b.defs.findIndex((d) => d.summon && d.master === 0);
+    const cdAv = b.st.units[cd].av;
+    b.defs[0].kit.abilities.ult.use(b.ctx, 0, []);
+    expect(b.st.units[cd].av).toBeCloseTo(cdAv, 9);
+    // Action advances and extra turns from other sources do nothing while in Concerto.
+    b.ctx.advance(0, 1);
+    b.ctx.extraTurn(0);
+    expect(b.st.units[0].av).toBe(Number.POSITIVE_INFINITY);
+    expect(b.st.units[0].extraNext).toBe(false);
+    // Countdown ends Concerto, then Robin acts immediately.
+    let acted = false;
+    for (let n = 0; n < 20 && !acted; n++) {
+      const r = advance(b, autoDriver({ ults: 'never' }));
+      if (r.kind === 'action' && r.unit === 0) {
+        acted = true;
+        expect(b.ctx.status(0, 'robin:concerto')).toBeUndefined();
+      }
+    }
+    expect(acted).toBe(true);
   });
 
   it('skill lasts 3 Robin turns; E1/E2 add RES PEN 24% and SPD 16% while in Concerto', () => {
