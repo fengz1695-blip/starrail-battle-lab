@@ -2,6 +2,7 @@ import type { Battle, BattleOptions, Module, Rules, Stats, UnitDef } from '../..
 import { addStats, createBattle } from '../../engine/src/index.ts';
 import { getCharacter, getLightCone, relicPieceStats, relicSetCounts, relicSetStats, relicStats, skillLevel, type RelicLoadout } from '../../data/src/index.ts';
 import { fireflyCountdownDef, lightningLordDef, lingshaFuyuanDef, robinCountdownDef, topazNumbyDef, JY_TALENT_LL_ID } from './characters.ts';
+import { danhengPermansorSpiritDef } from './danhengPermansor.ts';
 import { modState, sv } from './helpers.ts';
 import { buildEnemyUnit, type EnemyBuildOptions } from './enemies.ts';
 import { lightConeModules, lightConeStaticStats, relicModules } from './equipment.ts';
@@ -607,6 +608,10 @@ export function buildTeamDefs(config: SimConfig): UnitDef[] {
     if (cfg.characterId === '1222') {
       const char = getCharacter('1222')!;
       defs.push(lingshaFuyuanDef(i, 80, char));
+    }
+    if (cfg.characterId === '1414') {
+      const char = getCharacter('1414')!;
+      defs.push(danhengPermansorSpiritDef(i, 80, char));
     }
   }
 
