@@ -508,6 +508,32 @@ function teamAuraModules(team: AllyBuildConfig[]): Module[] {
       },
     });
   }
+  // --- Busitu (1504) A6 頭狼: while alive, OTHER allies' CRIT DMG +40%, and their follow-up attacks' CRIT DMG +80% more ---
+  if (ids.has('1504')) {
+    out.push({
+      id: 'aura:1504a6',
+      name: '不死途·頭狼',
+      stats: (ctx, self) => {
+        if (ctx.def(self).kit.id === 'char:1504' || ctx.def(self).summon || !ctx.alive(self)) return undefined;
+        for (let i = 0; i < ctx.count(); i++) {
+          const d = ctx.def(i);
+          if (d.kit.id === 'char:1504' && ctx.alive(i)) return { CD: 0.4 };
+        }
+        return undefined;
+      },
+      modifyHit: (ctx, self, mods, _target, hit) => {
+        if (ctx.def(self).kit.id === 'char:1504') return;
+        if (hit.kind !== 'fua' && !hit.tags?.includes('fua')) return;
+        for (let i = 0; i < ctx.count(); i++) {
+          const d = ctx.def(i);
+          if (d.kit.id === 'char:1504' && ctx.alive(i)) {
+            mods.critDmg += 0.8;
+            return;
+          }
+        }
+      },
+    });
+  }
   // --- Anaxa (1405) A4 必要的留白: 2+ Erudition (or Anaxa E6) → all OTHER allies deal +50% DMG (Anaxa's own share is in his kit) ---
   if (ids.has('1405')) {
     const eruditionTeammates = new Set(team.map((a) => a.characterId).filter((cid) => getCharacter(cid)?.path === 'Erudition'));
