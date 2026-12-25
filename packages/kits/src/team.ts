@@ -329,6 +329,35 @@ function teamAuraModules(team: AllyBuildConfig[]): Module[] {
       },
     });
   }
+  // --- The Herta (1401): A4 視界外來信 (2+ Erudition → all allies CD +80%), E4 第十六把鑰匙 (Erudition SPD +12%) ---
+  if (ids.has('1401')) {
+    const eruditionIds = new Set(team.map((a) => a.characterId).filter((cid) => getCharacter(cid)?.path === 'Erudition'));
+    if (eruditionIds.size >= 2) {
+      out.push({
+        id: 'aura:1401a4',
+        name: '大黑塔·視界外來信',
+        stats: (ctx) => {
+          for (let i = 0; i < ctx.count(); i++) if (ctx.def(i).kit.id === 'char:1401' && ctx.alive(i)) return { CD: 0.8 };
+          return undefined;
+        },
+      });
+    }
+    if (team.some((a) => a.characterId === '1401' && (a.eidolon ?? 0) >= 4)) {
+      out.push({
+        id: 'aura:1401e4',
+        name: '大黑塔·第十六把鑰匙',
+        stats: (ctx, self) => {
+          const selfId = ctx.def(self).key.split(':')[0];
+          if (getCharacter(selfId)?.path !== 'Erudition' || ctx.def(self).summon) return undefined;
+          for (let i = 0; i < ctx.count(); i++) {
+            const d = ctx.def(i);
+            if (d.kit.id === 'char:1401' && ctx.alive(i) && (d.eidolon ?? 0) >= 4) return { SPD_P: 0.12 };
+          }
+          return undefined;
+        },
+      });
+    }
+  }
   // --- Huohuo (1217) E1: while 禳命 is active, all allies gain +12% SPD ---
   if (ids.has('1217')) {
     out.push({
