@@ -7,17 +7,50 @@
  */
 import type { Ctx, Module, Stats } from '../../engine/src/index.ts';
 import { getCharacter, relicSetCounts, type RelicLoadout } from '../../data/src/index.ts';
+import { hasWeakness, modState } from './helpers.ts';
 
 function has2Planar(loadout: RelicLoadout, setId: string): boolean {
   return (relicSetCounts(loadout).planar[setId] ?? 0) >= 2;
 }
 
-function hasOwnSummon(ctx: Ctx, self: number): boolean {
+/** Countdown timers are not real summons/memosprites; Lingsha's 浮元 only counts while it has actions left. */
+function isActiveSummon(ctx: Ctx, i: number): boolean {
+  const def = ctx.def(i);
+  if (!def.summon || !ctx.alive(i)) return false;
+  const kitId = def.kit.id;
+  if (kitId === 'robin-countdown' || kitId === 'ff-countdown') return false;
+  if (kitId === 'lingsha-fuyuan') return (modState<{ actions?: number }>(ctx, i, kitId).actions ?? 0) > 0;
+  return true;
+}
+
+export function hasOwnSummon(ctx: Ctx, self: number): boolean {
   for (let i = 0; i < ctx.count(); i++) {
     const def = ctx.def(i);
-    if (def.summon && def.master === self) return true;
+    if (def.summon && def.master === self && isActiveSummon(ctx, i)) return true;
   }
   return false;
+}
+
+function isOffField(ctx: Ctx, i: number): boolean {
+  const def = ctx.def(i);
+  if (def.kit.offField?.(ctx, i)) return true;
+  for (const m of def.modules ?? []) if (m.offField?.(ctx, i)) return true;
+  return false;
+}
+
+/** Number of active allied targets on the field (characters + active real summons/memosprites). */
+function fieldAllyTargets(ctx: Ctx): number {
+  let n = 0;
+  for (let i = 0; i < ctx.count(); i++) {
+    const def = ctx.def(i);
+    if (def.side !== 'ally' || !ctx.alive(i)) continue;
+    if (def.summon) {
+      if (isActiveSummon(ctx, i)) n++;
+      continue;
+    }
+    if (!isOffField(ctx, i)) n++;
+  }
+  return n;
 }
 
 function samePathTeammates(ctx: Ctx, self: number): number {
@@ -32,6 +65,16 @@ function samePathTeammates(ctx: Ctx, self: number): number {
 }
 
 /** Set or refresh a self-buff status whose stats are recomputed from current thresholds. */
+function sameStats(a: Stats | undefined, b: Stats): boolean {
+  const keys = new Set([...Object.keys(a ?? {}), ...Object.keys(b)]);
+  for (const k of keys) {
+    const x = (a as Record<string, number | undefined> | undefined)?.[k] ?? 0;
+    const y = (b as Record<string, number | undefined>)[k] ?? 0;
+    if (Math.abs(x - y) > 1e-12) return false;
+  }
+  return true;
+}
+
 function syncSelfStatus(ctx: Ctx, self: number, id: string, name: string, stats: Stats): void {
   const existing = ctx.status(self, id);
   const any = Object.values(stats).some((v) => (v ?? 0) !== 0);
@@ -40,10 +83,30 @@ function syncSelfStatus(ctx: Ctx, self: number, id: string, name: string, stats:
     return;
   }
   if (existing) {
+    if (sameStats(existing.stats, stats)) return;
     existing.stats = stats;
     ctx.touch(self);
   } else {
     ctx.apply(self, { id, name, kind: 'buff', stats }, self);
+  }
+}
+
+/** Sync a status on every ally of `self` (used by party-wide threshold buffs). */
+function syncPartyStatus(ctx: Ctx, self: number, id: string, name: string, stats: Stats, active: boolean): void {
+  for (const a of ctx.alliesOf(self)) {
+    if (!ctx.alive(a)) continue;
+    const existing = ctx.status(a, id);
+    if (!active) {
+      if (existing) ctx.removeStatus(a, id);
+      continue;
+    }
+    if (existing) {
+      if (sameStats(existing.stats, stats)) continue;
+      existing.stats = { ...stats };
+      ctx.touch(a);
+    } else {
+      ctx.apply(a, { id, name, kind: 'buff', stats: { ...stats } }, self);
+    }
   }
 }
 
@@ -61,12 +124,44 @@ export function planarConditionalModules(loadout: RelicLoadout): Module[] {
     if (has2Planar(loadout, setId)) mods.push(module);
   };
 
+  // 301 Space Sealing Station: data gives ATK +12%; SPD ≥ 120 → ATK +12% more.
+  add('301', {
+    id: 'set:301:2',
+    name: '太空封印站 2件套',
+    on: (event, ctx, self) => {
+      if (event.type !== 'battleStart' && event.type !== 'turnStart' && event.type !== 'statusApplied' && event.type !== 'abilityEnd') return;
+      syncSelfStatus(ctx, self, 'set:301:atk', '太空封印站', { ATK_P: (ctx.stats(self).SPD ?? 0) >= 120 ? 0.12 : 0 });
+    },
+  });
+
+  // 302 Fleet of the Ageless: data gives HP +12%; SPD ≥ 120 → all allies ATK +8%.
+  add('302', {
+    id: 'set:302:2',
+    name: '不老者的仙舟 2件套',
+    on: (event, ctx, self) => {
+      if (event.type !== 'battleStart' && event.type !== 'turnStart' && event.type !== 'statusApplied' && event.type !== 'abilityEnd') return;
+      const active = (ctx.stats(self).SPD ?? 0) >= 120;
+      syncPartyStatus(ctx, self, 'set:302:atk', '仙舟', { ATK_P: 0.08 }, active);
+    },
+  });
+
+  // 310 Broken Keel: data gives RES +10%; RES ≥ 30% → all allies CRIT DMG +10%.
+  add('310', {
+    id: 'set:310:2',
+    name: '折斷的龍骨 2件套',
+    on: (event, ctx, self) => {
+      if (event.type !== 'battleStart' && event.type !== 'turnStart' && event.type !== 'statusApplied' && event.type !== 'abilityEnd') return;
+      const active = (ctx.stats(self).RES ?? 0) >= 0.3 - 1e-9;
+      syncPartyStatus(ctx, self, 'set:310:cd', '龍骨', { CD: 0.1 }, active);
+    },
+  });
+
   // 303 Pan-Galactic Commercial Enterprise: the data gives EHR +10%; ATK +25% of current EHR, capped at +25%.
   add('303', {
     id: 'set:303:2',
     name: '泛銀河商業公司 2件套',
     on: (event, ctx, self) => {
-      if (event.type !== 'battleStart' && event.type !== 'turnStart') return;
+      if (event.type !== 'battleStart' && event.type !== 'turnStart' && event.type !== 'statusApplied' && event.type !== 'abilityEnd') return;
       const ehr = ctx.stats(self).EHR ?? 0;
       syncSelfStatus(ctx, self, 'set:303:atk', '泛銀河商業公司', { ATK_P: Math.min(0.25, ehr * 0.25) });
     },
@@ -77,7 +172,7 @@ export function planarConditionalModules(loadout: RelicLoadout): Module[] {
     id: 'set:304:2',
     name: '築城者的貝洛伯格 2件套',
     on: (event, ctx, self) => {
-      if (event.type !== 'battleStart' && event.type !== 'turnStart') return;
+      if (event.type !== 'battleStart' && event.type !== 'turnStart' && event.type !== 'statusApplied' && event.type !== 'abilityEnd') return;
       syncSelfStatus(ctx, self, 'set:304:def', '築城者的貝洛伯格', { DEF_P: (ctx.stats(self).EHR ?? 0) >= 0.5 ? 0.15 : 0 });
     },
   });
@@ -99,7 +194,7 @@ export function planarConditionalModules(loadout: RelicLoadout): Module[] {
     id: 'set:307:2',
     name: '盜賊公國塔利亞 2件套',
     on: (event, ctx, self) => {
-      if (event.type !== 'battleStart' && event.type !== 'turnStart') return;
+      if (event.type !== 'battleStart' && event.type !== 'turnStart' && event.type !== 'statusApplied' && event.type !== 'abilityEnd') return;
       syncSelfStatus(ctx, self, 'set:307:be', '盜賊公國塔利亞', { BE: (ctx.stats(self).SPD ?? 0) >= 145 ? 0.2 : 0 });
     },
   });
@@ -155,7 +250,7 @@ export function planarConditionalModules(loadout: RelicLoadout): Module[] {
       m.dmgBoost += 0.05 * (ctx.status(self, 'set:315:stack')?.stacks ?? 0);
     },
     on: (event, ctx, self) => {
-      if (event.type === 'afterAttack' && event.kind === 'fua' && event.unit === self) {
+      if (event.type === 'afterAttack' && event.kind === 'fua' && ctx.def(event.unit).side === 'ally') {
         const inst = ctx.apply(self, { id: 'set:315:stack', name: '功勳', kind: 'buff', maxStacks: 5 }, self);
         if (inst.stacks >= 5 && !ctx.status(self, 'set:315:cd')) ctx.apply(self, { id: 'set:315:cd', name: '都藍王朝', kind: 'buff', stats: { CD: 0.25 } }, self);
       }
@@ -163,13 +258,16 @@ export function planarConditionalModules(loadout: RelicLoadout): Module[] {
   });
 
   // 316 Arclight: hitting a Fire-weak enemy → Break Effect +40% for 1 turn.
+  // Applied in beforeAttack so the triggering hit's break / Super Break also benefits.
   add('316', {
     id: 'set:316:2',
     name: '劫火蓮燈鑄煉宮 2件套',
     on: (event, ctx, self) => {
-      if (event.type !== 'afterAttack' || event.unit !== self) return;
-      const fireWeak = event.targets.some((t) => ctx.alive(t) && ctx.isEnemy(t) && (ctx.def(t).enemy?.weaknesses.includes('Fire') ?? false));
-      if (fireWeak) ctx.apply(self, { id: 'set:316:be', name: '劫火蓮燈', kind: 'buff', stats: { BE: 0.4 }, turns: 1 }, self);
+      if (event.type !== 'beforeAttack' || event.unit !== self) return;
+      const fireWeak = event.targets.some((t) => ctx.alive(t) && ctx.isEnemy(t) && hasWeakness(ctx, t, 'Fire'));
+      if (fireWeak) {
+        ctx.apply(self, { id: 'set:316:be', name: '劫火蓮燈', kind: 'buff', stats: { BE: 0.4 }, turns: ctx.st.current === self ? 2 : 1 }, self);
+      }
     },
   });
 
@@ -187,14 +285,11 @@ export function planarConditionalModules(loadout: RelicLoadout): Module[] {
     },
   });
 
-  // 318 BananAmusement Park: CRIT DMG +16% from data; if the wearer has a summon on the field → CRIT DMG +32%.
+  // 318 BananAmusement Park: CRIT DMG +16% from data; while the wearer has an active summon on the field → CRIT DMG +32%.
   add('318', {
     id: 'set:318:2',
     name: '奇想蕉樂園 2件套',
-    on: (event, ctx, self) => {
-      if (event.type !== 'battleStart' && event.type !== 'turnStart') return;
-      syncSelfStatus(ctx, self, 'set:318:cd', '奇想蕉樂園', { CD: hasOwnSummon(ctx, self) ? 0.32 : 0 });
-    },
+    stats: (ctx, self) => ({ CD: hasOwnSummon(ctx, self) ? 0.32 : 0 }),
   });
 
   // 319 Bone Collection: HP (Max HP in battle) ≥ 5000 → CRIT DMG +28%.
@@ -202,7 +297,7 @@ export function planarConditionalModules(loadout: RelicLoadout): Module[] {
     id: 'set:319:2',
     name: '謐寧拾骨地 2件套',
     on: (event, ctx, self) => {
-      if (event.type !== 'battleStart' && event.type !== 'turnStart') return;
+      if (event.type !== 'battleStart' && event.type !== 'turnStart' && event.type !== 'statusApplied' && event.type !== 'abilityEnd') return;
       syncSelfStatus(ctx, self, 'set:319:cd', '謐寧拾骨地', { CD: (ctx.stats(self).HP ?? 0) >= 5000 ? 0.28 : 0 });
     },
   });
@@ -212,20 +307,20 @@ export function planarConditionalModules(loadout: RelicLoadout): Module[] {
     id: 'set:320:2',
     name: '淵思寂慮的巨樹 2件套',
     on: (event, ctx, self) => {
-      if (event.type !== 'battleStart' && event.type !== 'turnStart') return;
+      if (event.type !== 'battleStart' && event.type !== 'turnStart' && event.type !== 'statusApplied' && event.type !== 'abilityEnd') return;
       const spd = ctx.stats(self).SPD ?? 0;
       syncSelfStatus(ctx, self, 'set:320:ohb', '巨樹', { OHB: spd >= 180 ? 0.2 : spd >= 135 ? 0.12 : 0 });
     },
   });
 
-  // 321 Lush Dreamland: ally count ≠ 4 → DMG +9% (fewer) / +12% (more) per difference, max 4 / 3 stacks.
+  // 321 Lush Dreamland: on-field ally target count ≠ 4 → +12% per missing (max 3) / +9% per extra (max 4).
   add('321', {
     id: 'set:321:2',
     name: '妖精織夢的樂園 2件套',
-    modifyHit: (ctx, self, m) => {
-      const n = ctx.alliesOf(self).length;
-      if (n < 4) m.dmgBoost += 0.09 * Math.min(4, 4 - n);
-      else if (n > 4) m.dmgBoost += 0.12 * Math.min(3, n - 4);
+    modifyHit: (ctx, _self, m) => {
+      const n = fieldAllyTargets(ctx);
+      if (n < 4) m.dmgBoost += 0.12 * Math.min(3, 4 - n);
+      else if (n > 4) m.dmgBoost += 0.09 * Math.min(4, n - 4);
     },
   });
 
@@ -241,12 +336,13 @@ export function planarConditionalModules(loadout: RelicLoadout): Module[] {
     },
   });
 
-  // 323 Amphoreus: with the wearer's memosprite on the field, all allies' SPD +8% (non-stackable).
+  // 323 Amphoreus: while the wearer's memosprite is on the field, all allies' SPD +8% (non-stackable).
   add('323', {
     id: 'set:323:2',
     name: '永恆之地翁法羅斯 2件套',
     on: (event, ctx, self) => {
-      if (event.type === 'battleStart' && hasOwnSummon(ctx, self)) applyToAlliesOnce(ctx, self, 'set:323:spd', '翁法羅斯', { SPD_P: 0.08 });
+      if (event.type !== 'battleStart' && event.type !== 'turnStart' && event.type !== 'statusApplied' && event.type !== 'abilityEnd') return;
+      syncPartyStatus(ctx, self, 'set:323:spd', '翁法羅斯', { SPD_P: 0.08 }, hasOwnSummon(ctx, self));
     },
   });
 
@@ -272,12 +368,13 @@ export function planarConditionalModules(loadout: RelicLoadout): Module[] {
     },
   });
 
-  // 330 Arcadia: SPD > 145 → at battle start all allies' Break Effect +18% (non-stackable).
+  // 330 Arcadia: SPD > 145 → all allies' Break Effect +18% (non-stackable).
   add('330', {
     id: 'set:330:2',
     name: '亞空異容所 2件套',
     on: (event, ctx, self) => {
-      if (event.type === 'battleStart' && (ctx.stats(self).SPD ?? 0) > 145) applyToAlliesOnce(ctx, self, 'set:330:be', '亞空異容所', { BE: 0.18 });
+      if (event.type !== 'battleStart' && event.type !== 'turnStart' && event.type !== 'statusApplied' && event.type !== 'abilityEnd') return;
+      syncPartyStatus(ctx, self, 'set:330:be', '亞空異容所', { BE: 0.18 }, (ctx.stats(self).SPD ?? 0) > 145);
     },
   });
 
@@ -343,7 +440,7 @@ export function relicThresholdChecks(loadout: RelicLoadout, stats: Stats, info: 
   if (has2Planar(loadout, '321')) {
     const n = info.allyCount;
     const diff = n !== 4;
-    check('321', '我方人數 ≠ 4 → 每差 1 位增傷 +9%（多於 4 人 +12%），上限 4／3 層', diff, `我方 ${n} 人 → ${diff ? `增傷 +${pct(n < 4 ? 0.09 * Math.min(4, 4 - n) : 0.12 * Math.min(3, n - 4))}` : '無加成'}`);
+    check('321', '在場我方目標 ≠ 4 → 每少 1 位增傷 +12%（上限 3 層）／每多 1 位 +9%（上限 4 層）', diff, `我方 ${n} 人 → ${diff ? `增傷 +${pct(n < 4 ? 0.12 * Math.min(3, 4 - n) : 0.09 * Math.min(4, n - 4))}` : '無加成'}`);
   }
   if (has2Planar(loadout, '322')) check('322', '攻擊 ≥ 2400／3600 → 持續傷害 +12%／+24%', atk >= 2400, `攻擊 ${atk.toFixed(0)}（${atk >= 3600 ? '+24%' : atk >= 2400 ? '+12%' : '未達標'}）`);
   if (has2Planar(loadout, '323')) check('323', '自身憶靈在場 → 全隊速度 +8%', info.hasSummon, info.hasSummon ? '有召喚物' : '無召喚物');

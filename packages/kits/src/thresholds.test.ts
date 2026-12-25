@@ -104,7 +104,7 @@ describe('threshold effects actually change battle numbers', () => {
     expect(dmgB - dmgA).toBeCloseTo(0.06, 6);
   });
 
-  it('321 Lush Dreamland: a 3-ally team gets +9% DMG', () => {
+  it('321 Lush Dreamland: a 3-ally team gets +12% DMG', () => {
     const mkCfg = (allyCount: number): SimConfig => ({
       team: Array.from({ length: allyCount }, (_, i) => ({
         characterId: '1102', technique: false,
@@ -116,7 +116,7 @@ describe('threshold effects actually change battle numbers', () => {
     const four = createSimulation(mkCfg(4), { log: false });
     const d3 = three.ctx.hit(0, 1, { element: 'Quantum', kind: 'basic', scaling: { ATK: 1 } })[0].breakdown.dmgBoost;
     const d4 = four.ctx.hit(0, 1, { element: 'Quantum', kind: 'basic', scaling: { ATK: 1 } })[0].breakdown.dmgBoost;
-    expect(d3 - d4).toBeCloseTo(0.09, 6);
+    expect(d3 - d4).toBeCloseTo(0.12, 6);
   });
 });
 

@@ -14,6 +14,7 @@ export function lightConeStaticStats(lc: LightConeData, superimposition = 1): St
   if (!lc.skill?.desc || !lc.skill.params) return {};
   const STAT_WORDS: [string, string][] = [
     ['受到的治療量', 'HEAL_RECEIVED'],
+    ['受到的傷害降低', 'DMG_REDUCTION'],
     ['能量恢復效率', 'ERR'],
     ['擊破特攻', 'BE'],
     ['效果命中', 'EHR'],
@@ -47,10 +48,11 @@ export function lightConeStaticStats(lc: LightConeData, superimposition = 1): St
     for (const [word, key] of STAT_WORDS) {
       if (!clause.startsWith(word)) continue;
       const rest = clause.slice(word.length);
-      if (!rest.startsWith('提高#')) break;
-      const m = rest.slice(3).match(/^(\d+)\[[if]\d?\]/);
+      const verb = rest.startsWith('提高#') ? '提高' : rest.startsWith('降低#') ? '降低' : null;
+      if (!verb) break;
+      const m = rest.slice(verb.length + 1).match(/^(\d+)\[[if]\d?\]/);
       if (!m) break;
-      const after = rest.slice(3 + m[0].length);
+      const after = rest.slice(verb.length + 1 + m[0].length);
       if (!/^(%|點|%)?$/.test(after)) break;
       const statKey = key === 'SPD' ? (flatSpeed ? 'SPD_F' : 'SPD_P') : key;
       const value = scalingParam(lc.skill.params, +m[1] - 1, superimposition);
@@ -100,7 +102,9 @@ export function lightConeModules(lc: LightConeData, superimposition: number): Mo
           name: lc.name,
           stats: (ctx, self) => ({ ATK_P: atkPer * Math.min(5, ctx.enemiesOf(self).length) }),
           on: (event, ctx, self) => {
-            if (event.type === 'break') ctx.apply(self, { id: 'lc:milkyway', name: '銀河鐵道之夜', kind: 'buff', stats: { DMG_P: dmgOnBreak }, turns: 1 }, self);
+            if (event.type === 'break') {
+              ctx.apply(self, { id: 'lc:milkyway', name: '銀河鐵道之夜', kind: 'buff', stats: { DMG_P: dmgOnBreak }, turns: ctx.st.current === self ? 2 : 1 }, self);
+            }
           },
         },
       ];
@@ -136,16 +140,18 @@ export function lightConeModules(lc: LightConeData, superimposition: number): Mo
       const err = sp(0);
       const dmg = sp(1);
       const turns = sp(2);
-      interface State { ults: number; pendingNext: boolean }
+      interface State { ults: number; pendingNext: boolean; enemyHit: boolean }
       return [
         {
           id: 'lc:23003',
           name: lc.name,
-          createState: (): State => ({ ults: 0, pendingNext: false }),
+          createState: (): State => ({ ults: 0, pendingNext: false, enemyHit: false }),
           stats: () => ({ ERR: err }),
           on: (event, ctx, self) => {
             const state = modState<State>(ctx, self, 'lc:23003');
-            if (event.type === 'ult' && event.unit === self) {
+            if (event.type === 'abilityStart' && event.unit === self) state.enemyHit = false;
+            if (event.type === 'afterHit' && event.source === self && ctx.isEnemy(event.target)) state.enemyHit = true;
+            if (event.type === 'abilityEnd' && event.unit === self && event.kind === 'ult' && !state.enemyHit) {
               state.ults += 1;
               if (state.ults % 2 === 0) ctx.changeSp(1);
             }
@@ -257,6 +263,96 @@ export function relicModules(loadout: RelicLoadout): Module[] {
       },
     });
   }
+  if ((counts.cavern['106'] ?? 0) >= 2) {
+    // 106 Guard of Wuthering Snow 2pc: DMG taken −8%; 4pc: at turn start while HP ≤ 50%, heal 8% max HP and recover 5 Energy.
+    const four = has4('106');
+    mods.push({
+      id: 'set:106',
+      name: '戍衛風雪的鐵衛',
+      stats: () => ({ DMG_REDUCTION: 0.08 }),
+      on: four
+        ? (event, ctx, self) => {
+            if (event.type !== 'turnStart' || event.unit !== self) return;
+            const u = ctx.unit(self);
+            if (u.maxHp > 0 && u.hp / u.maxHp <= 0.5 + 1e-9) {
+              ctx.heal(self, self, { HP: 0.08 }, 0);
+              ctx.restoreEnergy(self, 5, '鐵衛4件套');
+            }
+          }
+        : undefined,
+    });
+  }
+  if ((counts.cavern['115'] ?? 0) >= 2) {
+    // 115 The Ashblazing Grand Duke: 2pc FUA DMG +20%; 4pc each FUA damage instance grants +6% ATK (max 8, 3 turns), reset on next FUA.
+    const four = has4('115');
+    mods.push({
+      id: 'set:115',
+      name: '毀燼焚骨的大公',
+      createState: () => ({ fuaActive: false }),
+      modifyHit: (_ctx, _self, m, _target, hit) => {
+        if (hit.kind === 'fua') m.dmgBoost += 0.2;
+      },
+      on: four
+        ? (event, ctx, self) => {
+            if (event.type === 'abilityStart' && event.unit === self && event.kind === 'fua') {
+              ctx.removeStatus(self, 'set:115:atk');
+            }
+            if (event.type === 'afterHit' && event.source === self && event.kind === 'fua' && ctx.isEnemy(event.target)) {
+              ctx.apply(self, { id: 'set:115:atk', name: '大公', kind: 'buff', stats: { ATK_P: 0.06 }, maxStacks: 8, turns: 3 }, self);
+            }
+          }
+        : undefined,
+    });
+  }
+  if ((counts.cavern['117'] ?? 0) >= 2) {
+    // 117 Pioneer Diver of Dead Waters: 2pc +12% DMG vs debuffed enemies; 4pc CR +4% (from data), +8%/12% CD vs 2/3+ debuffs, doubled after wearer applies a debuff for 1 turn.
+    const four = has4('117');
+    mods.push({
+      id: 'set:117',
+      name: '死水深潛的先驅',
+      modifyHit: (ctx, _self, m, target, hit) => {
+        if (hit.kind === 'break' || hit.kind === 'superBreak' || !ctx.isEnemy(target)) return;
+        const n = ctx.unit(target).statuses.filter((st) => st.kind === 'debuff' || st.kind === 'dot' || st.kind === 'control').length;
+        if (n >= 1) m.dmgBoost += 0.12;
+        if (four && n >= 2) {
+          const boost = n >= 3 ? 0.12 : 0.08;
+          m.critDmg += ctx.status(_self, 'set:117:boost') ? boost * 2 : boost;
+        }
+      },
+      on: four
+        ? (event, ctx, self) => {
+            if (event.type !== 'statusApplied' || event.source !== self || !ctx.isEnemy(event.target)) return;
+            const inst = ctx.status(event.target, event.id);
+            if (!inst || (inst.kind !== 'debuff' && inst.kind !== 'dot' && inst.kind !== 'control')) return;
+            ctx.apply(self, { id: 'set:117:boost', name: '先驅4件套', kind: 'buff', turns: ctx.st.current === self ? 2 : 1 }, self);
+          }
+        : undefined,
+    });
+  }
+  if ((counts.cavern['116'] ?? 0) >= 4) {
+    // 116 Prisoner in Deep Confinement 4pc: ignore 6% DEF per DoT on target, max 3 DoTs.
+    mods.push({
+      id: 'set:116:4',
+      name: '幽鎖深牢的繫囚 4件套',
+      modifyHit: (ctx, _self, m, target) => {
+        if (!ctx.isEnemy(target)) return;
+        const dots = ctx.unit(target).statuses.filter((st) => st.kind === 'dot').length;
+        if (dots > 0) m.defIgnore += 0.06 * Math.min(3, dots);
+      },
+    });
+  }
+  if ((counts.cavern['119'] ?? 0) >= 4) {
+    // 119 Iron Cavalry 4pc: BE ≥ 150% break DMG ignores 10% DEF; BE ≥ 250% Super Break additionally ignores 15% DEF.
+    mods.push({
+      id: 'set:119:4',
+      name: '蕩除蠹災的鐵騎 4件套',
+      modifyHit: (ctx, self, m, _target, hit) => {
+        const be = ctx.stats(self).BE ?? 0;
+        if (hit.kind === 'break' && be >= 1.5) m.defIgnore += 0.1;
+        if (hit.kind === 'superBreak' && be >= 2.5) m.defIgnore += 0.15;
+      },
+    });
+  }
   if (has4('108')) {
     // Genius of Brilliant Stars 4pc: ignore 10% DEF; ignores a further 10% against Quantum-weak enemies.
     mods.push({
@@ -265,7 +361,8 @@ export function relicModules(loadout: RelicLoadout): Module[] {
       modifyHit: (ctx, _self, mods2, target, hit) => {
         if (hit.kind === 'dot' || hit.kind === 'break' || !ctx.isEnemy(target)) return;
         mods2.defIgnore += 0.1;
-        if (ctx.def(target).enemy?.weaknesses.includes('Quantum')) mods2.defIgnore += 0.1;
+        const weak = (ctx.def(target).enemy?.weaknesses.includes('Quantum') ?? false) || ctx.unit(target).extraWeaknesses.includes('Quantum');
+        if (weak) mods2.defIgnore += 0.1;
       },
     });
   }
@@ -291,36 +388,19 @@ export function relicModules(loadout: RelicLoadout): Module[] {
   }
   if (has4('114')) {
     // Messenger Traversing Hackerspace 4pc: after using the Ultimate on an ally, all allies' SPD +12% for 1 turn.
+    interface MsgrState { enemyHit: boolean }
     mods.push({
       id: 'set:114:4',
       name: '駭域漫遊的信使 4件套',
+      createState: (): MsgrState => ({ enemyHit: false }),
       on: (event, ctx, self) => {
-        if (event.type === 'ult' && event.unit === self) {
-          for (const ally of ctx.alliesOf(self)) ctx.apply(ally, { id: 'set:messenger', name: '信使4件套', kind: 'buff', stats: { SPD_P: 0.12 }, turns: 1 }, self);
-        }
-      },
-    });
-  }
-  if (has2Planar('301')) {
-    // Space Sealing Station: the data grants ATK +12%; +12% more when SPD ≥ 120.
-    mods.push({
-      id: 'set:301:2',
-      name: '太空封印站 2件套',
-      on: (event, ctx, self) => {
-        if (event.type === 'battleStart' && (ctx.stats(self).SPD ?? 0) >= 120) {
-          ctx.apply(self, { id: 'set:sss', name: '太空封印站', kind: 'buff', stats: { ATK_P: 0.12 } }, self);
-        }
-      },
-    });
-  }
-  if (has2Planar('302')) {
-    // Fleet of the Ageless: the data grants HP +12%; when SPD ≥ 120, all allies' ATK +8%.
-    mods.push({
-      id: 'set:302:2',
-      name: '不老者的仙舟 2件套',
-      on: (event, ctx, self) => {
-        if (event.type === 'battleStart' && (ctx.stats(self).SPD ?? 0) >= 120) {
-          for (const ally of ctx.alliesOf(self)) ctx.apply(ally, { id: 'set:fleet', name: '仙舟', kind: 'buff', stats: { ATK_P: 0.08 } }, self);
+        const state = modState<MsgrState>(ctx, self, 'set:114:4');
+        if (event.type === 'abilityStart' && event.unit === self) state.enemyHit = false;
+        if (event.type === 'afterHit' && event.source === self && ctx.isEnemy(event.target)) state.enemyHit = true;
+        if (event.type === 'abilityEnd' && event.unit === self && event.kind === 'ult' && !state.enemyHit) {
+          for (const ally of ctx.alliesOf(self)) {
+            ctx.apply(ally, { id: 'set:messenger', name: '信使4件套', kind: 'buff', stats: { SPD_P: 0.12 }, turns: ally === ctx.st.current ? 2 : 1 }, self);
+          }
         }
       },
     });
