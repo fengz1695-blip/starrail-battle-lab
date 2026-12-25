@@ -39,7 +39,7 @@ const STAT_LABEL: Partial<Record<StatKey, string>> = {
   Physical_DMG: '物理增傷', Fire_DMG: '火增傷', Ice_DMG: '冰增傷', Lightning_DMG: '雷增傷', Wind_DMG: '風增傷', Quantum_DMG: '量子增傷', Imaginary_DMG: '虛數增傷',
   VULN: '易傷', DOT_VULN: '持續傷害易傷', DOT_BOOST: '持續傷害增傷', ULT_VULN: '終結技易傷', TURN_VULN: '自身回合易傷', BREAK_VULN: '擊破易傷',
   CD_TAKEN: '暴傷易傷', FUA_VULN: '追加攻擊易傷', DEF_PEN: '防禦穿透', RES_PEN: '抗性穿透', EFFECT_RES_DOWN: '效果抵抗降低',
-  FINAL_DMG: '最終傷害', DMG_REDUCTION: '傷害減免', AGGRO: '仇恨', BREAK_EFF: '擊破效率', SHIELD_BOOST: '護盾量提高', HEAL_RECEIVED: '受治療加成', WEAKEN: '虛弱（傷害降低）',
+  FINAL_DMG: '最終傷害', DMG_REDUCTION: '傷害減免', AGGRO: '仇恨', BREAK_EFF: '擊破效率', BREAK_DMG_BOOST: '擊破/超擊破增傷', BASIC_VULN: '普攻易傷', ELATION: '歡愉度', ELATION_VULN: '歡愉易傷', MERRYMAKE: '增笑', SHIELD_BOOST: '護盾量提高', HEAL_RECEIVED: '受治療加成', WEAKEN: '虛弱（傷害降低）',
   Physical_RES_PEN: '物理抗性穿透', Fire_RES_PEN: '火抗性穿透', Ice_RES_PEN: '冰抗性穿透', Lightning_RES_PEN: '雷抗性穿透',
   Wind_RES_PEN: '風抗性穿透', Quantum_RES_PEN: '量子抗性穿透', Imaginary_RES_PEN: '虛數抗性穿透',
 };
@@ -48,7 +48,7 @@ const elementIconUrl = (el: string): string => `/assets/elements/${ELEMENT_ICON_
 const pathIconUrl = (p: string): string => `/assets/paths/${p}.png`;
 const avatarUrl = (id?: string): string => (id ? `/assets/avatars/${id}.png` : '');
 const CLONE_DRAFT = (d: AllyDraft): AllyDraft => JSON.parse(JSON.stringify(d)) as AllyDraft;
-const PERCENT_STATS = new Set<StatKey>(['CR', 'CD', 'ERR', 'BE', 'EHR', 'RES', 'OHB', 'DMG_P', 'Physical_DMG', 'Fire_DMG', 'Ice_DMG', 'Lightning_DMG', 'Wind_DMG', 'Quantum_DMG', 'Imaginary_DMG', 'SHIELD_BOOST']);
+const PERCENT_STATS = new Set<StatKey>(['CR', 'CD', 'ERR', 'BE', 'EHR', 'RES', 'OHB', 'DMG_P', 'Physical_DMG', 'Fire_DMG', 'Ice_DMG', 'Lightning_DMG', 'Wind_DMG', 'Quantum_DMG', 'Imaginary_DMG', 'SHIELD_BOOST', 'BREAK_DMG_BOOST', 'BASIC_VULN', 'ELATION', 'ELATION_VULN', 'MERRYMAKE']);
 const STAT_COLS: StatKey[] = ['HP', 'ATK', 'DEF', 'SPD', 'CR', 'CD', 'ERR', 'BE', 'EHR', 'RES'];
 const fmtStat = (k: StatKey, v: number | undefined): string => {
   if (v === undefined || Math.abs(v) < 1e-9) return '—';
@@ -534,7 +534,7 @@ function statusStatText(stat: { key: string; value: number }): string {
 interface TeamInfo { allyCount: number; samePathAllies: number; hasSummon: boolean; position: number; maxEnergy: number }
 
 function AllyEditor({
-  draft, onChange, onRemove, onSave, saved, teamInfo,
+  draft, onChange, onRemove, onSave, saved, teamInfo, blockedIds,
 }: {
   draft: AllyDraft;
   onChange: (d: AllyDraft) => void;
@@ -542,6 +542,7 @@ function AllyEditor({
   onSave: () => void;
   saved: boolean;
   teamInfo: TeamInfo;
+  blockedIds: Set<string>;
 }) {
   const char = getCharacter(draft.characterId);
   const [tab, setTab] = useState<'basic' | 'relic' | 'stats'>('basic');
@@ -613,12 +614,13 @@ function AllyEditor({
         <div className="editor-pane">
           <div className="row">
             <label>更換角色
-              <select value={draft.characterId} onChange={(e) => onChange(defaultDraft(e.target.value))}>
+              <select value={draft.characterId} onChange={(e) => { if (!blockedIds.has(e.target.value)) onChange(defaultDraft(e.target.value)); }}>
                 {SUPPORTED_CHARACTER_IDS.map((id) => {
                   const c = CHARACTERS[id];
+                  const blocked = blockedIds.has(id);
                   return (
-                    <option key={id} value={id}>
-                      {c.name}（{c.rarity}★ {pathZh(c.path)}・{elZh(c.element)}）
+                    <option key={id} value={id} disabled={blocked}>
+                      {displayCharName(id)}（{c.rarity}★ {pathZh(c.path)}・{elZh(c.element)}）{blocked ? '・已在隊中' : ''}
                     </option>
                   );
                 })}
@@ -1472,7 +1474,7 @@ export function App() {
     for (const e of enemies) {
       const info = ENEMIES[e.enemyId];
       if (!info) continue;
-      const st = computeEnemyStats(e.enemyId, { level: e.level, growth: e.growth });
+      const st = computeEnemyStats(e.enemyId, { level: e.level, growth: e.growth, hardGroup: e.hardGroup, eliteGroup: e.eliteGroup });
       const spd = st?.spd ?? 0;
       rows.push({ name: `${info.name}${e.count > 1 ? `×${e.count}` : ''}`, spd, av: spd > 0 ? 10000 / spd : Number.POSITIVE_INFINITY, times: turnTimes(spd, 450), side: 'enemy' });
     }
@@ -1744,6 +1746,11 @@ export function App() {
                 key={activeSlot}
                 draft={selectedDraft}
                 saved={!!savedBuilds[selectedDraft.characterId]}
+                blockedIds={new Set(
+                  team
+                    .filter((_, k) => k !== activeSlot)
+                    .flatMap((x) => (x.characterId === '1001' ? ['1001', '1224'] : x.characterId === '1224' ? ['1224', '1001'] : [x.characterId])),
+                )}
                 teamInfo={{
                   allyCount: team.length,
                   samePathAllies: team.filter((x) => x !== selectedDraft && getCharacter(x.characterId)?.path === getCharacter(selectedDraft.characterId)?.path).length,
@@ -1816,6 +1823,11 @@ export function App() {
                   <div key={i} className="enemy-row">
                     <div className="enemy-row-top">
                       <select value={e.enemyId} onChange={(ev) => set({ enemyId: ev.target.value, unitHp: undefined, name: undefined, hardGroup: undefined, eliteGroup: undefined })}>
+                        {info && !ENEMY_OPTIONS.some((en) => en.id === e.enemyId) && (
+                          <option value={info.id}>
+                            {e.name ?? info.name}（{RANK_LABEL[info.rank] ?? info.rank}{info.phases && info.phases.length > 1 ? `・${info.phases.length}階段` : ''}・{info.id}）
+                          </option>
+                        )}
                         {ENEMY_OPTIONS.map((en) => (
                           <option key={en.id} value={en.id}>
                             {en.name}（{RANK_LABEL[en.rank] ?? en.rank}{en.phases && en.phases.length > 1 ? `・${en.phases.length}階段` : ''}・{en.id}）
