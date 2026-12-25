@@ -33,8 +33,9 @@ import { atkHit, eid, modState, randomFoe, skLevel, sv, svp, type SkillKind } fr
  *
  * Approximations / not modelled (all listed in the final report):
  *  - A2's "Archer also gains this effect" and E2's team-wide "all allies' Skill DMG becomes 130% of
- *    original" are team-wide auras that belong in `team.ts`'s `teamAuraModules`; only Rin's own shares
- *    are implemented here (see TODO(team.ts) comments).
+ *    original" are team-wide auras: they are provided by `teamAuraModules` in `team.ts`
+ *    (`aura:1508a2archer` and `aura:1508e2`) and deliberately NOT duplicated in this kit, which
+ *    only implements Rin's own shares.
  *  - E1 Shadow Gem: the official text only says the enhanced cast "consumes all Shadow Gem"; modelling
  *    each bounce as costing 3 Shadow Gem (same as 【寶石能量】, capped at 33 rounds, remainder consumed)
  *    follows community wiki/guide descriptions of the mechanic.
@@ -47,6 +48,8 @@ import { atkHit, eid, modState, randomFoe, skLevel, sv, svp, type SkillKind } fr
  *    Rin's ATK via `scalingUnit`; the two components therefore share Archer's CRIT / DMG-boost stats
  *    (an `attack` has a single source) and the single wiki Toughness value 20 is dealt by Archer's
  *    component only. Its wiki Energy (10) is granted to Rin only; Archer's share is not modelled.
+ *  - `sp` events emitted without a `unit` (some light-cone / relic triggers) still give Rin 【寶石能量】
+ *    but can only attribute the CRIT DMG buff to the currently acting ally (or nobody outside a turn).
  */
 
 interface RinState {
@@ -412,10 +415,10 @@ export function rinKit(char: CharacterData): Kit {
       if (hit.kind !== 'skill') return;
       // E2 位面的旅行者: Rin's Skill DMG +30% (DMG boost zone).
       if (eid(ctx, self) >= 2) mods.dmgBoost += 0.3;
-      // TODO(team.ts): E2's team-wide "all allies' Skill DMG is 130% of original" is a final
-      // multiplier on Skill damage for every ally while Rin is alive. It needs a `teamAuraModules`
-      // entry (modifyHit: `if (hit.kind === 'skill') mods.finalDmg += 0.3`); it cannot be expressed
-      // from Rin's own kit because `modifyHit` only runs for the attacker's own modules.
+      // E2's team-wide "all allies' Skill DMG is 130% of original" (final multiplier ×1.3 on Skill
+      // hits for every ally while E2 Rin is alive) is applied by `teamAuraModules` in team.ts
+      // (`aura:1508e2`) — it cannot be expressed from Rin's kit because `modifyHit` only runs for
+      // the attacker's own modules; not duplicated here.
     },
     on: (event, ctx, self) => {
       const st = stateOf(ctx, self);
@@ -433,8 +436,8 @@ export function rinKit(char: CharacterData): Kit {
           st.archerCastNo = 0;
           ctx.touch(self);
           // A2 秉持優雅: entering battle, ATK +150% and Quantum RES PEN +15% (permanent for the battle).
-          // TODO(team.ts): the A2 text also gives Archer (1015) this effect when he is in the team;
-          // that team-wide share belongs in `teamAuraModules` (do not add it here as well).
+          // A2's "Archer also gains this effect when in the team" is applied by `teamAuraModules` in
+          // team.ts (`aura:1508a2archer`); kept out of this kit so it is not double-applied.
           ctx.apply(self, { id: A2_BUFF, name: '秉持優雅', kind: 'buff', stats: A2_STATS, durationLabel: '進入戰鬥後' }, self);
           // A4 淑女風範: entering battle, SPD +20% for 3 turns.
           ctx.apply(self, { id: A4_BUFF, name: '淑女風範', kind: 'buff', stats: A4_STATS, turns: A4_TURNS }, self);
