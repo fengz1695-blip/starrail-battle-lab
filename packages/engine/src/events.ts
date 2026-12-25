@@ -45,6 +45,8 @@ export type GameEvent =
   | { type: 'abilityEnd'; unit: number; ability: string; kind: 'basic' | 'skill' | 'ult' | 'fua' | 'technique'; via: 'turn' | 'ult' | 'fua' | 'technique' }
   /** A status was applied to (or refreshed on) a unit. */
   | { type: 'statusApplied'; target: number; source: number; id: string; stacks: number }
+  /** A shield status was applied/refreshed on a unit (amount after SHIELD_BOOST). */
+  | { type: 'shieldApplied'; target: number; source: number; amount: number }
   | { type: 'energy'; unit: number; amount: number; reason: string }
   /** Skill points changed; `unit` is the character whose action spent/generated them when known. */
   | { type: 'sp'; delta: number; unit?: number };

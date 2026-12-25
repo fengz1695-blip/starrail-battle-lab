@@ -709,10 +709,14 @@ export function createContext(b: Battle): Ctx {
     changeSp: (delta, unit) => changeSp(b, delta, unit ?? -1),
     heal: (src, target, scaling, flat, bonus) => heal(b, src, target, scaling, flat, bonus),
     addShield: (target, spec) => {
-      const inst = applyStatus(b, target, { id: spec.id, name: spec.name, kind: 'buff', turns: spec.turns, stats: spec.stats }, spec.source ?? -1);
-      inst.shield = Math.max(inst.shield ?? 0, spec.amount);
+      const source = spec.source ?? -1;
+      const boost = source >= 0 && source < b.defs.length ? (stats(b, source).SHIELD_BOOST ?? 0) : 0;
+      const amount = spec.amount * (1 + boost);
+      const inst = applyStatus(b, target, { id: spec.id, name: spec.name, kind: 'buff', turns: spec.turns, stats: spec.stats }, source);
+      inst.shield = Math.max(inst.shield ?? 0, amount);
       touch(b, target);
-      push(b, 'status', `${b.defs[target].name} 獲得護盾 ${Math.round(spec.amount)}（${spec.name}）`, { target, data: { shield: spec.amount } });
+      push(b, 'status', `${b.defs[target].name} 獲得護盾 ${Math.round(amount)}（${spec.name}）`, { target, data: { shield: amount, baseShield: spec.amount, shieldBoost: boost } });
+      emit(b, { type: 'shieldApplied', target, source, amount });
       return inst;
     },
     toughness: (src, target, amount, element, ignoreWeakness, factorOverride) => toughnessDamage(b, src, target, amount, element, ignoreWeakness, factorOverride),

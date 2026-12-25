@@ -39,7 +39,7 @@ const STAT_LABEL: Partial<Record<StatKey, string>> = {
   Physical_DMG: '物理增傷', Fire_DMG: '火增傷', Ice_DMG: '冰增傷', Lightning_DMG: '雷增傷', Wind_DMG: '風增傷', Quantum_DMG: '量子增傷', Imaginary_DMG: '虛數增傷',
   VULN: '易傷', DOT_VULN: '持續傷害易傷', DOT_BOOST: '持續傷害增傷', ULT_VULN: '終結技易傷', TURN_VULN: '自身回合易傷', BREAK_VULN: '擊破易傷',
   CD_TAKEN: '暴傷易傷', FUA_VULN: '追加攻擊易傷', DEF_PEN: '防禦穿透', RES_PEN: '抗性穿透', EFFECT_RES_DOWN: '效果抵抗降低',
-  FINAL_DMG: '最終傷害', DMG_REDUCTION: '傷害減免', AGGRO: '仇恨', BREAK_EFF: '擊破效率', HEAL_RECEIVED: '受治療加成', WEAKEN: '虛弱（傷害降低）',
+  FINAL_DMG: '最終傷害', DMG_REDUCTION: '傷害減免', AGGRO: '仇恨', BREAK_EFF: '擊破效率', SHIELD_BOOST: '護盾量提高', HEAL_RECEIVED: '受治療加成', WEAKEN: '虛弱（傷害降低）',
   Physical_RES_PEN: '物理抗性穿透', Fire_RES_PEN: '火抗性穿透', Ice_RES_PEN: '冰抗性穿透', Lightning_RES_PEN: '雷抗性穿透',
   Wind_RES_PEN: '風抗性穿透', Quantum_RES_PEN: '量子抗性穿透', Imaginary_RES_PEN: '虛數抗性穿透',
 };
@@ -48,7 +48,7 @@ const elementIconUrl = (el: string): string => `/assets/elements/${ELEMENT_ICON_
 const pathIconUrl = (p: string): string => `/assets/paths/${p}.png`;
 const avatarUrl = (id?: string): string => (id ? `/assets/avatars/${id}.png` : '');
 const CLONE_DRAFT = (d: AllyDraft): AllyDraft => JSON.parse(JSON.stringify(d)) as AllyDraft;
-const PERCENT_STATS = new Set<StatKey>(['CR', 'CD', 'ERR', 'BE', 'EHR', 'RES', 'OHB', 'DMG_P', 'Physical_DMG', 'Fire_DMG', 'Ice_DMG', 'Lightning_DMG', 'Wind_DMG', 'Quantum_DMG', 'Imaginary_DMG']);
+const PERCENT_STATS = new Set<StatKey>(['CR', 'CD', 'ERR', 'BE', 'EHR', 'RES', 'OHB', 'DMG_P', 'Physical_DMG', 'Fire_DMG', 'Ice_DMG', 'Lightning_DMG', 'Wind_DMG', 'Quantum_DMG', 'Imaginary_DMG', 'SHIELD_BOOST']);
 const STAT_COLS: StatKey[] = ['HP', 'ATK', 'DEF', 'SPD', 'CR', 'CD', 'ERR', 'BE', 'EHR', 'RES'];
 const fmtStat = (k: StatKey, v: number | undefined): string => {
   if (v === undefined || Math.abs(v) < 1e-9) return '—';

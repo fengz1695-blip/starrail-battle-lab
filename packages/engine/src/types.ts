@@ -109,7 +109,9 @@ export type StatKey =
   /** Effect RES reduction carried by a debuff (e.g. Silver Wolf E2: −20% Effect RES). */
   | 'EFFECT_RES_DOWN'
   // increases toughness damage dealt (distinct from Break Effect, which raises break damage)
-  | 'BREAK_EFF';
+  | 'BREAK_EFF'
+  /** Increases the amount of shields granted by this unit (e.g. Guard of Wuthering Snow / Longevous Disciple). */
+  | 'SHIELD_BOOST';
 
 export type Stats = { [K in StatKey]?: number };
 
