@@ -263,5 +263,7 @@ export interface HitResult {
   killed: boolean;
   /** True when this instance broke the target's toughness. */
   broke: boolean;
+  /** Effective toughness reduction this instance dealt (absent for hits without toughness): already multiplied by Break Efficiency and the weakness factor. */
+  toughness?: number;
   breakdown: Breakdown;
 }

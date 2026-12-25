@@ -46,6 +46,12 @@ export interface Module {
   createState?: () => unknown;
   /** Conditional stat contributions, evaluated whenever stats are computed. */
   stats?: (ctx: Ctx, self: number) => Stats | undefined;
+  /**
+   * Stat conversions that read the unit's finished additive pool: called after every `stats` hook,
+   * with everything accumulated so far (traces, gear, statuses, other modules). Use it for effects
+   * like "CRIT Rate +10% of Break Effect" that cannot call `ctx.stats` from inside a stats hook.
+   */
+  statsFrom?: (ctx: Ctx, self: number, pool: Readonly<Stats>) => Stats | undefined;
   /** Extra skill-point cap granted while this module's owner is alive (e.g. Sparkle's talent). */
   maxSp?: (ctx: Ctx, self: number) => number;
   /**

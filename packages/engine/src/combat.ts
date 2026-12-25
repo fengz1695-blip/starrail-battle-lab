@@ -610,12 +610,13 @@ export function toughnessDamage(b: Battle, src: number, target: number, amount: 
 }
 
 /** `toughnessDamage`, also recording the effective toughness on the current attack's log (super-break conversion reads it). */
-function toughnessAndRecord(b: Battle, src: number, target: number, amount: number, element: Element, ignoreWeakness: boolean, factorOverride?: number): boolean {
+function toughnessAndRecord(b: Battle, src: number, target: number, amount: number, element: Element, ignoreWeakness: boolean, factorOverride?: number): { broke: boolean; eff: number } {
   const u = b.st.units[target];
-  if (!b.defs[target].enemy || !u.alive || amount <= 0) return false;
+  if (!b.defs[target].enemy || !u.alive || amount <= 0) return { broke: false, eff: 0 };
   const eff = effectiveToughness(b, src, amount, weaknessFactor(b, src, target, element, ignoreWeakness, factorOverride));
-  if (eff > 0) b.trace.toughLog.push({ src, target, amount: eff });
-  return applyToughness(b, src, target, element, eff);
+  if (eff <= 0) return { broke: false, eff: 0 };
+  b.trace.toughLog.push({ src, target, amount: eff });
+  return { broke: applyToughness(b, src, target, element, eff), eff };
 }
 
 /**
@@ -774,8 +775,9 @@ export function hit(b: Battle, src: number, target: number, spec: HitSpec): HitR
     }
     const phaseBefore = b.st.units[target].phase;
     const killed = damageUnit(b, target, bd.damage, src, spec.kind, spec.element);
-    const broke = spec.toughness && b.st.units[target].phase === phaseBefore ? toughnessAndRecord(b, src, target, spec.toughness, spec.element, !!spec.ignoreWeakness, spec.toughnessFactor) : false;
-    const result: HitResult = { source: src, target, kind: spec.kind, element: spec.element, damage: bd.damage, crit: bd.crit, killed, broke, breakdown: bd };
+    const toughness = spec.toughness && b.st.units[target].phase === phaseBefore ? toughnessAndRecord(b, src, target, spec.toughness, spec.element, !!spec.ignoreWeakness, spec.toughnessFactor) : { broke: false, eff: 0 };
+    const { broke } = toughness;
+    const result: HitResult = { source: src, target, kind: spec.kind, element: spec.element, damage: bd.damage, crit: bd.crit, killed, broke, breakdown: bd, ...(toughness.eff > 0 ? { toughness: toughness.eff } : {}) };
     results.push(result);
     push(b, 'hit', `${spec.name ?? spec.kind} → ${b.defs[target].name}：${bd.damage.toFixed(0)}${bd.crit ? '（暴擊）' : ''}`, {
       unit: src,
@@ -965,7 +967,7 @@ export function createContext(b: Battle): Ctx {
       emit(b, { type: 'shieldApplied', target, source, amount });
       return inst;
     },
-    toughness: (src, target, amount, element, ignoreWeakness, factorOverride) => toughnessAndRecord(b, src, target, amount, element, !!ignoreWeakness, factorOverride),
+    toughness: (src, target, amount, element, ignoreWeakness, factorOverride) => toughnessAndRecord(b, src, target, amount, element, !!ignoreWeakness, factorOverride).broke,
     setExtraToughness: (target, amount) => {
       const u = b.st.units[target];
       if (!u || !b.defs[target]?.enemy) return;

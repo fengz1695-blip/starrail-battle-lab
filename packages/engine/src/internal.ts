@@ -151,6 +151,12 @@ export function stats(b: Battle, i: number): Stats {
     const extra = mods[k].stats?.(b.ctx, i);
     if (extra) addStats(acc, extra);
   }
+  // Conversions read the finished additive pool (e.g. "CRIT Rate +10% of Break Effect").
+  const pool: Readonly<Stats> = acc;
+  for (let k = 0; k < mods.length; k++) {
+    const conv = mods[k].statsFrom?.(b.ctx, i, pool);
+    if (conv) addStats(acc, conv);
+  }
   const out = finalize(acc, def.base);
   // Multi-phase enemies: max HP is the current phase's bar (base.HP is the first phase).
   if (def.enemy?.phases) out.HP = def.enemy.phases[Math.min(u.phase, def.enemy.phases.length - 1)];
