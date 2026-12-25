@@ -102,6 +102,7 @@ export const TECHNIQUE_TYPE_OVERRIDE: Record<string, 'attack' | 'field' | 'buff'
   '1223': 'attack', // 隱身：魅力狀態下由貊澤主動攻擊進戰才獲得增傷
   '1302': 'attack', // 純粹高潔宣言：攻擊被暈眩敵人進戰才觸發全體傷害與回能
   '1314': 'attack', // 獵手的視界：攻擊盲從敵人進戰才觸發全體傷害與當品
+  '1225': 'attack', // 攻擊暈眩敵人進戰才觸發自身拉條 40% 與全體防禦降低
 };
 
 export function effectiveTechniqueType(charId: string, rawType: string | undefined): 'attack' | 'field' | 'buff' {
