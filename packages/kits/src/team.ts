@@ -103,6 +103,7 @@ export const TECHNIQUE_TYPE_OVERRIDE: Record<string, 'attack' | 'field' | 'buff'
   '1302': 'attack', // 純粹高潔宣言：攻擊被暈眩敵人進戰才觸發全體傷害與回能
   '1314': 'attack', // 獵手的視界：攻擊盲從敵人進戰才觸發全體傷害與當品
   '1225': 'attack', // 攻擊暈眩敵人進戰才觸發自身拉條 40% 與全體防禦降低
+  '1317': 'attack', // 忍法•亂披奧義：攻擊敵人進戰才觸發削韌與擊破傷害
 };
 
 export function effectiveTechniqueType(charId: string, rawType: string | undefined): 'attack' | 'field' | 'buff' {
@@ -440,6 +441,22 @@ function teamAuraModules(team: AllyBuildConfig[]): Module[] {
           if (d.kit.id === 'char:1104' && ctx.alive(i) && (d.eidolon ?? 0) >= 4) return { RES: 0.2 };
         }
         return undefined;
+      },
+    });
+  }
+  // --- The Dahlia (1321) E2: while she is on the field, all enemies have −20% all-type RES ---
+  if (team.some((a) => a.characterId === '1321' && (a.eidolon ?? 0) >= 2)) {
+    out.push({
+      id: 'aura:1321e2',
+      name: '大理花•星魂2',
+      modifyHit: (ctx, _self, mods, target) => {
+        if (!ctx.isEnemy(target)) return;
+        for (let i = 0; i < ctx.count(); i++) {
+          if (ctx.def(i).kit.id === 'char:1321' && ctx.alive(i) && (ctx.def(i).eidolon ?? 0) >= 2) {
+            mods.resPen += 0.2;
+            break;
+          }
+        }
       },
     });
   }

@@ -5,6 +5,10 @@ import { sundayKit } from './sunday.ts';
 import { saberKit } from './saber.ts';
 import { archerKit } from './archer.ts';
 import { fugueKit } from './fugue.ts';
+import { dahliaKit } from './dahlia.ts';
+import { boothillKit } from './boothill.ts';
+import { feixiaoKit } from './feixiao.ts';
+import { rappaKit } from './rappa.ts';
 import { acheronKit, arlanKit, argentiKit, astaKit, aventurineKit, bailuKit, blackswanKit, bladeKit, bronyaKit, claraKit, danhengILKit, danhengKit, fireflyKit, fuxuanKit, gallagherKit, gepardKit, guinaifenKit, hanyaKit, hertaKit, himekoKit, hookKit, huohuoKit, jadeKit, jiaoqiuKit, jingliuKit, jingyuanKit, kafkaKit, lingshaKit, luochaKit, lukaKit, lynxKit, march7thHuntKit, march7thKit, mishaKit, mozeKit, natashaKit, pelaKit, qingqueKit, ratioKit, robinKit, ruanmeiKit, sampoKit, seeleKit, servalKit, silverwolfKit, sparkleKit, sushangKit, tingyunKit, topazKit, weltKit, xueyiKit, yanqingKit, yukongKit, yunliKit } from './characters.ts';
 
 export type KitBuilder = (char: CharacterData) => Kit;
@@ -14,6 +18,10 @@ export const KIT_BUILDERS: Record<string, KitBuilder> = {
   '1014': saberKit,
   '1015': archerKit,
   '1225': fugueKit,
+  '1321': dahliaKit,
+  '1220': feixiaoKit,
+  '1315': boothillKit,
+  '1317': rappaKit,
   '1313': sundayKit,
   '8009': trailblazerElationKit,
   '8010': trailblazerElationKit,
@@ -87,6 +95,10 @@ export const EIDOLON_SKILL_LEVEL_BONUS: Record<string, { e3: Partial<Record<Leve
   '1015': { e3: { skill: 2, basic: 1 }, e5: { ult: 2, talent: 2 } },
   '1313': { e3: { ult: 2, basic: 1 }, e5: { skill: 2, talent: 2 } },
   '1225': { e3: { skill: 2, basic: 1 }, e5: { ult: 2, talent: 2 } },
+  '1321': { e3: { ult: 2, basic: 1 }, e5: { skill: 2, talent: 2 } },
+  '1220': { e3: { ult: 2, basic: 1 }, e5: { skill: 2, talent: 2 } },
+  '1315': { e3: { ult: 2, basic: 1 }, e5: { skill: 2, talent: 2 } },
+  '1317': { e3: { skill: 2, talent: 2 }, e5: { ult: 2, basic: 1 } },
   '8009': { e3: { skill: 2, talent: 2 }, e5: { ult: 2, basic: 1 } },
   '8010': { e3: { skill: 2, talent: 2 }, e5: { ult: 2, basic: 1 } },
   '1101': { e3: { ult: 2, talent: 2 }, e5: { skill: 2, basic: 1 } },
