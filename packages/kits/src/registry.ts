@@ -22,6 +22,7 @@ import { tribbieKit } from './tribbie.ts';
 import { gilgameshKit } from './gilgamesh.ts';
 import { rinKit } from './rin.ts';
 import { qianyeBladeKit } from './qianye.ts';
+import { phainonKit } from './phainon.ts';
 import { acheronKit, arlanKit, argentiKit, astaKit, aventurineKit, bailuKit, blackswanKit, bladeKit, bronyaKit, claraKit, danhengILKit, danhengKit, fireflyKit, fuxuanKit, gallagherKit, gepardKit, guinaifenKit, hanyaKit, hertaKit, himekoKit, hookKit, huohuoKit, jadeKit, jiaoqiuKit, jingliuKit, jingyuanKit, kafkaKit, lingshaKit, luochaKit, lukaKit, lynxKit, march7thHuntKit, march7thKit, mishaKit, mozeKit, natashaKit, pelaKit, qingqueKit, ratioKit, robinKit, ruanmeiKit, sampoKit, seeleKit, servalKit, silverwolfKit, sparkleKit, sushangKit, tingyunKit, topazKit, weltKit, xueyiKit, yanqingKit, yukongKit, yunliKit } from './characters.ts';
 
 export type KitBuilder = (char: CharacterData) => Kit;
@@ -47,6 +48,7 @@ export const KIT_BUILDERS: Record<string, KitBuilder> = {
   '1509': gilgameshKit,
   '1508': rinKit,
   '1507': qianyeBladeKit,
+  '1408': phainonKit,
   '1313': sundayKit,
   '8009': trailblazerElationKit,
   '8010': trailblazerElationKit,
@@ -142,6 +144,7 @@ export const EIDOLON_SKILL_LEVEL_BONUS: Record<string, { e3: Partial<Record<Leve
   '1509': { e3: { skill: 2, basic: 1 }, e5: { ult: 2, talent: 2 } },
   '1508': { e3: { skill: 2, basic: 1 }, e5: { ult: 2, talent: 2 } },
   '1507': { e3: { ult: 2, talent: 2 }, e5: { skill: 2, basic: 1 } },
+  '1408': { e3: { ult: 2, basic: 1 }, e5: { skill: 2, talent: 2 } },
   '8001': { e3: { skill: 2, talent: 2 }, e5: { ult: 2, basic: 1 } },
   '8002': { e3: { skill: 2, talent: 2 }, e5: { ult: 2, basic: 1 } },
   '8003': { e3: { skill: 2, talent: 2 }, e5: { ult: 2, basic: 1 } },

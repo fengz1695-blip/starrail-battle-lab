@@ -108,6 +108,7 @@ export const TECHNIQUE_TYPE_OVERRIDE: Record<string, 'attack' | 'field' | 'buff'
   '1317': 'attack', // 忍法•亂披奧義：攻擊敵人進戰才觸發削韌與擊破傷害
   '1404': 'attack', // 折戟臣服的監牢：主動攻擊被震懾敵人進戰才觸發全體傷害、嘲諷與 50 充能
   '1507': 'attack', // 十方無赦：主動攻擊進戰才觸發全體嘲諷與減傷
+  '1408': 'attack', // 終結之始：主動攻擊進戰才觸發全體傷害與全隊增益
 };
 
 export function effectiveTechniqueType(charId: string, rawType: string | undefined): 'attack' | 'field' | 'buff' {
@@ -507,6 +508,19 @@ function teamAuraModules(team: AllyBuildConfig[]): Module[] {
             break;
           }
         }
+      },
+    });
+  }
+  // --- Phainon (1408) 時墟鐵墓: while the domain is open, other allies cannot act ---
+  if (ids.has('1408')) {
+    out.push({
+      id: 'aura:1408domain',
+      name: '白厄•時墟鐵墓',
+      cannotAct: (ctx, self) => {
+        const d = ctx.def(self);
+        if (d.side !== 'ally' || d.summon || d.kit.id === 'char:1408') return false;
+        for (let i = 0; i < ctx.count(); i++) if (ctx.def(i).kit.id === 'char:1408' && ctx.status(i, 'phainon:domain')) return true;
+        return false;
       },
     });
   }
