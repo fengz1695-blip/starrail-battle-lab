@@ -15,8 +15,12 @@ export type GameEvent =
   /** The unit finished using an ability on its turn. */
   | { type: 'afterAction'; unit: number; kind: 'basic' | 'skill' | 'ult' | 'fua' }
   | { type: 'beforeAttack'; unit: number; targets: number[]; kind?: import('./types.ts').DamageKind }
-  /** After an attack resolved (basic, skill, ult, follow-up, technique, elation). */
-  | { type: 'afterAttack'; unit: number; kind: 'basic' | 'skill' | 'ult' | 'fua' | 'technique' | 'elation'; targets: number[] }
+  /**
+   * After an attack resolved (basic, skill, ult, follow-up, technique, elation). `toughness` is the
+   * effective toughness reduction this attack dealt to each target (already multiplied by Break
+   * Efficiency and the weakness factor; counted even against already-broken enemies), keyed by target index.
+   */
+  | { type: 'afterAttack'; unit: number; kind: 'basic' | 'skill' | 'ult' | 'fua' | 'technique' | 'elation'; targets: number[]; toughness?: Record<string, number> }
   | { type: 'beforeHit'; source: number; target: number; kind: import('./types.ts').DamageKind }
   | {
       type: 'afterHit';
@@ -34,8 +38,8 @@ export type GameEvent =
   | { type: 'unitDown'; unit: number; source: number }
   /** A multi-phase enemy entered its next phase and is about to act immediately. */
   | { type: 'phaseChange'; unit: number; phase: number }
-  /** A unit's toughness was broken (enemies only). */
-  | { type: 'break'; target: number; source: number; element: import('./types.ts').Element }
+  /** A unit's toughness was broken (enemies only). `again: true` when the extra toughness pool ran out (Break DMG repeats, no new delay). */
+  | { type: 'break'; target: number; source: number; element: import('./types.ts').Element; again?: boolean }
   | { type: 'heal'; source: number; target: number; amount: number }
   /** A unit was targeted by a notable effect: 'allySkill', 'allyUlt', ... */
   | { type: 'targeted'; target: number; source: number; tag: string }

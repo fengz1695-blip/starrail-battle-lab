@@ -28,6 +28,13 @@ export interface UnitState {
   spd: number;
   toughness: number;
   broken: boolean;
+  /**
+   * Extra toughness pool (e.g. Fugue's 雲火昭): while the enemy is broken, further toughness damage
+   * reduces this pool; when it is depleted the enemy takes Break DMG again. Absent / 0: none.
+   */
+  extraToughness?: number;
+  /** Size the extra toughness pool is restored to when the enemy recovers from Weakness Break. */
+  extraToughnessMax?: number;
   /** Weaknesses added during battle (e.g. Silver Wolf's Skill); combined with `EnemyDef.weaknesses`. */
   extraWeaknesses: import('./types.ts').Element[];
   /** Current phase index of a multi-phase enemy (0-based). */

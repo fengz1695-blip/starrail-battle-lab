@@ -349,6 +349,7 @@ function damageUnit(b: Battle, target: number, amount: number, source: number, k
       u.statuses = [];
       u.broken = false;
       u.toughness = enemy!.maxToughness;
+      u.extraToughness = u.extraToughnessMax ?? 0;
       touch(b, target);
       emit(b, { type: 'phaseChange', unit: target, phase: u.phase });
       push(b, 'info', `${b.defs[target].name} 進入第 ${u.phase + 1} 階段（共 ${phases.length} 階段）：清除狀態、重置韌性、立即行動`, {
@@ -538,24 +539,100 @@ function breakTarget(b: Battle, target: number, source: number, element: Element
   return true;
 }
 
-/** Toughness damage without a damage instance. Returns true if it broke the target. */
-export function toughnessDamage(b: Battle, src: number, target: number, amount: number, element: Element, ignoreWeakness = false, factorOverride?: number): boolean {
+/** The extra toughness pool ran out: the enemy takes Break DMG again and "on break" effects trigger once more (no extra delay, no repeated break effect). */
+function repeatBreak(b: Battle, target: number, source: number, element: Element): void {
+  const enemy = b.defs[target].enemy!;
+  emit(b, { type: 'break', target, source, element, again: true });
+  push(b, 'break', `${b.defs[source].name} 削空 ${b.defs[target].name} 的額外韌性，再次造成擊破傷害`, { unit: source, target });
+  const base = breakDamageBase(b, source, element, enemy.maxToughness) * (1 + (stats(b, source).BE ?? 0));
+  hit(b, source, target, { kind: 'break', element, baseOverride: base, boost: 'none', name: '額外韌性擊破傷害' });
+}
+
+/**
+ * Fraction of raw toughness damage that reaches the (not weak) enemy `target`: 1 when the target is
+ * weak to `element` or the attack ignores Weakness; otherwise the largest of the hit's own factor,
+ * the best team-wide offer (`Module.teamNonWeakToughness`) and the rule default.
+ */
+function weaknessFactor(b: Battle, src: number, target: number, element: Element, ignoreWeakness: boolean, factorOverride?: number): number {
   const u = b.st.units[target];
   const enemy = b.defs[target].enemy;
-  if (!enemy || !u.alive || u.broken || amount <= 0) return false;
-  const weak0 = enemy.weaknesses.includes(element) || u.extraWeaknesses.includes(element);
-  let weak = weak0;
+  if (!enemy) return 0;
+  let weak = enemy.weaknesses.includes(element) || u.extraWeaknesses.includes(element);
   if (!weak) {
     const mods = b.mods[src];
     for (let k = 0; k < mods.length && !weak; k++) {
       if (mods[k].toughnessWeakness?.(b.ctx, src, target, element)) weak = true;
     }
   }
-  const factor = weak || ignoreWeakness ? 1 : (factorOverride ?? b.rules.nonWeaknessToughnessFactor);
-  if (factor <= 0) return false;
-  u.toughness -= amount * (1 + (stats(b, src).BREAK_EFF ?? 0)) * factor;
+  if (weak || ignoreWeakness) return 1;
+  let factor = factorOverride ?? b.rules.nonWeaknessToughnessFactor;
+  for (let a = 0; a < b.defs.length; a++) {
+    if (b.defs[a].side !== b.defs[src].side || !alive(b, a)) continue;
+    const mods = b.mods[a];
+    for (let k = 0; k < mods.length; k++) {
+      const f = mods[k].teamNonWeakToughness?.(b.ctx, a, src, target, element);
+      if (f !== undefined && f > factor) factor = f;
+    }
+  }
+  return factor;
+}
+
+/** Toughness removed (or, against a broken enemy, notionally dealt) by `amount` of raw toughness damage at weakness `factor`. */
+function effectiveToughness(b: Battle, src: number, amount: number, factor: number): number {
+  return amount * (1 + (stats(b, src).BREAK_EFF ?? 0)) * factor;
+}
+
+/** Subtract already-effective toughness `eff` from the enemy; handles the extra pool while broken. Returns true if it broke the target. */
+function applyToughness(b: Battle, src: number, target: number, element: Element, eff: number): boolean {
+  const u = b.st.units[target];
+  if (eff <= 0) return false;
+  if (u.broken) {
+    // Extra toughness (e.g. Fugue's 雲火昭) is chipped while broken; depleting it deals Break DMG again.
+    if ((u.extraToughness ?? 0) > 0) {
+      u.extraToughness = Math.max(0, u.extraToughness! - eff);
+      if (u.extraToughness <= 1e-9) {
+        u.extraToughness = 0;
+        repeatBreak(b, target, src, element);
+      }
+    }
+    return false;
+  }
+  u.toughness -= eff;
   if (u.toughness > 1e-9) return false;
   return breakTarget(b, target, src, element);
+}
+
+/** Toughness damage without a damage instance. Returns true if it broke the target. */
+export function toughnessDamage(b: Battle, src: number, target: number, amount: number, element: Element, ignoreWeakness = false, factorOverride?: number): boolean {
+  const u = b.st.units[target];
+  if (!b.defs[target].enemy || !u.alive || amount <= 0) return false;
+  return applyToughness(b, src, target, element, effectiveToughness(b, src, amount, weaknessFactor(b, src, target, element, ignoreWeakness, factorOverride)));
+}
+
+/** `toughnessDamage`, also recording the effective toughness on the current attack's log (super-break conversion reads it). */
+function toughnessAndRecord(b: Battle, src: number, target: number, amount: number, element: Element, ignoreWeakness: boolean, factorOverride?: number): boolean {
+  const u = b.st.units[target];
+  if (!b.defs[target].enemy || !u.alive || amount <= 0) return false;
+  const eff = effectiveToughness(b, src, amount, weaknessFactor(b, src, target, element, ignoreWeakness, factorOverride));
+  if (eff > 0) b.trace.toughLog.push({ src, target, amount: eff });
+  return applyToughness(b, src, target, element, eff);
+}
+
+/**
+ * Summarize (and remove from the log) the effective toughness recorded since index `mark`, keyed by
+ * target: entries dealt by `src` or its summons, or every remaining entry when `all` is set (ability frames).
+ */
+export function takeToughness(b: Battle, mark: number, src: number, all = false): Record<string, number> | undefined {
+  const log = b.trace.toughLog;
+  if (log.length <= mark) return undefined;
+  const out: Record<string, number> = {};
+  for (let k = log.length - 1; k >= mark; k--) {
+    const entry = log[k];
+    if (!all && entry.src !== src && b.defs[entry.src]?.master !== src) continue;
+    out[entry.target] = (out[entry.target] ?? 0) + entry.amount;
+    log.splice(k, 1);
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 /** Damage instances from `src` to `target`. No attack events: use `attack` for abilities. */
@@ -697,7 +774,7 @@ export function hit(b: Battle, src: number, target: number, spec: HitSpec): HitR
     }
     const phaseBefore = b.st.units[target].phase;
     const killed = damageUnit(b, target, bd.damage, src, spec.kind, spec.element);
-    const broke = spec.toughness && b.st.units[target].phase === phaseBefore ? toughnessDamage(b, src, target, spec.toughness, spec.element, spec.ignoreWeakness, spec.toughnessFactor) : false;
+    const broke = spec.toughness && b.st.units[target].phase === phaseBefore ? toughnessAndRecord(b, src, target, spec.toughness, spec.element, !!spec.ignoreWeakness, spec.toughnessFactor) : false;
     const result: HitResult = { source: src, target, kind: spec.kind, element: spec.element, damage: bd.damage, crit: bd.crit, killed, broke, breakdown: bd };
     results.push(result);
     push(b, 'hit', `${spec.name ?? spec.kind} → ${b.defs[target].name}：${bd.damage.toFixed(0)}${bd.crit ? '（暴擊）' : ''}`, {
@@ -727,6 +804,7 @@ export function attack(b: Battle, src: number, targets: number | number[], specs
   const list = (Array.isArray(targets) ? targets : [targets]).filter((t) => alive(b, t));
   if (!list.length) return [];
   const attackKind = kind as 'basic' | 'skill' | 'ult' | 'fua' | 'technique' | 'elation';
+  const mark = b.trace.toughLog.length;
   const frame = b.trace.coalesce;
   const coalesced = frame !== null && !b.trace.inEmit && (src === frame.actor || b.defs[frame.actor]?.master === src);
   if (coalesced) {
@@ -749,7 +827,8 @@ export function attack(b: Battle, src: number, targets: number | number[], specs
     for (const t of list) if (!frame.afterTargets.includes(t)) frame.afterTargets.push(t);
   } else {
     onAttackCompleted(b, src, list);
-    emit(b, { type: 'afterAttack', unit: src, kind: attackKind, targets: list });
+    const toughness = takeToughness(b, mark, src);
+    emit(b, toughness ? { type: 'afterAttack', unit: src, kind: attackKind, targets: list, toughness } : { type: 'afterAttack', unit: src, kind: attackKind, targets: list });
   }
   return results;
 }
@@ -886,7 +965,13 @@ export function createContext(b: Battle): Ctx {
       emit(b, { type: 'shieldApplied', target, source, amount });
       return inst;
     },
-    toughness: (src, target, amount, element, ignoreWeakness, factorOverride) => toughnessDamage(b, src, target, amount, element, ignoreWeakness, factorOverride),
+    toughness: (src, target, amount, element, ignoreWeakness, factorOverride) => toughnessAndRecord(b, src, target, amount, element, !!ignoreWeakness, factorOverride),
+    setExtraToughness: (target, amount) => {
+      const u = b.st.units[target];
+      if (!u || !b.defs[target]?.enemy) return;
+      u.extraToughnessMax = Math.max(0, amount);
+      u.extraToughness = u.extraToughnessMax;
+    },
     queueFua: (unit, ability, targets) => void b.st.fuaQueue.push({ unit, ability, targets }),
     note: (text, data) => push(b, 'info', text, { data }),
     random: () => nextRandom(b.st.rng),

@@ -57,6 +57,8 @@ export interface Battle {
       beforeTargets: number[];
       afterTargets: number[];
     } | null;
+    /** Effective toughness reductions recorded since the current attack began (see `takeToughness`). */
+    toughLog: { src: number; target: number; amount: number }[];
   };
   /** Spawns reserve enemies of the active wave up to `rules.maxEnemiesOnField` when a slot opens. */
   refillWave?: () => void;

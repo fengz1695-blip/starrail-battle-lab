@@ -1,4 +1,4 @@
-import { changeSp, createContext, gainEnergy, onAttackCompleted, resync, tickBreakControl, tickDot, tickHot } from './combat.ts';
+import { changeSp, createContext, gainEnergy, onAttackCompleted, resync, takeToughness, tickBreakControl, tickDot, tickHot } from './combat.ts';
 import { alive, blocked, cannotAct, emit, foes, isOffField, push, stats, touch, type Battle, type ResolvedOptions } from './internal.ts';
 import type { ActionCommand, Ability, Ctx, Rules, UnitDef } from './kit.ts';
 import { makeRng } from './rng.ts';
@@ -175,7 +175,7 @@ export function createBattle(defs: UnitDef[], options: BattleOptions = {}, rules
     rules: mergedRules,
     st: createState(defs, resolved.seed, mergedRules.firstCycleAv ?? 150),
     ctx: undefined as unknown as Ctx,
-    trace: { actor: -1, enemiesHit: [], inEmit: false, coalesce: null },
+    trace: { actor: -1, enemiesHit: [], inEmit: false, coalesce: null, toughLog: [] },
   };
   b.ctx = createContext(b);
   b.refillWave = () => void spawnWaveEnemies(b, b.st.wave, true);
@@ -185,7 +185,7 @@ export function createBattle(defs: UnitDef[], options: BattleOptions = {}, rules
 
 /** An independent copy that shares the static definitions. Cheap enough for search to branch on. */
 export function cloneBattle(b: Battle): Battle {
-  const clone: Battle = { ...b, st: structuredClone(b.st), trace: { actor: -1, enemiesHit: [], inEmit: false, coalesce: null } };
+  const clone: Battle = { ...b, st: structuredClone(b.st), trace: { actor: -1, enemiesHit: [], inEmit: false, coalesce: null, toughLog: [] } };
   clone.ctx = createContext(clone);
   clone.refillWave = () => void spawnWaveEnemies(clone, clone.st.wave, true);
   return clone;
@@ -280,6 +280,7 @@ function perform(b: Battle, i: number, ability: Ability, targets: number[], via:
   });
 
   const outerCoalesce = b.trace.coalesce;
+  const toughMark = b.trace.toughLog.length;
   const frame: NonNullable<Battle['trace']['coalesce']> = {
     actor: i,
     attacker: i,
@@ -295,7 +296,9 @@ function perform(b: Battle, i: number, ability: Ability, targets: number[], via:
   }
   if (frame.kind !== null && frame.afterTargets.length > 0) {
     onAttackCompleted(b, frame.attacker, frame.afterTargets);
-    emit(b, { type: 'afterAttack', unit: frame.attacker, kind: frame.kind, targets: frame.afterTargets });
+    // Every toughness entry recorded during the frame belongs to this attack (nested attacks took theirs already).
+    const toughness = takeToughness(b, toughMark, i, true);
+    emit(b, toughness ? { type: 'afterAttack', unit: frame.attacker, kind: frame.kind, targets: frame.afterTargets, toughness } : { type: 'afterAttack', unit: frame.attacker, kind: frame.kind, targets: frame.afterTargets });
   }
   drainFua(b);
   if (ability.sp) changeSp(b, ability.sp, i);
@@ -310,6 +313,7 @@ function perform(b: Battle, i: number, ability: Ability, targets: number[], via:
   }
   resync(b);
   emit(b, { type: 'abilityEnd', unit: i, ability: ability.id, kind: evKind, via: evVia });
+  b.trace.toughLog.length = 0;
   b.trace.actor = outer.actor;
   b.trace.enemiesHit = outer.enemiesHit;
 }
@@ -546,6 +550,8 @@ function beginTurn(b: Battle, i: number): boolean {
     if (!keptBroken) {
       u.broken = false;
       u.toughness = def.enemy.maxToughness;
+      // The extra toughness pool (e.g. Fugue's 雲火昭) is restored together with the toughness bar.
+      if ((u.extraToughnessMax ?? 0) > 0) u.extraToughness = u.extraToughnessMax;
     }
   }
   push(b, 'turn', `${def.name} 的回合${st.currentIsExtra ? '（額外回合）' : ''}`, { unit: i, data: { av: st.totalAv, cycle: cycleOf(b), extra: st.currentIsExtra } });

@@ -103,6 +103,14 @@ export interface Module {
    */
   toughnessWeakness?: (ctx: Ctx, self: number, target: number, element: Element) => boolean;
   /**
+   * Team-wide adjustment for when `ally` (on `self`'s side) deals toughness damage to `target` with
+   * `element` the target is NOT weak to: return the fraction of toughness still dealt (e.g. 0.5 for
+   * "can reduce Toughness when attacking enemies without the corresponding Weakness, equal to 50% of
+   * the original value"). The best offer among living allies applies. It replaces (never stacks with)
+   * the attacker's own non-weakness factor and is ignored when the attack already ignores Weakness.
+   */
+  teamNonWeakToughness?: (ctx: Ctx, self: number, ally: number, target: number, element: Element) => number | undefined;
+  /**
    * Minimum energy required before an ultimate command can be used. Defaults to max energy.
    * Kits with several ultimate tiers or partial costs (Argenti, Yunli) lower this.
    */
@@ -113,6 +121,8 @@ export interface Module {
 
 export interface Kit extends Module {
   abilities: Record<string, Ability>;
+  /** Label of the unit's ultimate meter when it is not ordinary Energy (e.g. 殘夢, 飛黃). */
+  meterLabel?: string;
   /** Picks the turn action when the driver lets the unit decide. */
   decide?: (ctx: Ctx, self: number) => ActionCommand;
   /** Lists every legal turn action; the optimizer branches over these. */
@@ -314,6 +324,11 @@ export interface Ctx {
   consumeHp(target: number, amount: number, source?: number): number;
   /** Implant an extra weakness onto an enemy target; emits `weaknessImplant` and returns true if newly added. */
   implantWeakness(target: number, element: Element, source?: number): boolean;
+  /**
+   * Set the extra toughness pool of an enemy (e.g. Fugue's 雲火昭): it is chipped while the enemy is
+   * broken and restored when the enemy recovers. 0 removes it.
+   */
+  setExtraToughness(target: number, amount: number): void;
   /** Add Punchlines (笑點 / 爽點) to the shared team pool; returns actual amount added. */
   addPunchlines(amount: number, source?: number): number;
   /** Emit an engine event to all modules. */
