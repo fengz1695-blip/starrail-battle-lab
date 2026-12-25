@@ -1,10 +1,10 @@
 import type { Battle, BattleOptions, Module, Rules, Stats, UnitDef } from '../../engine/src/index.ts';
 import { addStats, createBattle } from '../../engine/src/index.ts';
-import { getCharacter, getLightCone, relicPieceStats, relicSetCounts, relicSetStats, relicStats, skillLevel, type RelicLoadout } from '../../data/src/index.ts';
+import { getCharacter, getLightCone, relicPieceStats, relicSetCounts, relicSetStats, relicStats, scalingParam, skillLevel, type RelicLoadout } from '../../data/src/index.ts';
 import { fireflyCountdownDef, lightningLordDef, lingshaFuyuanDef, robinCountdownDef, topazNumbyDef, JY_TALENT_LL_ID } from './characters.ts';
 import { danhengPermansorSpiritDef } from './danhengPermansor.ts';
 import { qianyeCountdownDef } from './qianye.ts';
-import { modState, sv } from './helpers.ts';
+import { hasAnyShield, modState, sv } from './helpers.ts';
 import { buildEnemyUnit, type EnemyBuildOptions } from './enemies.ts';
 import { lightConeModules, lightConeStaticStats, relicModules } from './equipment.ts';
 import { ahaCountdownDef } from './elation.ts';
@@ -507,6 +507,57 @@ function teamAuraModules(team: AllyBuildConfig[]): Module[] {
             break;
           }
         }
+      },
+    });
+  }
+  // --- Light cones with team-wide conditional effects ---
+  const lcWearerAlive = (ctx: { count(): number; def(i: number): { side: string; modules?: { id: string }[]; summon?: boolean }; alive(i: number): boolean }, moduleId: string): boolean => {
+    for (let i = 0; i < ctx.count(); i++) {
+      const d = ctx.def(i);
+      if (d.side === 'ally' && ctx.alive(i) && d.modules?.some((m) => m.id === moduleId)) return true;
+    }
+    return false;
+  };
+  if (team.some((a) => a.lightConeId === '21036')) {
+    // 21036 美夢小鎮大冒險: the wearer's latest Basic/Skill/Ultimate raises all allies' DMG of that type.
+    out.push({
+      id: 'aura:lc21036',
+      name: '美夢小鎮大冒險',
+      modifyHit: (ctx, _self, mods, _target, hit) => {
+        for (let i = 0; i < ctx.count(); i++) {
+          const d = ctx.def(i);
+          if (d.side !== 'ally' || !ctx.alive(i) || !d.modules?.some((m) => m.id === 'lc:21036')) continue;
+          const st = modState<{ kind: string; value: number }>(ctx, i, 'lc:21036');
+          if (st.kind && st.kind === hit.kind) mods.dmgBoost += st.value;
+        }
+      },
+    });
+  }
+  const lc53 = team.find((a) => a.lightConeId === '21053');
+  if (lc53) {
+    // 21053 願旅途永遠坦然: while a wearer is alive, allies holding a shield deal +sp(1) DMG.
+    const value = scalingParam(getLightCone('21053')?.skill?.params, 1, lc53.superimposition ?? 1);
+    out.push({
+      id: 'aura:lc21053',
+      name: '願旅途永遠坦然',
+      modifyHit: (ctx, self, mods) => {
+        if (value > 0 && lcWearerAlive(ctx, 'lc:21053') && hasAnyShield(ctx, self)) mods.dmgBoost += value;
+      },
+    });
+  }
+  const lc55 = team.find((a) => a.lightConeId === '21055');
+  if (lc55) {
+    // 21055 直到明天的明天: while a wearer is alive, allies at ≥sp(1) HP deal +sp(2) DMG.
+    const params = getLightCone('21055')?.skill?.params;
+    const threshold = scalingParam(params, 1, lc55.superimposition ?? 1);
+    const value = scalingParam(params, 2, lc55.superimposition ?? 1);
+    out.push({
+      id: 'aura:lc21055',
+      name: '直到明天的明天',
+      modifyHit: (ctx, self, mods) => {
+        if (value <= 0 || !lcWearerAlive(ctx, 'lc:21055')) return;
+        const u = ctx.unit(self);
+        if (u.maxHp > 0 && u.hp / u.maxHp >= threshold - 1e-9) mods.dmgBoost += value;
       },
     });
   }
