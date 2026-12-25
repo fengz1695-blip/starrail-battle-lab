@@ -274,6 +274,9 @@ interface UnitSnap {
   toughness: number;
   maxToughness: number;
   broken: boolean;
+  /** Extra toughness pool (e.g. Fugue's 雲火昭) and its full size. */
+  extraToughness?: number;
+  extraToughnessMax?: number;
   alive: boolean;
   deployed: boolean;
   phase: number;
@@ -324,6 +327,8 @@ function snapshot(b: Battle): UnitSnap[] {
       toughness: u.toughness,
       maxToughness: d.enemy?.maxToughness ?? 0,
       broken: u.broken,
+      extraToughness: u.extraToughness,
+      extraToughnessMax: u.extraToughnessMax,
       alive: u.alive,
       deployed: u.deployed,
       phase: u.phase,
@@ -340,7 +345,7 @@ function snapshot(b: Battle): UnitSnap[] {
         stats: s.stats ? Object.entries(s.stats).filter(([, v]) => typeof v === 'number' && Math.abs(v) > 1e-12).map(([key, value]) => ({ key, value: value as number })) : undefined,
       })),
       stats: st,
-      meterLabel: d.kit.id === 'char:1308' ? '殘夢' : d.maxEnergy > 0 ? '能量' : undefined,
+      meterLabel: d.kit.meterLabel ?? (d.kit.id === 'char:1308' ? '殘夢' : d.maxEnergy > 0 ? '能量' : undefined),
     });
   }
   return out;
@@ -1038,6 +1043,12 @@ function BattleUnitCard({ unit, active, onDetail }: { unit: UnitSnap; active: bo
               <div className="bar-label small"><span>韌性 {Math.round(unit.toughness)}</span><span>/ {Math.round(unit.maxToughness)}</span></div>
             </>
           )}
+          {unit.side === 'enemy' && (unit.extraToughnessMax ?? 0) > 0 && (
+            <>
+              <div className="bar extra-tough" title="額外韌性（雲火昭）"><div style={{ width: `${Math.max(0, Math.min(100, ((unit.extraToughness ?? 0) / (unit.extraToughnessMax ?? 1)) * 100))}%` }} /></div>
+              <div className="bar-label small"><span>額外韌性 {Math.round(unit.extraToughness ?? 0)}</span><span>/ {Math.round(unit.extraToughnessMax ?? 0)}</span></div>
+            </>
+          )}
         </div>
       </div>
       <div className="bu-status-row">
@@ -1086,6 +1097,7 @@ function UnitDetailDrawer({ frame, unit, onClose }: { frame: Frame; unit: UnitSn
             <div><span>{unit.meterLabel ?? '能量'}</span><b>{unit.energy.toFixed(1)} / {unit.maxEnergy}</b></div>
             <div><span>行動值 AV</span><b>{Number.isFinite(unit.av) ? unit.av.toFixed(1) : '∞'}</b></div>
             {unit.side === 'enemy' && <div><span>韌性</span><b>{Math.round(unit.toughness)} / {Math.round(unit.maxToughness)}{unit.broken ? '（已擊破）' : ''}</b></div>}
+            {unit.side === 'enemy' && (unit.extraToughnessMax ?? 0) > 0 && <div><span>額外韌性</span><b>{Math.round(unit.extraToughness ?? 0)} / {Math.round(unit.extraToughnessMax ?? 0)}</b></div>}
             <div><span>目前步數</span><b>第 {frame.step + 1} 步・輪次 {frame.cycle}</b></div>
           </div>
         </div>

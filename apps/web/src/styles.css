@@ -360,6 +360,7 @@ tr:hover > td { background: rgba(255, 255, 255, 0.016); }
 .battle-unit.enemy .bar.hp > div { background: linear-gradient(90deg, #ff7988, #ffb3ba); box-shadow: 0 0 8px rgba(255, 124, 137, 0.35); }
 .bar.energy > div { background: linear-gradient(90deg, #d8a747, #ffe7a5); }
 .bar.tough > div { background: linear-gradient(90deg, #f0b85c, #fff0c4); }
+.bar.extra-tough > div { background: linear-gradient(90deg, #b9c8e6, #ffffff); }
 .bar-label { display: flex; justify-content: space-between; gap: 4px; font-size: 9px; color: #d9e4f7; margin-top: 2px; font-family: 'Cascadia Mono', Consolas, monospace; }
 .bar-label.small { font-size: 8px; color: var(--muted); margin-top: 1px; }
 .battle-unit.acting .bar.hp > div { filter: brightness(1.15); }
