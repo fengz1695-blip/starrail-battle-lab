@@ -126,7 +126,7 @@ describe('Seele 加強', () => {
 
 describe('Kafka 加強', () => {
   it('skill detonates main DoTs at 75% and adjacent DoTs at 50%; ult detonates all DoT types at 120%; E2 aura is 33%', () => {
-    const b = make({ characterId: '1005' }, [{ enemyId: '501211002', level: 85, growth: 1, hpMult: 1000, atkMult: 0.02, count: 2 }]);
+    const b = make({ characterId: '1005', eidolon: 2 }, [{ enemyId: '501211002', level: 85, growth: 1, hpMult: 1000, atkMult: 0.02, count: 2 }]);
     const atk = b.ctx.stats(0).ATK!;
     expect(b.ctx.stats(0).DOT_BOOST!).toBeCloseTo(0.33, 9);
     for (const idx of [1, 2]) {

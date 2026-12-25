@@ -107,8 +107,10 @@ describe('Kafka kit (DoT detonation, Shock, team DoT aura)', () => {
     expect(b.st.units[1].statuses.find((s) => s.id === 'kafka:shock')?.remaining).toBe(2);
   });
 
-  it('E2 aura grants all allies +25% DoT damage while Kafka is on the team', () => {
-    const b = createSimulation({ team: [{ characterId: '1102', technique: false }, { characterId: '1005', technique: false }], enemies: [{ enemyId: '501211002', level: 85, growth: 1, hpMult: 1000 }] }, { log: false });
+  it('E2 aura grants all allies +25% DoT damage only when Kafka has E2', () => {
+    const e0 = createSimulation({ team: [{ characterId: '1102', technique: false }, { characterId: '1005', technique: false }], enemies: [{ enemyId: '501211002', level: 85, growth: 1, hpMult: 1000 }] }, { log: false });
+    expect(e0.ctx.stats(0).DOT_BOOST ?? 0).toBeCloseTo(0, 9);
+    const b = createSimulation({ team: [{ characterId: '1102', technique: false }, { characterId: '1005', eidolon: 2, technique: false }], enemies: [{ enemyId: '501211002', level: 85, growth: 1, hpMult: 1000 }] }, { log: false });
     expect(b.ctx.stats(0).DOT_BOOST).toBeCloseTo(0.25, 9);
     b.ctx.apply(1, { id: 't:dot', name: 'dot', kind: 'dot', turns: 2, dot: { element: 'Fire', scaling: { ATK: 1 } } }, 0);
     const dotHit = b.ctx.hit(0, 1, { element: 'Fire', kind: 'dot', baseOverride: 1000 })[0].breakdown;

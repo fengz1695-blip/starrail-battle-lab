@@ -12,12 +12,25 @@ export interface CoreStats {
   SPD: number;
 }
 
-/** `into += from × mult`, key by key. Zero and absent values are skipped. */
+/** Multiplicative stacking of two damage-reduction fractions in [0, 1]: 1 − (1 − a)(1 − b). */
+export function combineReduction(current: number, added: number): number {
+  const c = Math.min(1, Math.max(0, current));
+  const a = Math.min(1, Math.max(0, added));
+  return 1 - (1 - c) * (1 - a);
+}
+
+/** `into += from × mult`, key by key (`DMG_REDUCTION` stacks multiplicatively). Zero and absent values are skipped. */
 export function addStats(into: Stats, from: Stats | undefined, mult = 1): void {
   if (!from) return;
   for (const key in from) {
     const value = from[key as StatKey];
-    if (value) into[key as StatKey] = (into[key as StatKey] ?? 0) + value * mult;
+    if (!value) continue;
+    if (key === 'DMG_REDUCTION' && value > 0) {
+      const factor = mult === 1 ? Math.min(1, value) : 1 - Math.pow(1 - Math.min(1, value), Math.max(0, mult));
+      into.DMG_REDUCTION = combineReduction(into.DMG_REDUCTION ?? 0, factor);
+    } else {
+      into[key as StatKey] = (into[key as StatKey] ?? 0) + value * mult;
+    }
   }
 }
 

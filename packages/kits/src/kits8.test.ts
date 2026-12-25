@@ -28,7 +28,8 @@ describe('Topaz & Numby kit (負債證明, Numby summon, follow-up advance, 漲�
     expect(debt.stats!.FUA_VULN!).toBeCloseTo(0.5, 9);
     const skillHit = b.st.log.find((e) => e.kind === 'hit' && str(e, 'name') === '支付困難？·帳帳')!;
     expect(num(skillHit, 'base')).toBeCloseTo(atk * 1.5, 4);
-    expect(num(skillHit, 'dmgBoost')).toBeCloseTo(0.224 + 0.5, 6); // Topaz Fire DMG trace + 負債證明
+    expect(num(skillHit, 'dmgBoost')).toBeCloseTo(0.224, 6); // Topaz Fire DMG trace
+    expect(num(skillHit, 'vuln')).toBeCloseTo(0.5, 6); // 負債證明 is in the vulnerability zone
     expect(str(skillHit, 'kind')).toBe('fua');
     // The skill's follow-up hit on the debt target advanced Numby by 50%.
     expect(b.st.units[numby].av).toBeCloseTo(av0 - 0.5 * (10000 / 80), 6);
@@ -36,7 +37,8 @@ describe('Topaz & Numby kit (負債證明, Numby summon, follow-up advance, 漲�
     b.defs[0].kit.abilities.basic.use(b.ctx, 0, [enemyIdx]);
     const basicHit = b.st.log.find((e) => e.kind === 'hit' && str(e, 'name') === '赤字……')!;
     expect(str(basicHit, 'kind')).toBe('fua');
-    expect(num(basicHit, 'dmgBoost')).toBeCloseTo(0.224 + 0.5, 6);
+    expect(num(basicHit, 'dmgBoost')).toBeCloseTo(0.224, 6);
+    expect(num(basicHit, 'vuln')).toBeCloseTo(0.5, 6);
     expect(b.st.units[numby].av).toBeCloseTo(0, 6);
   });
 
@@ -189,7 +191,7 @@ describe('Luocha kit (auto skill trigger, 白花之刻 → 結界 field healing,
   it('E1/E4: field grants +20% ATK to all allies and weakens enemies (−12% DMG dealt); field lasts 2 Luocha turns', () => {
     const b = createSimulation({ team: [{ characterId: '1203', technique: true, eidolon: 4 }, { characterId: '1102', technique: false }], enemies: [enemyDef()] }, { log: true });
     const enemyIdx = 2;
-    expect(b.ctx.status(enemyIdx, 'luo:weak')!.stats!.DMG_P!).toBeCloseTo(-0.12, 9);
+    expect(b.ctx.status(enemyIdx, 'luo:weak')!.stats!.WEAKEN!).toBeCloseTo(0.12, 9);
     expect(b.ctx.stats(0).ATK_P!).toBeCloseTo(0.28 + 0.2, 9); // Luocha trace 28% + E1 20%
     expect(b.ctx.stats(1).ATK_P!).toBeCloseTo(0.28 + 0.2, 9); // Seele trace 28% + E1 20%
     let luochaTurns = 0;

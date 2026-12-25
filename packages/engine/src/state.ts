@@ -34,6 +34,10 @@ export interface UnitState {
   phase: number;
   alive: boolean;
   deployed: boolean;
+  /** True once an enemy has entered the battlefield (distinguishes unspawned reserves from defeated enemies). */
+  spawned: boolean;
+  /** Set at turn start when the unit skips its turn due to Freeze; triggers 50% action advance when Freeze expires at turn end. */
+  thawing: boolean;
   statuses: import('./status.ts').StatusInstance[];
   /** Runtime state of each module, in module order. */
   mods: unknown[];
@@ -60,6 +64,10 @@ export interface BattleState {
   /** Indices of the units whose technique actually resolved at battle start. */
   techniquesCast: number[];
   totalAv: number;
+  /** Completed MoC-style cycles (`T`: 0 during 0T [first 150 AV], +1 for each further 100 AV). */
+  cyclesUsed: number;
+  /** Remaining action value in the current cycle before `cyclesUsed` increments. */
+  cycleAvLeft: number;
   steps: number;
   /** Number of turns taken by anyone; identifies "the turn in which a status was applied". */
   turnSeq: number;

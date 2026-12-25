@@ -2,7 +2,7 @@ import { computeDamage, NOT_BROKEN_MULTIPLIER } from './damage.ts';
 import { alive, core, emit, foes, friends, push, stats, syncAll, syncSpeed, touch, type Battle } from './internal.ts';
 import type { Ctx } from './kit.ts';
 import { nextRandom } from './rng.ts';
-import { scaleStats } from './stats.ts';
+import { combineReduction, scaleStats } from './stats.ts';
 import { toInstance, type StatusInstance, type StatusSpec } from './status.ts';
 import { ELEMENTAL_DMG, ELEMENTAL_RES_PEN, ELEMENTAL_VULN, isAttack, type Breakdown, type DamageKind, type Element, type HitMods, type HitResult, type HitSpec, type Scaling } from './types.ts';
 
@@ -22,6 +22,7 @@ function breakdownLog(bd: Breakdown): BreakdownLog {
     resMulti: bd.resMulti,
     vuln: bd.vuln,
     dmgReduction: bd.dmgReduction,
+    weaken: bd.weaken,
     universal: bd.universal,
     finalDmg: bd.finalDmg,
     damage: bd.damage,
@@ -103,6 +104,7 @@ export function applyStatus(b: Battle, target: number, spec: StatusSpec, source 
     inst.durationLabel = spec.durationLabel;
     if (spec.stats) inst.stats = { ...spec.stats };
     if (spec.dot) inst.dot = { ...spec.dot };
+    if (spec.breakDamage !== undefined) inst.breakDamage = spec.breakDamage;
   } else {
     inst = toInstance({ ...spec, maxStacks: spec.maxStacks ?? 1 }, source, b.st.statusSeq++);
     u.statuses.push(inst);
@@ -186,23 +188,61 @@ export function grantExtraTurn(b: Battle, i: number): void {
   if (i !== b.st.current) u.av = 0;
 }
 
-function damageUnit(b: Battle, target: number, amount: number, source: number, kind: DamageKind, element: Element): boolean {
+function consumeShields(b: Battle, target: number, amount: number, logAbsorb: boolean): { incoming: number; absorbed: number } {
   const u = b.st.units[target];
-  // Shields absorb damage before HP, consumed in status order.
   let incoming = amount;
   let absorbed = 0;
+  let brokeAny = false;
   for (const st of u.statuses) {
-    if (!st.shield || st.shield <= 0) continue;
+    if (st.shield === undefined || st.shield <= 0) continue;
     const part = Math.min(st.shield, incoming);
     st.shield -= part;
     incoming -= part;
     absorbed += part;
+    if (st.shield <= 1e-9) {
+      st.shield = 0;
+      brokeAny = true;
+    }
     if (incoming <= 0) break;
   }
-  if (absorbed > 0) {
+  if (brokeAny) {
+    u.statuses = u.statuses.filter((s) => s.shield === undefined || s.shield > 1e-9);
     touch(b, target);
+    stats(b, target);
+  } else if (absorbed > 0) {
+    touch(b, target);
+  }
+  if (absorbed > 0 && logAbsorb) {
     push(b, 'info', `護盾吸收 ${absorbed.toFixed(0)} 傷害（${b.defs[target].name}）`, { target, data: { absorbed } });
   }
+  return { incoming, absorbed };
+}
+
+function tryPreventAllyDeath(b: Battle, target: number): boolean {
+  if (b.defs[target].side !== 'ally') return false;
+  const u = b.st.units[target];
+  let prevented = false;
+  for (let k = 0; k < b.mods.length && !prevented; k++) {
+    if (b.defs[k].side !== 'ally' || !alive(b, k)) continue;
+    const list = b.mods[k];
+    for (let m = 0; m < list.length; m++) {
+      if (list[m].preventDeath?.(b.ctx, k, target)) {
+        prevented = true;
+        break;
+      }
+    }
+  }
+  if (prevented) {
+    if (u.hp < 1) u.hp = 1;
+    touch(b, target);
+  }
+  return prevented;
+}
+
+function damageUnit(b: Battle, target: number, amount: number, source: number, kind: DamageKind, element: Element): boolean {
+  const u = b.st.units[target];
+  // Shields absorb damage before HP, consumed in status order; depleted shields expire immediately.
+  const { incoming } = consumeShields(b, target, amount, true);
   const dealt = Math.min(u.hp, incoming);
   u.hp -= dealt;
   touch(b, target);
@@ -232,71 +272,46 @@ function damageUnit(b: Battle, target: number, amount: number, source: number, k
       return false;
     }
   }
-  if (u.hp <= 1e-9) {
-    // Death prevention for allies (e.g. Fu Xuan E2): an alive ally module may veto the defeat and heal.
-    if (b.defs[target].side === 'ally') {
-      let prevented = false;
-      for (let k = 0; k < b.mods.length && !prevented; k++) {
-        if (b.defs[k].side !== 'ally' || !alive(b, k)) continue;
-        const list = b.mods[k];
-        for (let m = 0; m < list.length; m++) {
-          if (list[m].preventDeath?.(b.ctx, k, target)) {
-            prevented = true;
-            break;
-          }
-        }
-      }
-      if (prevented) {
-        if (u.hp < 1) u.hp = 1;
-        touch(b, target);
-        return false;
-      }
-    }
-  }
+  if (u.hp <= 1e-9 && tryPreventAllyDeath(b, target)) return false;
   if (u.hp > 1e-9) return false;
   u.hp = 0;
   u.alive = false;
   u.statuses = [];
   u.extraNext = false;
+  u.thawing = false;
   push(b, 'death', `${b.defs[target].name} 倒下`, { unit: source, target });
   emit(b, { type: 'unitDown', unit: target, source });
   if (b.defs[source].side !== b.defs[target].side) gainEnergy(b, source, b.rules.killEnergy, '擊敗敵人');
+  if (b.defs[target].side === 'enemy') b.refillWave?.();
   return true;
 }
 
 /**
  * Apply damage redirected from another ally (e.g. Fu Xuan's 窮觀陣) to `owner`: the owner's own
- * damage reduction and shields apply, then HP. May defeat the owner.
+ * damage reduction and shields apply, then HP. Honors death-prevention hooks before defeating `owner`.
  */
 function redirectedDamage(b: Battle, owner: number, amount: number, source: number, kind: DamageKind, element: Element): void {
   const u = b.st.units[owner];
   if (!u.alive || amount <= 0) return;
   const reduction = Math.min(1, Math.max(0, stats(b, owner).DMG_REDUCTION ?? 0));
-  let incoming = amount * (1 - reduction);
-  let absorbed = 0;
-  for (const st of u.statuses) {
-    if (!st.shield || st.shield <= 0) continue;
-    const part = Math.min(st.shield, incoming);
-    st.shield -= part;
-    incoming -= part;
-    absorbed += part;
-    if (incoming <= 0) break;
-  }
-  if (absorbed > 0) touch(b, owner);
+  const { incoming, absorbed } = consumeShields(b, owner, amount * (1 - reduction), false);
   const dealt = Math.min(u.hp, incoming);
   u.hp -= dealt;
   touch(b, owner);
+  b.st.units[source].damageDealt += dealt;
   emit(b, { type: 'damage', source, target: owner, amount: dealt, kind, element });
   push(b, 'info', `${b.defs[owner].name} 分攤傷害 ${dealt.toFixed(0)}${absorbed > 0 ? `（護盾吸收 ${absorbed.toFixed(0)}）` : ''}`, {
     unit: source,
     target: owner,
     data: { shared: dealt, absorbed },
   });
+  if (u.hp <= 1e-9 && tryPreventAllyDeath(b, owner)) return;
   if (u.hp <= 1e-9) {
     u.hp = 0;
     u.alive = false;
     u.statuses = [];
     u.extraNext = false;
+    u.thawing = false;
     push(b, 'death', `${b.defs[owner].name} 倒下`, { unit: source, target: owner });
     emit(b, { type: 'unitDown', unit: owner, source });
     if (b.defs[source].side !== b.defs[owner].side) gainEnergy(b, source, b.rules.killEnergy, '擊敗敵人');
@@ -312,14 +327,85 @@ function applyBreakEffect(b: Battle, target: number, source: number, element: El
   const effect = b.rules.breakEffects[element];
   const enemy = b.defs[target].enemy;
   if (!effect || !enemy) return;
-  if (effect.extraDelay) delayUnit(b, target, effect.extraDelay);
-  if (effect.spdDebuff) {
+  const levelBase = b.rules.breakBase(b.defs[source].level);
+  const toughFactor = 0.5 + enemy.maxToughness / 120;
+  const be = stats(b, source).BE ?? 0;
+  const isEliteOrBoss = enemy.rank === 'elite' || enemy.rank === 'boss';
+
+  if (effect.extraDelay) {
+    const delay = effect.delayScaleWithBe ? effect.extraDelay * (1 + be) : effect.extraDelay;
+    delayUnit(b, target, delay);
+  }
+  if (effect.spdDebuff && effect.control !== 'imprison') {
     applyStatus(b, target, { id: `break:${element}:slow`, name: `${b.defs[source].name}的${element}擊破`, kind: 'debuff', stats: { SPD_P: -effect.spdDebuff }, turns: effect.spdTurns ?? 2 }, source);
   }
   if (effect.control && !enemy.controlImmune) {
-    applyStatus(b, target, { id: `break:${element}:control`, name: `${element}擊破`, kind: 'control', control: effect.control, turns: effect.controlTurns ?? 1 }, source);
+    const breakDamage = effect.freezeBreakMul !== undefined ? levelBase * effect.freezeBreakMul : undefined;
+    const statsMod = effect.control === 'imprison' && effect.spdDebuff ? { SPD_P: -effect.spdDebuff } : undefined;
+    applyStatus(
+      b,
+      target,
+      {
+        id: `break:${element}:control`,
+        name: `${element}擊破`,
+        kind: 'control',
+        control: effect.control,
+        turns: effect.controlTurns ?? 1,
+        stats: statsMod,
+        breakDamage,
+      },
+      source,
+    );
   }
-  if (effect.dotTurns && effect.dotMul) {
+  if (effect.entangleMul && !enemy.controlImmune) {
+    applyStatus(
+      b,
+      target,
+      {
+        id: 'break:Quantum:entangle',
+        name: '糾纏',
+        kind: 'control',
+        control: 'entangle',
+        turns: effect.entangleTurns ?? 1,
+        maxStacks: effect.entangleMaxStacks ?? 5,
+        breakDamage: levelBase * effect.entangleMul * toughFactor,
+      },
+      source,
+    );
+  }
+  if (effect.bleedHpRatioNormal !== undefined && effect.bleedHpRatioElite !== undefined) {
+    const hpRatio = isEliteOrBoss ? effect.bleedHpRatioElite : effect.bleedHpRatioNormal;
+    const cap = (effect.bleedToughnessCapMul ?? 2) * levelBase * toughFactor;
+    applyStatus(
+      b,
+      target,
+      {
+        id: `break:${element}:dot`,
+        name: '裂傷（擊破）',
+        kind: 'dot',
+        turns: effect.dotTurns ?? 2,
+        dot: { element, name: '裂傷（擊破）', isBreakDot: true, targetMaxHpRatio: hpRatio, breakCap: cap },
+      },
+      source,
+    );
+  } else if (effect.dotTurns && effect.levelDotMul) {
+    const addStacks = effect.eliteStacks && isEliteOrBoss ? effect.eliteStacks : 1;
+    for (let s = 0; s < addStacks; s++) {
+      applyStatus(
+        b,
+        target,
+        {
+          id: `break:${element}:dot`,
+          name: `${element}擊破持續傷害`,
+          kind: 'dot',
+          turns: effect.dotTurns,
+          maxStacks: effect.dotMaxStacks ?? 1,
+          dot: { element, name: `${element}擊破持續傷害`, isBreakDot: true, breakAmount: levelBase * effect.levelDotMul },
+        },
+        source,
+      );
+    }
+  } else if (effect.dotTurns && effect.dotMul) {
     applyStatus(
       b,
       target,
@@ -329,7 +415,7 @@ function applyBreakEffect(b: Battle, target: number, source: number, element: El
         kind: 'dot',
         turns: effect.dotTurns,
         maxStacks: effect.dotMaxStacks ?? 1,
-        dot: { element, name: `${element}擊破持續傷害`, breakAmount: breakDamageBase(b, source, element, enemy.maxToughness) * effect.dotMul },
+        dot: { element, name: `${element}擊破持續傷害`, isBreakDot: true, breakAmount: breakDamageBase(b, source, element, enemy.maxToughness) * effect.dotMul },
       },
       source,
     );
@@ -377,7 +463,8 @@ export function hit(b: Battle, src: number, target: number, spec: HitSpec): HitR
   const results: HitResult[] = [];
   const count = spec.hits ?? 1;
   const roll = b.options.critMode === 'roll' ? () => nextRandom(b.st.rng) : undefined;
-  const canCrit = spec.kind !== 'dot' && spec.kind !== 'break' && spec.kind !== 'additional';
+  const isBreakLike = spec.kind === 'break' || spec.kind === 'superBreak';
+  const canCrit = spec.kind !== 'dot' && !isBreakLike && spec.kind !== 'additional';
   for (let n = 0; n < count; n++) {
     if (!alive(b, src) || !alive(b, target)) break;
     emit(b, { type: 'beforeHit', source: src, target, kind: spec.kind });
@@ -385,16 +472,19 @@ export function hit(b: Battle, src: number, target: number, spec: HitSpec): HitR
     const sourceStats = stats(b, src);
     const targetStats = stats(b, target);
     const mods: HitMods = { dmgBoost: 0, critRate: 0, critDmg: 0, defIgnore: 0, resPen: 0, vuln: 0, finalDmg: 0 };
-    // Additional damage uses only the all-type zone; break damage uses neither.
-    const boost = spec.boost ?? (spec.kind === 'additional' ? 'dmgOnly' : spec.kind === 'break' ? 'none' : 'all');
+    // Additional damage uses only the all-type zone; break & super-break damage use neither.
+    const boost = spec.boost ?? (spec.kind === 'additional' ? 'dmgOnly' : isBreakLike ? 'none' : 'all');
     if (boost !== 'none') {
       mods.dmgBoost += sourceStats.DMG_P ?? 0;
       if (boost === 'all') mods.dmgBoost += sourceStats[ELEMENTAL_DMG[spec.element]] ?? 0;
     }
-    // DoT damage modifiers: the applier's DoT boost and the target's DoT vulnerability.
-    if (spec.kind === 'dot') mods.dmgBoost += (sourceStats.DOT_BOOST ?? 0) + (targetStats.DOT_VULN ?? 0);
-    // Follow-up attack vulnerability (e.g. Topaz's 負債證明), including hits tagged as FUA (Moze's ultimate).
-    if (spec.kind === 'fua' || spec.tags?.includes('fua')) mods.dmgBoost += targetStats.FUA_VULN ?? 0;
+    // DoT modifiers: applier's DoT boost is in DMG Boost (non-break DoTs only); target's DoT vulnerability is in Vulnerability.
+    if (spec.kind === 'dot') {
+      if (boost !== 'none') mods.dmgBoost += sourceStats.DOT_BOOST ?? 0;
+      mods.vuln += targetStats.DOT_VULN ?? 0;
+    }
+    // Follow-up attack vulnerability (e.g. Topaz's 負債證明, Moze's 獵物) belongs to the Vulnerability zone.
+    if (spec.kind === 'fua' || spec.tags?.includes('fua')) mods.vuln += targetStats.FUA_VULN ?? 0;
     if (canCrit) {
       if (spec.critOverride) {
         mods.critRate = spec.critRate ?? 0;
@@ -409,22 +499,28 @@ export function hit(b: Battle, src: number, target: number, spec: HitSpec): HitR
     // Resistance shred carried by the target (a debuff such as "Ice RES −12%") stacks with the attacker's RES PEN.
     mods.resPen = (sourceStats.RES_PEN ?? 0) + (sourceStats[ELEMENTAL_RES_PEN[spec.element]] ?? 0) + (spec.resPen ?? 0) + (targetStats.RES_PEN ?? 0) + (targetStats[ELEMENTAL_RES_PEN[spec.element]] ?? 0);
     mods.finalDmg = (sourceStats.FINAL_DMG ?? 0) + (spec.finalDmg ?? 0);
-    mods.vuln = spec.vuln ?? 0;
+    mods.vuln += spec.vuln ?? 0;
     if (spec.kind === 'ult' || spec.tags?.includes('ult')) mods.vuln += targetStats.ULT_VULN ?? 0;
-    if (spec.kind === 'break') mods.vuln += targetStats.BREAK_VULN ?? 0;
+    if (isBreakLike) mods.vuln += targetStats.BREAK_VULN ?? 0;
     mods.dmgBoost += spec.dmgBoost ?? 0;
 
     const sourceModules = b.mods[src];
     for (let k = 0; k < sourceModules.length; k++) sourceModules[k].modifyHit?.(b.ctx, src, mods, target, spec);
-    const targetModules = b.mods[target];
-    for (let k = 0; k < targetModules.length; k++) targetModules[k].modifyIncoming?.(b.ctx, target, mods, src, spec);
-
     const enemy = b.defs[target].enemy;
+    let totalDmgReduction = combineReduction(targetStats.DMG_REDUCTION ?? 0, enemy?.dmgReduction ?? 0);
+    const targetModules = b.mods[target];
+    for (let k = 0; k < targetModules.length; k++) {
+      const beforeDr = mods.dmgReduction ?? 0;
+      targetModules[k].modifyIncoming?.(b.ctx, target, mods, src, spec);
+      const deltaDr = (mods.dmgReduction ?? 0) - beforeDr;
+      if (deltaDr > 0) totalDmgReduction = combineReduction(totalDmgReduction, deltaDr);
+    }
+
     let base = spec.baseOverride ?? scaleStats(spec.scaling, core(sourceStats)) + (spec.flat ?? 0);
     if (mods.baseMult !== undefined) base *= mods.baseMult;
     // True damage deals the base value directly, bypassing every damage zone.
     const bd: Breakdown = spec.trueDamage
-      ? { base, critRate: 0, critDmg: 0, crit: false, critMulti: 1, dmgBoost: 0, def: 0, defMulti: 1, res: 0, resPen: 0, resMulti: 1, vuln: 0, dmgReduction: 0, universal: 1, finalDmg: 0, damage: Math.max(0, base) }
+      ? { base, critRate: 0, critDmg: 0, crit: false, critMulti: 1, dmgBoost: 0, def: 0, defMulti: 1, res: 0, resPen: 0, resMulti: 1, vuln: 0, dmgReduction: 0, weaken: 0, universal: 1, finalDmg: 0, damage: Math.max(0, base) }
       : computeDamage({
           base,
           critRate: mods.critRate,
@@ -437,7 +533,8 @@ export function hit(b: Battle, src: number, target: number, spec: HitSpec): HitR
           res: enemy?.res?.[spec.element] ?? 0,
           resPen: mods.resPen,
           vuln: (targetStats.VULN ?? 0) + (targetStats[ELEMENTAL_VULN[spec.element]] ?? 0) + mods.vuln + (b.st.current === target ? (targetStats.TURN_VULN ?? 0) : 0),
-          dmgReduction: (targetStats.DMG_REDUCTION ?? 0) + (enemy?.dmgReduction ?? 0) + (mods.dmgReduction ?? 0),
+          dmgReduction: totalDmgReduction,
+          weaken: sourceStats.WEAKEN ?? 0,
           universal: spec.kind === 'break' ? b.rules.breakHitUniversal : enemy && !b.st.units[target].broken ? NOT_BROKEN_MULTIPLIER : 1,
           finalDmg: mods.finalDmg,
           roll,
@@ -467,8 +564,9 @@ export function hit(b: Battle, src: number, target: number, spec: HitSpec): HitR
         for (const sh of shares) redirectedDamage(b, sh.owner, sh.amount, src, spec.kind, spec.element);
       }
     }
+    const phaseBefore = b.st.units[target].phase;
     const killed = damageUnit(b, target, bd.damage, src, spec.kind, spec.element);
-    const broke = spec.toughness ? toughnessDamage(b, src, target, spec.toughness, spec.element, spec.ignoreWeakness, spec.toughnessFactor) : false;
+    const broke = spec.toughness && b.st.units[target].phase === phaseBefore ? toughnessDamage(b, src, target, spec.toughness, spec.element, spec.ignoreWeakness, spec.toughnessFactor) : false;
     const result: HitResult = { source: src, target, kind: spec.kind, element: spec.element, damage: bd.damage, crit: bd.crit, killed, broke, breakdown: bd };
     results.push(result);
     push(b, 'hit', `${spec.name ?? spec.kind} → ${b.defs[target].name}：${bd.damage.toFixed(0)}${bd.crit ? '（暴擊）' : ''}`, {
@@ -481,19 +579,57 @@ export function hit(b: Battle, src: number, target: number, spec: HitSpec): HitR
   return results;
 }
 
+/** Stack Quantum Entanglement by +1 (up to cap) on any hit target after an attack action finishes. */
+export function onAttackCompleted(b: Battle, src: number, targets: number[]): void {
+  for (const t of targets) {
+    if (!alive(b, t) || b.defs[t].side === b.defs[src].side) continue;
+    const ent = b.st.units[t].statuses.find((s) => s.control === 'entangle');
+    if (ent && ent.stacks < ent.maxStacks) {
+      ent.stacks += 1;
+      touch(b, t);
+    }
+  }
+}
+
 /** An attack on one or more targets: emits before/after-attack events around its damage instances. */
 export function attack(b: Battle, src: number, targets: number | number[], specs: HitSpec | HitSpec[], kind: DamageKind, name?: string): HitResult[] {
   const list = (Array.isArray(targets) ? targets : [targets]).filter((t) => alive(b, t));
   if (!list.length) return [];
-  emit(b, { type: 'beforeAttack', unit: src, targets: list, kind });
+  const attackKind = kind as 'basic' | 'skill' | 'ult' | 'fua' | 'technique';
+  const frame = b.trace.coalesce;
+  const coalesced = frame !== null && !b.trace.inEmit && (src === frame.actor || b.defs[frame.actor]?.master === src);
+  if (coalesced) {
+    frame.attacker = src;
+    if (!frame.kind) frame.kind = attackKind;
+    const fresh = list.filter((t) => !frame.beforeTargets.includes(t));
+    if (fresh.length) {
+      frame.beforeTargets.push(...fresh);
+      emit(b, { type: 'beforeAttack', unit: src, targets: fresh, kind });
+    }
+  } else {
+    emit(b, { type: 'beforeAttack', unit: src, targets: list, kind });
+  }
   const results: HitResult[] = [];
   for (const raw of Array.isArray(specs) ? specs : [specs]) {
     const spec: HitSpec = { ...raw, name: raw.name ?? name };
     for (const t of list) results.push(...hit(b, src, t, spec));
   }
-  const attackKind = kind as 'basic' | 'skill' | 'ult' | 'fua' | 'technique';
-  emit(b, { type: 'afterAttack', unit: src, kind: attackKind, targets: list });
+  if (coalesced) {
+    for (const t of list) if (!frame.afterTargets.includes(t)) frame.afterTargets.push(t);
+  } else {
+    onAttackCompleted(b, src, list);
+    emit(b, { type: 'afterAttack', unit: src, kind: attackKind, targets: list });
+  }
   return results;
+}
+
+/** One break-control damage tick on `owner` at the start of its turn (Ice Freeze, Quantum Entanglement). */
+export function tickBreakControl(b: Battle, owner: number, status: StatusInstance): HitResult[] {
+  if (!status.breakDamage || status.source < 0 || !alive(b, owner)) return [];
+  const sourceStats = stats(b, status.source);
+  const element: Element = status.control === 'entangle' ? 'Quantum' : 'Ice';
+  const base = status.breakDamage * status.stacks * (1 + (sourceStats.BE ?? 0));
+  return hit(b, status.source, owner, { kind: 'break', element, baseOverride: base, boost: 'none', name: `${status.name}·附加傷害` });
 }
 
 /** One damage-over-time tick on `owner` at the start of its turn. */
@@ -502,6 +638,12 @@ export function tickDot(b: Battle, owner: number, status: StatusInstance): HitRe
   const source = status.source;
   if (!dot || source < 0 || !alive(b, owner)) return [];
   const sourceStats = stats(b, source);
+  if (dot.isBreakDot) {
+    let base = dot.targetMaxHpRatio !== undefined ? b.st.units[owner].maxHp * dot.targetMaxHpRatio : (dot.breakAmount ?? 0);
+    if (dot.breakCap !== undefined) base = Math.min(base, dot.breakCap);
+    base *= 1 + (sourceStats.BE ?? 0);
+    return hit(b, source, owner, { kind: 'dot', element: dot.element, baseOverride: base * status.stacks, boost: 'none', name: dot.name ?? status.name });
+  }
   let base = dot.targetMaxHpRatio !== undefined
     ? b.st.units[owner].maxHp * dot.targetMaxHpRatio
     : scaleStats(dot.scaling, core(sourceStats)) + (dot.flat ?? 0);

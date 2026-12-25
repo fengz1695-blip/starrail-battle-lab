@@ -1,7 +1,25 @@
 import type { Ability, Ctx, Element, HitSpec, Kit, Stats, StatusSpec, UnitDef } from '../../engine/src/index.ts';
 import { getCharacter, type CharacterData } from '../../data/src/index.ts';
 import { scaleStats } from '../../engine/src/stats.ts';
-import { adjacentFoes, atkHit, chance, cleanseOne, debuffChance, detonateDots, eid, hasAnyStatus, hasExtraEidolon, isBurning, isShocked, modState, randomFoe, skLevel, summonOf, sv, svp, tryDebuff, type SkillKind } from './helpers.ts';
+import { adjacentFoes, atkHit, chance, cleanseOne, debuffChance, detonateDots, eid, hasAnyShield, hasAnyStatus, hasExtraEidolon, hasWeakness, isBurning, isShocked, modState, randomFoe, skLevel, summonOf, sv, svp, tryDebuff, type SkillKind } from './helpers.ts';
+
+/** Lowest HP ratio among the living allies of `self` and the unit holding it. */
+function lowestAlly(ctx: Ctx, self: number): { unit: number; ratio: number } {
+  let unit = self;
+  let ratio = Number.POSITIVE_INFINITY;
+  for (const a of ctx.alliesOf(self)) {
+    const u = ctx.unit(a);
+    const r = u.hp / Math.max(1, u.maxHp);
+    if (r < ratio) {
+      ratio = r;
+      unit = a;
+    }
+  }
+  return { unit, ratio };
+}
+
+/** Healers only spend a Skill Point when someone is actually hurt (below this HP ratio). */
+const HEAL_SKILL_THRESHOLD = 0.8;
 
 /** Skill level including eidolon level-ups (E3 / E5), capped at the game's caps. */
 function levelOf(ctx: Ctx, self: number, char: CharacterData, kind: SkillKind, e3: Partial<Record<SkillKind, number>>, e5: Partial<Record<SkillKind, number>>): number {
@@ -259,24 +277,23 @@ export function bronyaKit(char: CharacterData): Kit {
     use: (ctx, self, targets) => {
       const l = lv(ctx, self, 'skill');
       const target = targets[0] ?? self;
-      if (target !== self) {
-        cleanseOne(ctx, target);
-        ctx.advance(target, 1); // 100% action advance: acts immediately
-        ctx.apply(target, { id: 'bronya:command', name: '作戰再部署', kind: 'buff', stats: { DMG_P: sv(char, 'skill', l, 0) }, turns: eid(ctx, self) >= 6 ? 2 : 1 }, self);
-        ctx.signal(target, 'allySkill', self);
-        if (eid(ctx, self) >= 2) {
-          ctx.apply(target, { id: 'bronya:e2', name: '快速行軍', kind: 'buff', stats: { SPD_P: 0.3 }, turns: 1 }, self);
-        }
-        // E1 養精蓄銳: 50% fixed chance to recover 1 skill point, 1-turn cooldown.
-        if (eid(ctx, self) >= 1) {
-          const state = modState<State>(ctx, self, id);
-          const turns = ctx.unit(self).turns;
-          if (state.e1Turn === null || turns > state.e1Turn) {
-            state.e1Turn = turns;
-            if (ctx.random() < 0.5) {
-              ctx.changeSp(1);
-              ctx.note('星魂1【養精蓄銳】觸發：恢復 1 個戰技點');
-            }
+      cleanseOne(ctx, target);
+      // 100% action advance: the target acts immediately (no advance when Bronya targets herself).
+      if (target !== self) ctx.advance(target, 1);
+      ctx.apply(target, { id: 'bronya:command', name: '作戰再部署', kind: 'buff', stats: { DMG_P: sv(char, 'skill', l, 0) }, turns: eid(ctx, self) >= 6 ? 2 : 1 }, self);
+      ctx.signal(target, 'allySkill', self);
+      if (eid(ctx, self) >= 2) {
+        ctx.apply(target, { id: 'bronya:e2', name: '快速行軍', kind: 'buff', stats: { SPD_P: 0.3 }, turns: 2 }, self);
+      }
+      // E1 養精蓄銳: 50% fixed chance to recover 1 skill point, 1-turn cooldown.
+      if (eid(ctx, self) >= 1) {
+        const state = modState<State>(ctx, self, id);
+        const turns = ctx.unit(self).turns;
+        if (state.e1Turn === null || turns > state.e1Turn) {
+          state.e1Turn = turns;
+          if (ctx.random() < 0.5) {
+            ctx.changeSp(1);
+            ctx.note('星魂1【養精蓄銳】觸發：恢復 1 個戰技點');
           }
         }
       }
@@ -332,7 +349,19 @@ export function bronyaKit(char: CharacterData): Kit {
     decide: (ctx, self) => {
       const enemies =ctx.enemiesOf(self);
       if (enemies.length === 0) return { ability: 'basic', targets: [] };
-      return ctx.st.sp >= 1 ? { ability: 'skill', targets: [self] } : { ability: 'basic', targets: [enemies[0]] };
+      if (ctx.st.sp < 1) return { ability: 'basic', targets: [enemies[0]] };
+      // Buff the teammate with the highest ATK (Bronya herself only when solo).
+      let best = self;
+      let bestAtk = -1;
+      for (const a of ctx.alliesOf(self)) {
+        if (a === self || ctx.def(a).summon) continue;
+        const atk = ctx.stats(a).ATK ?? 0;
+        if (atk > bestAtk) {
+          bestAtk = atk;
+          best = a;
+        }
+      }
+      return { ability: 'skill', targets: [best] };
     },
     on: (event, ctx, self) => {
       const state = modState<State>(ctx, self, id);
@@ -348,7 +377,7 @@ export function bronyaKit(char: CharacterData): Kit {
       if (event.type === 'afterAttack' && event.kind === 'basic' && event.unit !== self && eid(ctx, self) >= 4) {
         const attacker = ctx.def(event.unit);
         if (attacker.side === 'ally') {
-          const target = event.targets.find((t) => ctx.alive(t) && ctx.isEnemy(t) && (ctx.def(t).enemy?.weaknesses.includes('Wind') ?? false));
+          const target = event.targets.find((t) => ctx.alive(t) && ctx.isEnemy(t) && hasWeakness(ctx, t, 'Wind'));
           if (target !== undefined) {
             const key = ctx.unit(self).turns;
             if (state.fuaTurn !== key) {
@@ -409,8 +438,8 @@ export function tingyunKit(char: CharacterData): Kit {
       const boost = Math.min(targetAtk * sv(char, 'skill', l, 1), tingyunAtk * sv(char, 'skill', l, 3));
       ctx.apply(target, { id: 'ty:bene', name: '賜福', kind: 'buff', stats: { ATK_C: boost }, turns: sv(char, 'skill', l, 2) }, self);
       ctx.signal(target, 'alliedBuff', self);
-      // Bonus ability 駐晴: using the skill raises Tingyun's SPD by 20% for 1 turn.
-      ctx.apply(self, { id: 'ty:haste', name: '駐晴', kind: 'buff', stats: { SPD_P: 0.2 }, turns: 1 }, self);
+      // Bonus ability 駐晴: using the skill raises Tingyun's SPD by 20% for 1 turn (cast on her own turn → 2 so it outlives this turn's tick).
+      ctx.apply(self, { id: 'ty:haste', name: '駐晴', kind: 'buff', stats: { SPD_P: 0.2 }, turns: ctx.st.current === self ? 2 : 1 }, self);
     },
   };
   const ult: Ability = {
@@ -486,7 +515,7 @@ export function tingyunKit(char: CharacterData): Kit {
       }
       // E1: a blessed ally gains +20% SPD for 1 turn after using their ultimate.
       if (event.type === 'ult' && eid(ctx, self) >= 1 && event.unit !== self && ctx.status(event.unit, 'ty:bene')?.source === self) {
-        ctx.apply(event.unit, { id: 'ty:e1', name: '春風得意', kind: 'buff', stats: { SPD_P: 0.2 }, turns: 1 }, self);
+        ctx.apply(event.unit, { id: 'ty:e1', name: '春風得意', kind: 'buff', stats: { SPD_P: 0.2 }, turns: event.unit === ctx.st.current ? 2 : 1 }, self);
       }
       // E2: when a blessed ally defeats an enemy, they recover 5 Energy (once per turn).
       if (event.type === 'unitDown' && eid(ctx, self) >= 2 && event.source !== self && ctx.isEnemy(event.unit) && ctx.status(event.source, 'ty:bene')?.source === self) {
@@ -729,7 +758,7 @@ export function astaKit(char: CharacterData): Kit {
         for (const t of new Set(event.targets)) {
           if (!ctx.isEnemy(t)) continue;
           gain += 1;
-          if (ctx.def(t).enemy?.weaknesses.includes('Fire')) gain += 1;
+          if (hasWeakness(ctx, t, 'Fire')) gain += 1;
         }
         if (gain > 0) setCharges(ctx, self, state.charges + gain);
       }
@@ -991,11 +1020,14 @@ export function march7thKit(char: CharacterData): Kit {
   interface State {
     counterKey: number;
     counterCount: number;
+    /** Allies holding any shield when the current enemy attack began. */
+    shieldedAtAttack?: number[];
   }
   const lv = (ctx: Ctx, self: number, kind: SkillKind): number => levelOf(ctx, self, char, kind, { ult: 2, basic: 1 }, { skill: 2, talent: 2 });
   /** Shield value = DEF × pct + flat (snapshot at cast time). Bonus ability 加護 extends duration by 1 turn. */
-  const grantShield = (ctx: Ctx, self: number, target: number, amount: number, turns: number): void => {
-    ctx.addShield(target, { id: 'm7:shield', name: '可愛即是正義', amount, turns, source: self });
+  const grantShield = (ctx: Ctx, self: number, target: number, amount: number, turns: number, taunt = false): void => {
+    // Skill: if the target is at ≥30% HP, enemies are much more likely to attack it.
+    ctx.addShield(target, { id: 'm7:shield', name: '可愛即是正義', amount, turns, source: self, ...(taunt ? { stats: { AGGRO: 5 } } : {}) });
   };
   const skillShield = (ctx: Ctx, self: number): { amount: number; turns: number } => {
     const l = lv(ctx, self, 'skill');
@@ -1027,7 +1059,8 @@ export function march7thKit(char: CharacterData): Kit {
       const { amount, turns } = skillShield(ctx, self);
       // Bonus ability 純潔: dispel 1 debuff from the target.
       cleanseOne(ctx, target);
-      grantShield(ctx, self, target, amount, turns);
+      const tu = ctx.unit(target);
+      grantShield(ctx, self, target, amount, turns, tu.maxHp > 0 && tu.hp / tu.maxHp >= 0.3 - 1e-9);
     },
   };
   const ult: Ability = {
@@ -1093,7 +1126,7 @@ export function march7thKit(char: CharacterData): Kit {
       const enemies = ctx.enemiesOf(self);
       if (enemies.length === 0) return { ability: 'basic', targets: [] };
       if (ctx.st.sp >= 1) {
-        const unshielded = ctx.alliesOf(self).find((a) => !ctx.status(a, 'm7:shield'));
+        const unshielded = ctx.alliesOf(self).find((a) => (ctx.status(a, 'm7:shield')?.shield ?? 0) <= 1e-9);
         if (unshielded !== undefined) return { ability: 'skill', targets: [unshielded] };
       }
       return { ability: 'basic', targets: [enemies[0]] };
@@ -1114,10 +1147,18 @@ export function march7thKit(char: CharacterData): Kit {
         }
         if (lowest >= 0) grantShield(ctx, self, lowest, (ctx.stats(self).DEF ?? 0) * 0.24 + 320, 3);
       }
+      // Record which allies were shielded when an enemy attack starts: a hit that breaks the shield still counts.
+      if (event.type === 'beforeAttack' && ctx.isEnemy(event.unit)) {
+        const list = state.shieldedAtAttack ?? [];
+        for (const t of event.targets) if (ctx.def(t).side === 'ally' && hasAnyShield(ctx, t) && !list.includes(t)) list.push(t);
+        state.shieldedAtAttack = list;
+      }
+      if (event.type === 'afterAttack' && ctx.isEnemy(event.unit)) state.shieldedAtAttack = [];
       // Talent 少女的特權: after a shielded ally is attacked by an enemy, counter the attacker (2 per turn, E4: 3).
       if (event.type === 'afterHit' && ATTACK_KINDS.has(event.kind) && ctx.isEnemy(event.source)) {
         const target = event.target;
-        if (ctx.def(target).side === 'ally' && ctx.alive(event.source) && ctx.alive(self) && ctx.status(target, 'm7:shield')) {
+        const shielded = (state.shieldedAtAttack ?? []).includes(target) || hasAnyShield(ctx, target);
+        if (ctx.def(target).side === 'ally' && ctx.alive(event.source) && ctx.alive(self) && shielded) {
           const key = ctx.unit(self).turns;
           if (state.counterKey !== key) {
             state.counterKey = key;
@@ -1130,9 +1171,9 @@ export function march7thKit(char: CharacterData): Kit {
           }
         }
       }
-      // E6 就這樣，一直…: shielded allies heal 4% max HP + 106 at the start of their turns.
-      if (event.type === 'turnStart' && eid(ctx, self) >= 6 && event.unit !== self && ctx.def(event.unit).side === 'ally' && ctx.status(event.unit, 'm7:shield')) {
-        ctx.heal(event.unit, event.unit, {}, 0.04 * ctx.unit(event.unit).maxHp + 106);
+      // E6 就這樣，一直…: allies holding March's shield (March included) heal 4% max HP + 106 at turn start (March is the healer).
+      if (event.type === 'turnStart' && eid(ctx, self) >= 6 && ctx.alive(self) && ctx.def(event.unit).side === 'ally' && (ctx.status(event.unit, 'm7:shield')?.shield ?? 0) > 1e-9) {
+        ctx.heal(self, event.unit, {}, 0.04 * ctx.unit(event.unit).maxHp + 106);
       }
     },
   };
@@ -1212,9 +1253,9 @@ export function natashaKit(char: CharacterData): Kit {
     kind: 'technique',
     name: char.skills.technique?.name,
     use: (ctx, self) => {
-      // Weaken: enemies deal 30% less damage for 1 turn (outgoing DMG -30%).
+      // Weaken: enemies deal 30% less damage for 1 turn (虛弱 zone).
       for (const t of ctx.enemiesOf(self)) {
-        tryDebuff(ctx, self, t, { id: 'nat:weak', name: '虛弱', kind: 'debuff', stats: { DMG_P: -0.3 }, turns: 1 }, 1.0);
+        tryDebuff(ctx, self, t, { id: 'nat:weak', name: '虛弱', kind: 'debuff', stats: { WEAKEN: 0.3 }, turns: 1 }, 1.0);
       }
       const target = randomFoe(ctx, self);
       if (target >= 0) ctx.attack(self, target, atkHit(el, 'technique', 0.8, 0), 'technique', char.skills.technique?.name);
@@ -1474,7 +1515,7 @@ export function hertaKit(char: CharacterData): Kit {
         ctx.attack(self, t, atkHit(el, 'ult', mult, char.skills.ult?.toughness ?? 20, frozen ? { dmgBoost: 0.2 } : {}), 'ult', char.skills.ult?.name);
       }
       // E6 世上沒人能負我: ATK +25% for 1 turn after the ultimate.
-      if (eid(ctx, self) >= 6) ctx.apply(self, { id: 'herta:e6', name: '世上沒人能負我', kind: 'buff', stats: { ATK_P: 0.25 }, turns: 1 }, self);
+      if (eid(ctx, self) >= 6) ctx.apply(self, { id: 'herta:e6', name: '世上沒人能負我', kind: 'buff', stats: { ATK_P: 0.25 }, turns: ctx.st.current === self ? 2 : 1 }, self);
     },
   };
   const fua: Ability = {
@@ -2808,6 +2849,8 @@ export function aventurineKit(char: CharacterData): Kit {
     fuaUsed: number;
     /** Remaining cooldown turns of the shield control-resist. */
     resistCd: number;
+    /** Allies holding 堅垣籌碼 when the current enemy attack began. */
+    shieldedAtAttack?: number[];
   }
   const lv = (ctx: Ctx, self: number, kind: SkillKind): number => levelOf(ctx, self, char, kind, { ult: 2, basic: 1 }, { skill: 2, talent: 2 });
   /** 堅垣籌碼 shield from the current skill: DEF × ratio + flat. */
@@ -2987,13 +3030,22 @@ export function aventurineKit(char: CharacterData): Kit {
         if (state.resistCd > 0) state.resistCd -= 1;
         return;
       }
+      if (event.type === 'beforeAttack' && ctx.def(event.unit).side === 'enemy') {
+        const list = state.shieldedAtAttack ?? [];
+        for (const t of event.targets) if ((ctx.status(t, 'av:shield')?.shield ?? 0) > 1e-9 && !list.includes(t)) list.push(t);
+        state.shieldedAtAttack = list;
+        return;
+      }
       if (event.type !== 'afterAttack' || !ctx.alive(self)) return;
       if (ctx.def(event.unit).side === 'enemy') {
         // Talent: whenever a shielded ally is attacked, gain 1 盲注; +1 extra when Aventurine himself is attacked while shielded.
+        // (Shields broken by this attack still count: shield ownership is checked when the attack began.)
+        const shielded = state.shieldedAtAttack ?? [];
+        state.shieldedAtAttack = [];
         let gain = 0;
         for (const t of event.targets) {
           if (ctx.def(t).side !== 'ally' || ctx.def(t).summon) continue;
-          if (ctx.status(t, 'av:shield') !== undefined) {
+          if (shielded.includes(t) || ctx.status(t, 'av:shield') !== undefined) {
             gain += 1;
             if (t === self) gain += 1;
           }
@@ -3335,6 +3387,10 @@ export function jingliuKit(char: CharacterData): Kit {
       // 加強：HP-scaling 150% main / 75% adjacent (StarRailRes enhanced table col 1 = main; adjacent = half).
       const enhMain = svp(char.enhanced?.skills.skill?.params, l, 1);
       const mainMult = enhancedMult(l);
+      // E1 月犯天關: CRIT DMG buff is applied before the ability deals damage so it affects this attack.
+      if (eid(ctx, self) >= 1) {
+        ctx.apply(self, { id: 'jl:e1', name: '月犯天關', kind: 'buff', stats: { CD: enh ? 0.36 : 0.24 }, turns: ctx.st.current === self ? 2 : 1 }, self);
+      }
       drainForAttack(ctx, self, state);
       const mainSpec = enh
         ? { element: el, kind: 'skill' as const, scaling: { HP: enhMain }, toughness: 20, ...boost, name: '寒川映月' }
@@ -3348,10 +3404,11 @@ export function jingliuKit(char: CharacterData): Kit {
         ctx.attack(self, a, adjSpec, 'skill', '寒川映月·相鄰');
       }
       if (state.penReady) state.penReady = false;
-      // E1 月犯天關: +24% CRIT DMG for 1 turn; extra 100% ATK hit when only one enemy was attacked.
-      if (eid(ctx, self) >= 1) {
-        ctx.apply(self, { id: 'jl:e1', name: '月犯天關', kind: 'buff', stats: { CD: 0.24 }, turns: 1 }, self);
-        if (enemyCount === 1 && ctx.alive(main)) ctx.hit(self, main, { element: el, kind: 'additional', scaling: { ATK: 1 }, name: '月犯天關' });
+      // E1 月犯天關 extra hit: base only against a single enemy (100% ATK);
+      // enhanced always hits the main target for 80% max HP (crit-able ability damage).
+      if (eid(ctx, self) >= 1 && ctx.alive(main)) {
+        if (enh) ctx.hit(self, main, { element: el, kind: 'skill', scaling: { HP: 0.8 }, name: '月犯天關' });
+        else if (enemyCount === 1) ctx.hit(self, main, { element: el, kind: 'additional', scaling: { ATK: 1 }, name: '月犯天關' });
       }
       if (enh) {
         // 加強 A4 劍首：施放寒川映月後額外恢復 8 點能量。
@@ -3380,6 +3437,9 @@ export function jingliuKit(char: CharacterData): Kit {
       if (main === undefined) return;
       const adj = adjacentFoes(ctx, self, main);
       const enemyCount = ctx.enemiesOf(self).length;
+      if (eid(ctx, self) >= 1) {
+        ctx.apply(self, { id: 'jl:e1', name: '月犯天關', kind: 'buff', stats: { CD: enh ? 0.36 : 0.24 }, turns: ctx.st.current === self ? 2 : 1 }, self);
+      }
       if (state.transient) drainForAttack(ctx, self, state);
       if (enh) {
         // 加強：180% max HP main / 90% max HP adjacent at Lv10 (HP-scaling only).
@@ -3395,9 +3455,9 @@ export function jingliuKit(char: CharacterData): Kit {
         }
       }
       if (state.penReady) state.penReady = false;
-      if (eid(ctx, self) >= 1) {
-        ctx.apply(self, { id: 'jl:e1', name: '月犯天關', kind: 'buff', stats: { CD: 0.24 }, turns: 1 }, self);
-        if (enemyCount === 1 && ctx.alive(main)) ctx.hit(self, main, { element: el, kind: 'additional', scaling: { ATK: 1 }, name: '月犯天關' });
+      if (eid(ctx, self) >= 1 && ctx.alive(main)) {
+        if (enh) ctx.hit(self, main, { element: el, kind: 'ult', scaling: { HP: 0.8 }, name: '月犯天關' });
+        else if (enemyCount === 1) ctx.hit(self, main, { element: el, kind: 'additional', scaling: { ATK: 1 }, name: '月犯天關' });
       }
       if (state.transient && !enh) ctx.removeStatus(self, 'jl:atk');
       // E2 朔暈七星: the next enhanced skill deals +80% DMG.
@@ -3495,7 +3555,7 @@ export function bladeKit(char: CharacterData): Kit {
     /** Accumulated HP lost this battle (capped at 90% max HP; reset by the ultimate). */
     lost: number;
   }
-  const lv = (ctx: Ctx, self: number, kind: SkillKind): number => levelOf(ctx, self, char, kind, { skill: 2, basic: 1 }, { ult: 2, talent: 2 });
+  const lv = (ctx: Ctx, self: number, kind: SkillKind): number => levelOf(ctx, self, char, kind, { ult: 2, talent: 2 }, { skill: 2, basic: 1 });
   const isEnh = (ctx: Ctx, self: number): boolean => ctx.def(self).enhanced === true;
   const pTable = (ctx: Ctx, self: number, kind: SkillKind): number[][] =>
     (isEnh(ctx, self) ? char.enhanced?.skills[kind]?.params : char.skills[kind]?.params) ?? [];
@@ -4394,18 +4454,8 @@ export function huohuoKit(char: CharacterData): Kit {
       const enemies = ctx.enemiesOf(self);
       if (enemies.length === 0) return { ability: 'basic', targets: [] };
       if (ctx.st.sp >= 1) {
-        const allies = ctx.alliesOf(self);
-        let low = self;
-        let lowRatio = Number.POSITIVE_INFINITY;
-        for (const a of allies) {
-          const u = ctx.unit(a);
-          const rr = u.hp / Math.max(1, u.maxHp);
-          if (rr < lowRatio) {
-            lowRatio = rr;
-            low = a;
-          }
-        }
-        return { ability: 'skill', targets: [low] };
+        const { unit: low, ratio: lowRatio } = lowestAlly(ctx, self);
+        if (lowRatio < HEAL_SKILL_THRESHOLD) return { ability: 'skill', targets: [low] };
       }
       return { ability: 'basic', targets: [enemies[0]] };
     },
@@ -4551,7 +4601,15 @@ export function silverwolfKit(char: CharacterData): Kit {
       pickEl = pool.length ? pool[Math.min(pool.length - 1, Math.floor(ctx.random() * pool.length))] : undefined;
     }
     if (!pickEl) return undefined;
-    u.extraWeaknesses = [pickEl];
+    // Only Silver Wolf's own previous implant is replaced; weaknesses added by others (e.g. Firefly's Fire) stay.
+    const own = modState<{ implanted?: Record<string, string> }>(ctx, self, id);
+    own.implanted ??= {};
+    const prev = own.implanted[String(target)] as Element | undefined;
+    // Preserve a weakness still maintained by another source (currently Firefly's 火屬性弱點).
+    const otherOwnsPrev = prev === 'Fire' && ctx.status(target, 'ff:weak') !== undefined;
+    if (prev && prev !== pickEl && !otherOwnsPrev) u.extraWeaknesses = u.extraWeaknesses.filter((e) => e !== prev);
+    if (!u.extraWeaknesses.includes(pickEl)) u.extraWeaknesses.push(pickEl);
+    own.implanted[String(target)] = pickEl;
     ctx.removeStatus(target, 'sw:weak');
     const wasOriginal = enemy.weaknesses.includes(pickEl);
     if (!wasOriginal) {
@@ -4689,7 +4747,7 @@ export function silverwolfKit(char: CharacterData): Kit {
         // 加強 行跡·注入: restore 5 Energy at the start of Silver Wolf's own turns.
         ctx.restoreEnergy(self, 5, '行跡·注入（加強）');
       }
-      if (event.type === 'waveStart') {
+      if (event.type === 'waveStart' || event.type === 'enemyEnter') {
         if (eid(ctx, self) >= 2) {
           for (const t of ctx.enemiesOf(self)) {
             if (ctx.status(t, 'sw:e2') === undefined) ctx.apply(t, { id: 'sw:e2', name: '殭屍網絡', kind: 'debuff', stats: { EFFECT_RES_DOWN: 0.2 } }, self);
@@ -4777,7 +4835,7 @@ interface TopazState {
 export function topazKit(char: CharacterData): Kit {
   const id = `char:${char.id}`;
   const el: Element = 'Fire';
-  const lv = (ctx: Ctx, self: number, kind: SkillKind): number => levelOf(ctx, self, char, kind, { ult: 2, talent: 2 }, { skill: 2, basic: 1 });
+  const lv = (ctx: Ctx, self: number, kind: SkillKind): number => levelOf(ctx, self, char, kind, { skill: 2, basic: 1 }, { ult: 2, talent: 2 });
   const numbyOf = (ctx: Ctx, self: number): number => {
     for (let i = 0; i < ctx.count(); i++) {
       const d = ctx.def(i);
@@ -5004,7 +5062,7 @@ export function luochaKit(char: CharacterData): Kit {
     autoCd: number;
     tech: boolean;
   }
-  const lv = (ctx: Ctx, self: number, kind: SkillKind): number => levelOf(ctx, self, char, kind, { ult: 2, talent: 2 }, { skill: 2, basic: 1 });
+  const lv = (ctx: Ctx, self: number, kind: SkillKind): number => levelOf(ctx, self, char, kind, { skill: 2, basic: 1 }, { ult: 2, talent: 2 });
   const ATTACK_KINDS = new Set(['basic', 'skill', 'ult', 'fua', 'technique']);
   const refreshAllies = (ctx: Ctx): void => {
     for (let i = 0; i < ctx.count(); i++) ctx.touch(i);
@@ -5024,7 +5082,7 @@ export function luochaKit(char: CharacterData): Kit {
     ctx.apply(self, { id: 'luo:field', name: '生息的輪轉·結界', kind: 'buff', turns: state.fieldLeft, manualTurns: true }, self);
     for (const e of ctx.enemiesOf(self)) {
       // E4 荊冠審判: enemies inside the field are weakened (their damage dealt −12%).
-      if (eid(ctx, self) >= 4) ctx.apply(e, { id: 'luo:weak', name: '虛弱', kind: 'debuff', stats: { DMG_P: -0.12 }, turns: state.fieldLeft, manualTurns: true }, self);
+      if (eid(ctx, self) >= 4) ctx.apply(e, { id: 'luo:weak', name: '虛弱', kind: 'debuff', stats: { WEAKEN: 0.12 }, turns: state.fieldLeft, manualTurns: true }, self);
     }
     refreshAllies(ctx);
     ctx.note(`羅剎展開結界（${state.fieldLeft} 回合）`);
@@ -5125,18 +5183,8 @@ export function luochaKit(char: CharacterData): Kit {
       const enemies = ctx.enemiesOf(self);
       if (enemies.length === 0) return { ability: 'basic', targets: [] };
       if (ctx.st.sp >= 1) {
-        const allies = ctx.alliesOf(self);
-        let low = self;
-        let lowRatio = Number.POSITIVE_INFINITY;
-        for (const a of allies) {
-          const u = ctx.unit(a);
-          const rr = u.hp / Math.max(1, u.maxHp);
-          if (rr < lowRatio) {
-            lowRatio = rr;
-            low = a;
-          }
-        }
-        return { ability: 'skill', targets: [low] };
+        const { unit: low, ratio: lowRatio } = lowestAlly(ctx, self);
+        if (lowRatio < HEAL_SKILL_THRESHOLD) return { ability: 'skill', targets: [low] };
       }
       return { ability: 'basic', targets: [enemies[0]] };
     },
@@ -5151,10 +5199,10 @@ export function luochaKit(char: CharacterData): Kit {
         }
         return;
       }
-      if (event.type === 'waveStart' && state.fieldLeft > 0 && eid(ctx, self) >= 4) {
+      if ((event.type === 'waveStart' || event.type === 'enemyEnter') && state.fieldLeft > 0 && eid(ctx, self) >= 4) {
         for (const e of ctx.enemiesOf(self)) {
           if (ctx.status(e, 'luo:weak') === undefined) {
-            ctx.apply(e, { id: 'luo:weak', name: '虛弱', kind: 'debuff', stats: { DMG_P: -0.12 }, turns: state.fieldLeft, manualTurns: true }, self);
+            ctx.apply(e, { id: 'luo:weak', name: '虛弱', kind: 'debuff', stats: { WEAKEN: 0.12 }, turns: state.fieldLeft, manualTurns: true }, self);
           }
         }
         return;
@@ -5340,18 +5388,8 @@ export function bailuKit(char: CharacterData): Kit {
       const enemies = ctx.enemiesOf(self);
       if (enemies.length === 0) return { ability: 'basic', targets: [] };
       if (ctx.st.sp >= 1) {
-        const allies = ctx.alliesOf(self);
-        let low = self;
-        let lowRatio = Number.POSITIVE_INFINITY;
-        for (const a of allies) {
-          const u = ctx.unit(a);
-          const rr = u.hp / Math.max(1, u.maxHp);
-          if (rr < lowRatio) {
-            lowRatio = rr;
-            low = a;
-          }
-        }
-        return { ability: 'skill', targets: [low] };
+        const { unit: low, ratio: lowRatio } = lowestAlly(ctx, self);
+        if (lowRatio < HEAL_SKILL_THRESHOLD) return { ability: 'skill', targets: [low] };
       }
       return { ability: 'basic', targets: [enemies[0]] };
     },
@@ -6867,6 +6905,15 @@ export function fireflyKit(char: CharacterData): Kit {
           u.extraWeaknesses = u.extraWeaknesses.filter((e) => e !== 'Fire');
           ctx.touch(t);
         }
+        // Keep the weakness if Silver Wolf still maintains a Fire implant on this target.
+        else {
+          const swWeak = ctx.status(t, 'sw:weak');
+          const swFire = swWeak?.stats ? Object.prototype.hasOwnProperty.call(swWeak.stats, ELEMENT_RES_PEN_KEY.Fire) : false;
+          if (!swFire) {
+            u.extraWeaknesses = u.extraWeaknesses.filter((e) => e !== 'Fire');
+            ctx.touch(t);
+          }
+        }
       }
       delete state.fireWeak[key];
     }
@@ -6969,30 +7016,27 @@ export function fireflyKit(char: CharacterData): Kit {
       ctx.advance(self, 0.25);
     },
   };
-  /** Super Break conversion of an enhanced attack's toughness reduction against a broken target. */
-  const superBreak = (ctx: Ctx, self: number, t: number, baseTough: number, effBonus: number, defIgnore?: number): void => {
+  /** Convert an already-computed effective toughness reduction into Super Break damage. */
+  const superBreakEff = (ctx: Ctx, self: number, t: number, toughEff: number, defIgnore?: number): void => {
     const enh = isEnh(ctx, self);
     const be = ctx.stats(self).BE ?? 0;
     const ratio = enh ? (be >= 3 ? 1.5 : be >= 1.5 ? 1.0 : 0) : (be >= 3.6 ? 0.5 : be >= 2.0 ? 0.35 : 0);
-    if (ratio <= 0) return;
-    const fireWeak = isFireWeak(ctx, t);
-    // Without Fire weakness only the base kit (A2 α) keeps 55% toughness reduction; enhanced loses it.
-    const factor = fireWeak ? 1 : (enh ? 0 : 0.55);
-    if (factor <= 0) return;
-    const breakEff = ctx.stats(self).BREAK_EFF ?? 0;
-    const toughEff = baseTough * (1 + effBonus) * factor * (1 + breakEff);
-    if (toughEff <= 0) return;
+    if (ratio <= 0 || toughEff <= 0) return;
     const base = ctx.rules.breakBase(ctx.def(self).level) * (toughEff / 10) * (1 + be) * ratio;
-    ctx.hit(self, t, { element: el, kind: 'break', baseOverride: base, ...(defIgnore ? { defIgnore } : {}), name: '超擊破' });
+    ctx.hit(self, t, { element: el, kind: 'superBreak', baseOverride: base, ...(defIgnore ? { defIgnore } : {}), name: '超擊破' });
   };
   /** One enhanced basic/skill hit: +50% Break Efficiency (+50% E6), A2 55% off-weakness, ult break-vulnerability, super break. */
   const enhHit = (ctx: Ctx, self: number, t: number, mult: number, tough: number, kind: 'basic' | 'skill', name: string, defIgnore?: number): void => {
     const e = eid(ctx, self);
     const effBonus = 0.5 + (e >= 6 ? 0.5 : 0);
-    const toughAdj = tough * (1 + effBonus);
+    // The engine multiplies toughness by (1 + BREAK_EFF); express the kit bonus additively with it.
+    const breakEffStat = ctx.stats(self).BREAK_EFF ?? 0;
+    const toughAdj = (tough * (1 + effBonus + breakEffStat)) / (1 + breakEffStat);
     const wasBroken = ctx.unit(t).broken;
+    const beforeTough = wasBroken ? 0 : ctx.unit(t).toughness;
     const fireWeak = isFireWeak(ctx, t);
     const factor = fireWeak ? 1 : (isEnh(ctx, self) ? 0 : 0.55);
+    const effTough = tough * (1 + effBonus + breakEffStat) * factor;
     ctx.attack(
       self,
       t,
@@ -7004,14 +7048,22 @@ export function fireflyKit(char: CharacterData): Kit {
       kind,
       name,
     );
-    if (wasBroken && ctx.alive(t)) superBreak(ctx, self, t, tough, effBonus, defIgnore);
+    if (!ctx.alive(t)) return;
+    if (wasBroken) {
+      // Already broken: the full toughness reduction converts to Super Break.
+      superBreakEff(ctx, self, t, effTough, defIgnore);
+    } else if (ctx.unit(t).broken) {
+      // Breaking hit: only the toughness reduction beyond what was left before the hit is overflow.
+      const overflow = effTough - beforeTough;
+      superBreakEff(ctx, self, t, overflow, defIgnore);
+    }
   };
   const enhBasic: Ability = {
     id: 'enhBasic',
     kind: 'basic',
     name: '火螢Ⅳ型-底火斬擊',
     energy: 0,
-    sp: 0,
+    sp: 1,
     use: (ctx, self, targets) => {
       const t = targets[0] ?? ctx.enemiesOf(self)[0];
       if (t === undefined) return;
@@ -7734,6 +7786,15 @@ export function jiaoqiuKit(char: CharacterData): Kit {
           }
           break;
         }
+        case 'enemyEnter': {
+          if (state.zoneLeft > 0 && ctx.alive(event.unit)) {
+            const e = event.unit;
+            ctx.apply(e, { id: JQ_ZONE, name: '鼎陣妙法', kind: 'debuff', stats: zoneStats(ctx, self), turns: state.zoneLeft, manualTurns: true }, self);
+            // A6 炙香: enemies entering during the Zone gain 燼煨 equal to the highest stack count seen (min 1).
+            if (chance(ctx, debuffChance(ctx, self, e, 1.0))) setEmbers(ctx, self, e, Math.max(1, state.zoneMax));
+          }
+          break;
+        }
         case 'unitDown': {
           if (event.unit === self) {
             closeZone(ctx, self);
@@ -7884,11 +7945,13 @@ export function lingshaKit(char: CharacterData): Kit {
       // (the engine subtracts the acting unit's AV from everyone at endTurn).
       const elapsed = ctx.st.current === self ? ctx.unit(self).av : 0;
       ctx.unit(idx).av = elapsed + ctx.rules.cycleAv / FUYUAN_SPEED;
+      ctx.touch(self);
       ctx.note(`召喚【浮元】（${st.actions} 次行動，${FUYUAN_SPEED} 速）`);
     } else {
       const before = st.actions;
       st.actions = Math.min(5, st.actions + n);
       ctx.touch(idx);
+      ctx.touch(self);
       ctx.note(`【浮元】行動次數 ${before} → ${st.actions}`);
     }
   };
@@ -8086,6 +8149,7 @@ export function lingshaFuyuanDef(masterIndex: number, level: number, lingshaChar
           lingshaFuyuanStrike(ctx, master, lingshaChar, self);
           st.actions -= 1;
           ctx.touch(self);
+          ctx.touch(master);
           ctx.note(st.actions > 0 ? `【浮元】剩餘行動次數 ${st.actions}` : '【浮元】行動次數耗盡，消散');
         },
       },
@@ -8252,12 +8316,24 @@ export function yanqingKit(char: CharacterData): Kit {
           }
           break;
         }
+        case 'beforeAttack': {
+          // Remember which targets were already Frozen when the attack began (a Freeze landed by this
+          // same attack must not trigger E1).
+          if (event.unit !== self) break;
+          const st = modState<{ frozenAtStart?: number[] }>(ctx, self, id);
+          const list = st.frozenAtStart ?? [];
+          for (const t of event.targets) if (isFrozen(ctx, t) && !list.includes(t)) list.push(t);
+          st.frozenAtStart = list;
+          break;
+        }
         case 'afterAttack': {
           if (event.unit !== self || !ctx.alive(self)) break;
+          const startFrozen = modState<{ frozenAtStart?: number[] }>(ctx, self, id).frozenAtStart ?? [];
+          modState<{ frozenAtStart?: number[] }>(ctx, self, id).frozenAtStart = [];
           // E1 素刃: attacking a Frozen enemy deals an immediate 60% ATK Ice additional hit.
           if (eid(ctx, self) >= 1) {
             for (const t of event.targets) {
-              if (ctx.alive(t) && ctx.isEnemy(t) && isFrozen(ctx, t)) {
+              if (ctx.alive(t) && ctx.isEnemy(t) && isFrozen(ctx, t) && startFrozen.includes(t)) {
                 ctx.hit(self, t, { element: el, kind: 'additional', scaling: { ATK: 0.6 }, name: '素刃' });
               }
             }
@@ -9304,14 +9380,8 @@ export function lynxKit(char: CharacterData): Kit {
       const enemies = ctx.enemiesOf(self);
       if (enemies.length === 0) return { ability: 'basic', targets: [] };
       if (ctx.st.sp >= 1) {
-        let low = self;
-        let ratio = 2;
-        for (const a of ctx.alliesOf(self)) {
-          const u = ctx.unit(a);
-          const r = u.maxHp > 0 ? u.hp / u.maxHp : 1;
-          if (r < ratio) { ratio = r; low = a; }
-        }
-        return { ability: 'skill', targets: [low] };
+        const { unit: low, ratio } = lowestAlly(ctx, self);
+        if (ratio < HEAL_SKILL_THRESHOLD) return { ability: 'skill', targets: [low] };
       }
       return { ability: 'basic', targets: [enemies[0]] };
     },
@@ -9753,7 +9823,7 @@ export function xueyiKit(char: CharacterData): Kit {
     inFua: boolean;
     pendingTough: Record<string, number>;
   }
-  const lv = (ctx: Ctx, self: number, kind: SkillKind): number => levelOf(ctx, self, char, kind, { ult: 2, basic: 1 }, { skill: 2, talent: 2 });
+  const lv = (ctx: Ctx, self: number, kind: SkillKind): number => levelOf(ctx, self, char, kind, { skill: 2, basic: 1 }, { ult: 2, talent: 2 });
   const karmaCap = (ctx: Ctx, self: number): number => (eid(ctx, self) >= 6 ? 6 : 8);
   const syncKarma = (ctx: Ctx, self: number): void => {
     const state = modState<State>(ctx, self, id);
@@ -9913,9 +9983,10 @@ export function xueyiKit(char: CharacterData): Kit {
         }
         case 'beforeAttack': {
           if (state.inFua) break;
-          const map: Record<string, number> = {};
+          // Merge: a multi-target action may announce its targets in several beforeAttack events.
+          const map: Record<string, number> = state.pendingTough ?? {};
           for (const t of event.targets) {
-            if (ctx.isEnemy(t) && ctx.alive(t)) map[String(t)] = ctx.unit(t).broken ? 0 : ctx.unit(t).toughness;
+            if (ctx.isEnemy(t) && ctx.alive(t) && map[String(t)] === undefined) map[String(t)] = ctx.unit(t).broken ? 0 : ctx.unit(t).toughness;
           }
           state.pendingTough = map;
           break;
@@ -9990,7 +10061,7 @@ export function gallagherKit(char: CharacterData): Kit {
           const down = 0.09 + 0.01 * l;
           tryDebuff(ctx, self, target, { id: 'gall:atkdown', name: '酒花奔涌', kind: 'debuff', stats: { ATK_P: -down }, turns: 2 }, 1.0);
         }
-        state.a6Pending = false;
+        // a6Pending is consumed by the (possibly deferred) afterAttack and cleared at abilityEnd.
       } else {
         ctx.attack(self, target, atkHit(el, 'basic', sv(char, 'basic', l, 0), char.skills.basic?.toughness ?? 10), 'basic', char.skills.basic?.name);
       }
@@ -10057,14 +10128,8 @@ export function gallagherKit(char: CharacterData): Kit {
       const enemies = ctx.enemiesOf(self);
       if (enemies.length === 0) return { ability: 'basic', targets: [] };
       if (ctx.st.sp >= 1) {
-        let low = self;
-        let ratio = 2;
-        for (const a of ctx.alliesOf(self)) {
-          const u = ctx.unit(a);
-          const r = u.maxHp > 0 ? u.hp / u.maxHp : 1;
-          if (r < ratio) { ratio = r; low = a; }
-        }
-        return { ability: 'skill', targets: [low] };
+        const { unit: low, ratio } = lowestAlly(ctx, self);
+        if (ratio < HEAL_SKILL_THRESHOLD) return { ability: 'skill', targets: [low] };
       }
       return { ability: 'basic', targets: [enemies[0]] };
     },
@@ -10084,6 +10149,10 @@ export function gallagherKit(char: CharacterData): Kit {
       switch (event.type) {
         case 'battleStart': {
           if (eid(ctx, self) >= 1) ctx.restoreEnergy(self, 20, '星魂1·鹽與犬');
+          break;
+        }
+        case 'abilityEnd': {
+          if (event.unit === self) state.a6Pending = false;
           break;
         }
         case 'afterAttack': {
@@ -11011,9 +11080,9 @@ export function argentiKit(char: CharacterData): Kit {
     syncAscension(ctx, self);
     if (state.ascension !== before) ctx.note(`升格 ${before} → ${state.ascension}/${cap(ctx, self)}`);
   };
-  /** Talent 崇高的客體: every enemy hit restores 3 fixed Energy and grants 1 升格 stack. */
+  /** Talent 崇高的客體: every enemy hit restores 3 fixed Energy and grants 1 升格 stack (each enemy counts once per attack). */
   const talentOnHits = (ctx: Ctx, self: number, results: { target: number }[]): void => {
-    const n = results.filter((r) => ctx.isEnemy(r.target)).length;
+    const n = new Set(results.filter((r) => ctx.isEnemy(r.target)).map((r) => r.target)).size;
     if (n <= 0 || !ctx.alive(self)) return;
     addAscension(ctx, self, n);
     ctx.restoreEnergy(self, 3 * n, '天賦·崇高的客體');
@@ -11021,7 +11090,7 @@ export function argentiKit(char: CharacterData): Kit {
   };
   const applyE2 = (ctx: Ctx, self: number, enemies: number): void => {
     if (eid(ctx, self) >= 2 && enemies >= 3) {
-      ctx.apply(self, { id: 'argenti:e2', name: '瑪瑙石的謙卑', kind: 'buff', stats: { ATK_P: 0.4 }, turns: 1 }, self);
+      ctx.apply(self, { id: 'argenti:e2', name: '瑪瑙石的謙卑', kind: 'buff', stats: { ATK_P: 0.4 }, turns: ctx.st.current === self ? 2 : 1 }, self);
       ctx.note('星魂2·瑪瑙石的謙卑：敵方 ≥3 → 攻擊力 +40% 1 回合');
     }
   };
@@ -11158,6 +11227,11 @@ export function argentiKit(char: CharacterData): Kit {
       if (event.type === 'waveStart') {
         const enemies = ctx.enemiesOf(self).length;
         if (enemies > 0) ctx.restoreEnergy(self, 2 * enemies, '行跡·慷慨');
+        return;
+      }
+      if (event.type === 'enemyEnter') {
+        // A reserve enemy entering mid-wave also triggers 慷慨.
+        ctx.restoreEnergy(self, 2, '行跡·慷慨');
         return;
       }
       if (event.type === 'turnStart' && event.unit === self) {
@@ -11643,6 +11717,11 @@ export function jadeKit(char: CharacterData): Kit {
       if (event.type === 'waveStart') {
         const enemies = ctx.enemiesOf(self).length;
         if (enemies > 0) addStacks(ctx, self, enemies);
+        return;
+      }
+      if (event.type === 'enemyEnter') {
+        // A2 逆購回: each enemy entering battle grants 1 當品.
+        addStacks(ctx, self, 1);
         return;
       }
       if (event.type === 'abilityStart') {

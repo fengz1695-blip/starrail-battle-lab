@@ -1,3 +1,4 @@
+import { combineReduction } from './stats.ts';
 import type { Element, Scaling, Stats } from './types.ts';
 
 export type StatusKind = 'buff' | 'debuff' | 'dot' | 'control';
@@ -25,6 +26,10 @@ export interface DotSpec {
   targetMaxHpRatio?: number;
   /** Caps a target-max-HP-based DoT at applier ATK × this ratio (e.g. Luka's 338% ATK cap). */
   atkCapRatio?: number;
+  /** Caps a Physical Break Bleed DoT (before Break Effect) at `2 × breakBase × (0.5 + maxToughness/120)`. */
+  breakCap?: number;
+  /** True for Weakness-Break DoTs: skips DMG Boost / Elemental DMG / DoT Boost zones (`boost: 'none'`). */
+  isBreakDot?: boolean;
   /** Skip the automatic turn-start tick (the kit resolves this DoT manually, but detonations still see it). */
   noAutoTick?: boolean;
 }
@@ -57,6 +62,8 @@ export interface StatusSpec {
   control?: Control;
   /** Damage over time; ticks at the start of the owner's turn. */
   dot?: DotSpec;
+  /** Break-scaled additional damage on turn start for non-DoT break controls (Ice Freeze, Quantum Entanglement), per stack before `(1 + BE)`. */
+  breakDamage?: number;
   /** Heal over time; ticks at the start of the owner's turn. */
   hot?: { scaling?: Scaling; flat?: number };
   tags?: string[];
@@ -77,6 +84,8 @@ export interface StatusInstance {
   durationLabel?: string;
   control?: Control;
   dot?: DotSpec;
+  /** Break-scaled additional damage on turn start for non-DoT break controls, per stack before `(1 + BE)`. */
+  breakDamage?: number;
   /** Heal over time; ticks at the start of the owner's turn. */
   hot?: { scaling?: Scaling; flat?: number };
   /** Remaining shield value, absorbed before HP damage (shield statuses only). */
@@ -104,6 +113,7 @@ export function toInstance(spec: StatusSpec, source: number, seq: number): Statu
     durationLabel: spec.durationLabel,
     control: spec.control,
     dot: spec.dot ? { ...spec.dot } : undefined,
+    breakDamage: spec.breakDamage,
     hot: spec.hot ? { ...spec.hot } : undefined,
     tags: spec.tags ? [...spec.tags] : [],
     source,
@@ -116,6 +126,12 @@ export function statusStats(into: Stats, status: StatusInstance): void {
   if (!status.stats) return;
   for (const key in status.stats) {
     const value = status.stats[key as keyof Stats];
-    if (value) into[key as keyof Stats] = (into[key as keyof Stats] ?? 0) + value * status.stacks;
+    if (!value) continue;
+    if (key === 'DMG_REDUCTION' && value > 0) {
+      const factor = status.stacks === 1 ? Math.min(1, value) : 1 - Math.pow(1 - Math.min(1, value), status.stacks);
+      into.DMG_REDUCTION = combineReduction(into.DMG_REDUCTION ?? 0, factor);
+    } else {
+      into[key as keyof Stats] = (into[key as keyof Stats] ?? 0) + value * status.stacks;
+    }
   }
 }

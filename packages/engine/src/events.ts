@@ -4,6 +4,8 @@ export type GameEvent =
   | { type: 'battleStart' }
   /** A new enemy wave has been deployed. */
   | { type: 'waveStart'; wave: number }
+  /** A reserve enemy entered the battlefield mid-wave to fill an open slot. */
+  | { type: 'enemyEnter'; unit: number }
   /** Start of a unit's turn, after its DoTs have ticked. `extra` marks a granted extra turn. */
   | { type: 'turnStart'; unit: number; extra: boolean }
   /** End of a unit's turn, before its turn-based statuses tick down. */
@@ -11,7 +13,7 @@ export type GameEvent =
   /** The unit is about to use an ability on its turn. */
   | { type: 'beforeAction'; unit: number }
   /** The unit finished using an ability on its turn. */
-  | { type: 'afterAction'; unit: number; kind: 'basic' | 'skill' | 'ult' }
+  | { type: 'afterAction'; unit: number; kind: 'basic' | 'skill' | 'ult' | 'fua' }
   | { type: 'beforeAttack'; unit: number; targets: number[]; kind?: import('./types.ts').DamageKind }
   /** After an attack resolved (basic, skill, ult, follow-up, technique). */
   | { type: 'afterAttack'; unit: number; kind: 'basic' | 'skill' | 'ult' | 'fua' | 'technique'; targets: number[] }

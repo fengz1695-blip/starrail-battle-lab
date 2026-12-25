@@ -59,10 +59,10 @@ describe('Argenti kit (90/180 Energy ultimates, per-hit energy/升格, E1–E6)'
     // E6: DEF multiplied by 0.7. Attacker level 80 scale = 1000; target DEF = 10 × (85 + 20) = 1050.
     const expectedDefMulti = 1000 / (1050 * 0.7 + 1000);
     expect(num(main[0], 'defMulti')).toBeCloseTo(expectedDefMulti, 6);
-    // Talent energy: 9 hits × 3 = 27; ult base 5; E6 includes E3/E5 but no extra energy.
-    expect(b.st.units[0].energy).toBeCloseTo(5 + 27, 2);
-    // E4 battle start +2, then 9 hits → 11 (cap 12 with E4).
-    expect(b.ctx.status(0, 'argenti:ascension')!.stacks).toBe(11);
+    // Talent counts each unique enemy hit once per attack (3 AoE targets; the 6 random extras are the same targets): +9 energy, +3 stacks.
+    expect(b.st.units[0].energy).toBeCloseTo(5 + 9, 2);
+    // E4 battle start +2, then 3 unique targets → 5 stacks.
+    expect(b.ctx.status(0, 'argenti:ascension')!.stacks).toBe(5);
   });
 
   it('E1 gives +4% CRIT DMG per 升格 stack; A2 grants 1 stack at turn start; E4 starts with 2 stacks and raises cap to 12; A6 +15% DMG vs ≤50% HP enemies', () => {

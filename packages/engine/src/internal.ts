@@ -47,7 +47,19 @@ export interface Battle {
     actor: number;
     /** Enemies hit by that ability so far (basic attacks regenerate more energy against crowds). */
     enemiesHit: number[];
+    /** True while inside `emit()`, so reactive attacks in `on()` handlers run as distinct attack actions. */
+    inEmit: boolean;
+    /** Active coalescing frame during `ability.use()` so multi-target / multi-segment loops emit one `afterAttack`. */
+    coalesce: {
+      actor: number;
+      attacker: number;
+      kind: 'basic' | 'skill' | 'ult' | 'fua' | 'technique' | null;
+      beforeTargets: number[];
+      afterTargets: number[];
+    } | null;
   };
+  /** Spawns reserve enemies of the active wave up to `rules.maxEnemiesOnField` when a slot opens. */
+  refillWave?: () => void;
 }
 
 export function touch(b: Battle, i: number): void {
@@ -147,10 +159,16 @@ export function syncAll(b: Battle): void {
 
 /** Send an event to every module of every unit. */
 export function emit(b: Battle, event: GameEvent): void {
-  const mods = b.mods;
-  for (let i = 0; i < mods.length; i++) {
-    const list = mods[i];
-    for (let k = 0; k < list.length; k++) list[k].on?.(event, b.ctx, i);
+  const prev = b.trace.inEmit;
+  b.trace.inEmit = true;
+  try {
+    const mods = b.mods;
+    for (let i = 0; i < mods.length; i++) {
+      const list = mods[i];
+      for (let k = 0; k < list.length; k++) list[k].on?.(event, b.ctx, i);
+    }
+  } finally {
+    b.trace.inEmit = prev;
   }
 }
 
@@ -159,7 +177,7 @@ export function push(b: Battle, kind: LogEntry['kind'], text: string, extra: { u
   b.st.log.push({
     i: b.st.log.length + 1,
     av: b.st.totalAv,
-    cycle: Math.floor(b.st.totalAv / b.rules.cycleAv) + 1,
+    cycle: b.st.cyclesUsed + 1,
     kind,
     text,
     unit: extra.unit,

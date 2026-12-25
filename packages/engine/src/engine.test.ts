@@ -189,7 +189,8 @@ describe('action value', () => {
     // bars: ally 80, enemy 100 → after ally: enemy 20 · after enemy: ally 60 · after ally: enemy 40 · after enemy: ally 40
     expect(seen).toEqual(['enemy@20', 'ally@60', 'enemy@40', 'ally@40']);
     near(b.st.totalAv, 80 + 20 + 60 + 40);
-    expect(cycleOf(b)).toBe(1);
+    // 200 AV: 0T covers 0..150 AV (cycle 1), 150..250 AV is cycle 2 (1T).
+    expect(cycleOf(b)).toBe(2);
   });
 
   it('breaks ties by lineup position', () => {
@@ -359,7 +360,7 @@ describe('toughness and weakness break', () => {
     expect(bd.crit).toBe(false);
     near(bd.dmgBoost, 0);
     near(bd.universal, DEFAULT_RULES.breakHitUniversal);
-    near(bd.damage, DEFAULT_RULES.breakBase(80) * (0.5 + 60 / 120) * (1000 / (800 + 1000)) * 0.9);
+    near(bd.damage, DEFAULT_RULES.breakBase(80) * DEFAULT_RULES.breakElementScaling.Fire * (0.5 + 60 / 120) * (1000 / (800 + 1000)) * 0.9);
   });
 
   it('recovers at the start of the broken enemy\u0027s turn', () => {

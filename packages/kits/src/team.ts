@@ -31,6 +31,8 @@ export interface EnemyConfig extends EnemyBuildOptions {
 
 export interface ScenarioConfig {
   name?: string;
+  /** Endgame mode; Memory of Chaos resets cycles at each wave. */
+  mode?: 'moc' | 'fiction' | 'doom' | 'peak';
   /** Flat DMG bonus / reduction / SPD for every ally (stage buffs). */
   allyDmgBoost?: number;
   allyDmgReduction?: number;
@@ -66,15 +68,16 @@ export const SIM_RULES: Partial<Rules> = {
   breakDelay: 0.25,
   nonWeaknessToughnessFactor: 0,
   breakHitUniversal: 0.9,
-  breakElementScaling: { Physical: 2, Fire: 1, Ice: 1, Lightning: 1, Wind: 1.5, Quantum: 1, Imaginary: 1 },
+  breakElementScaling: { Physical: 2, Fire: 2, Ice: 1, Lightning: 1, Wind: 1.5, Quantum: 0.5, Imaginary: 0.5 },
   breakEffects: {
-    Physical: { dotTurns: 2, dotMul: 1.2 },
-    Fire: { dotTurns: 2, dotMul: 1.0 },
-    Ice: { control: 'frozen', controlTurns: 1 },
-    Lightning: { dotTurns: 2, dotMul: 1.0 },
-    Wind: { dotTurns: 3, dotMul: 1.0, dotMaxStacks: 5 },
-    Quantum: { extraDelay: 0.2, dotTurns: 1, dotMul: 0.3 },
-    Imaginary: { extraDelay: 0.3, spdDebuff: 0.1, spdTurns: 1 },
+    // Official 4.x break effects (see VALIDATION §5 item 34).
+    Physical: { dotTurns: 2, bleedHpRatioNormal: 0.16, bleedHpRatioElite: 0.07, bleedToughnessCapMul: 2 },
+    Fire: { dotTurns: 2, levelDotMul: 1.0 },
+    Ice: { control: 'frozen', controlTurns: 1, freezeBreakMul: 1.0 },
+    Lightning: { dotTurns: 2, levelDotMul: 2.0 },
+    Wind: { dotTurns: 2, levelDotMul: 1.0, eliteStacks: 3, dotMaxStacks: 5 },
+    Quantum: { extraDelay: 0.2, delayScaleWithBe: true, control: 'entangle', controlTurns: 1, entangleTurns: 1, entangleMul: 0.6, entangleMaxStacks: 5 },
+    Imaginary: { extraDelay: 0.3, delayScaleWithBe: true, control: 'imprison', controlTurns: 1, spdDebuff: 0.1, spdTurns: 1 },
   },
 };
 
@@ -91,9 +94,18 @@ const TAUNT_BY_PATH: Record<string, number> = {
 };
 
 /** Technique categories that differ from the automatic text classification. */
-const TECHNIQUE_TYPE_OVERRIDE: Record<string, 'attack' | 'field' | 'buff'> = {
+export const TECHNIQUE_TYPE_OVERRIDE: Record<string, 'attack' | 'field' | 'buff'> = {
+  '1102': 'attack', // 隱身攻擊進戰才生效：立即進入增幅
+  '1108': 'attack', // 盲從：主動攻擊被盲從的敵人進戰才觸發全體延後 25%
   '1213': 'attack', // 掣空如虹 enters 蟠躍 and only triggers when DHIL himself initiates the battle
+  '1223': 'attack', // 隱身：魅力狀態下由貊澤主動攻擊進戰才獲得增傷
+  '1302': 'attack', // 純粹高潔宣言：攻擊被暈眩敵人進戰才觸發全體傷害與回能
+  '1314': 'attack', // 獵手的視界：攻擊盲從敵人進戰才觸發全體傷害與當品
 };
+
+export function effectiveTechniqueType(charId: string, rawType: string | undefined): 'attack' | 'field' | 'buff' {
+  return TECHNIQUE_TYPE_OVERRIDE[charId] ?? (rawType === 'attack' || rawType === 'field' || rawType === 'buff' ? rawType : 'buff');
+}
 
 export function buildAllyUnit(cfg: AllyBuildConfig, index: number): UnitDef {
   const char = getCharacter(cfg.characterId);
@@ -104,7 +116,8 @@ export function buildAllyUnit(cfg: AllyBuildConfig, index: number): UnitDef {
   const equipment: Stats = {};
   const modules: Module[] = [];
   const lc = getLightCone(cfg.lightConeId);
-  if (lc) {
+  if (lc && lc.path === char.path) {
+    // Off-path light cones still contribute base stats, but their passive only activates on a matching Path.
     modules.push(...lightConeModules(lc, cfg.superimposition ?? 1));
   }
   const relics = cfg.relics ?? {};
@@ -136,7 +149,7 @@ export function buildAllyUnit(cfg: AllyBuildConfig, index: number): UnitDef {
     kit,
     modules,
     technique: cfg.technique ?? true,
-    techniqueType: TECHNIQUE_TYPE_OVERRIDE[char.id] ?? char.techniqueType,
+    techniqueType: effectiveTechniqueType(char.id, char.techniqueType),
     eidolon: cfg.eidolon ?? 0,
     extraEidolon: cfg.extraEidolon === true && char.extraEidolon !== null,
     enhanced: cfg.enhanced === true && char.enhanced !== null,
@@ -163,8 +176,9 @@ function teamAuraModules(team: AllyBuildConfig[]): Module[] {
   if (ids.has('1009')) out.push(aura('char:1009', 'aura:1009', '點燃', { Fire_DMG: 0.18 }));
   if (ids.has('1106')) out.push(aura('char:1106', 'aura:1106', '秘策', { EHR: 0.1 }));
   if (ids.has('1005')) {
-    // E2 狂想者: team DoT +25% (加強: +33%).
-    out.push(aura('char:1005', 'aura:1005', '狂想者', { DOT_BOOST: enh('1005') ? 0.33 : 0.25 }));
+    // E2 狂想者: team DoT +25% only when a Kafka with E2 is present (加強: +33%).
+    const kafkaE2 = team.some((a) => a.characterId === '1005' && (a.eidolon ?? 0) >= 2);
+    if (kafkaE2) out.push(aura('char:1005', 'aura:1005', '狂想者', { DOT_BOOST: enh('1005') ? 0.33 : 0.25 }));
     if (enh('1005')) {
       // 加強 A2 折磨: a target with Effect Hit Rate ≥75% gets +100% ATK (applied as a base multiplier on ATK-scaled hits).
       out.push({
@@ -536,7 +550,8 @@ export function buildTeamDefs(config: SimConfig): UnitDef[] {
 /** Build a ready-to-run battle from a configuration. Uses expected-value crits by default. */
 export function createSimulation(config: SimConfig, options: BattleOptions = {}): Battle {
   const defs = buildTeamDefs(config);
-  return createBattle(defs, { critMode: 'expectation', seed: 1, log: true, maxSteps: 4000, ...options }, SIM_RULES);
+  const rules = config.scenario?.mode === 'moc' ? { ...SIM_RULES, waveResetsCycle: true } : SIM_RULES;
+  return createBattle(defs, { critMode: 'expectation', seed: 1, log: true, maxSteps: 4000, ...options }, rules);
 }
 
 export { JY_TALENT_LL_ID };
@@ -594,10 +609,12 @@ export function previewStatSources(cfg: AllyBuildConfig): { rows: StatSourceRow[
   rows.push({
     label: '基礎（角色＋光錐）',
     stats: { ...base, CR: char.stats['CRIT Rate'], CD: char.stats['CRIT DMG'] },
-    note: lc ? `光錐基礎：生命 ${lc.stats.HP.toFixed(1)}／攻擊 ${lc.stats.ATK.toFixed(1)}／防禦 ${lc.stats.DEF.toFixed(1)}（計入百分比基礎）` : undefined,
+    note: lc
+      ? `光錐基礎：生命 ${lc.stats.HP.toFixed(1)}／攻擊 ${lc.stats.ATK.toFixed(1)}／防禦 ${lc.stats.DEF.toFixed(1)}（計入百分比基礎）${lc.path !== char.path ? '；命途不符，光錐被動不生效' : ''}`
+      : undefined,
   });
   rows.push({ label: '行跡', stats: sourceEffective(char.traces, base) });
-  if (lc) {
+  if (lc && lc.path === char.path) {
     const passive = lightConeStaticStats(lc, cfg.superimposition ?? 1);
     if (Object.keys(passive).length) rows.push({ label: '光錐無條件被動', stats: sourceEffective(passive, base) });
   }
@@ -610,9 +627,13 @@ export function previewStatSources(cfg: AllyBuildConfig): { rows: StatSourceRow[
   const sum: Stats = {};
   for (const row of rows) for (const [key, value] of Object.entries(row.stats)) if (value) sum[key as keyof Stats] = (sum[key as keyof Stats] ?? 0) + value;
   const other: Stats = {};
+  const INTERNAL_KEYS = new Set([
+    'HP_P', 'ATK_P', 'DEF_P', 'SPD_P', 'HP_F', 'ATK_F', 'DEF_F', 'SPD_F', 'HP_C', 'ATK_C', 'DEF_C', 'SPD_C', 'AGGRO',
+  ]);
   for (const key of new Set([...Object.keys(total), ...Object.keys(sum)])) {
+    if (INTERNAL_KEYS.has(key)) continue;
     const delta = (total[key as keyof Stats] ?? 0) - (sum[key as keyof Stats] ?? 0);
-    if (Math.abs(delta) > 1e-9) other[key as keyof Stats] = delta;
+    if (Math.abs(delta) > 1e-6) other[key as keyof Stats] = delta;
   }
   if (Object.keys(other).length) rows.push({ label: '其他（戰鬥條件／觸發效果）', stats: other });
   return { rows, total };

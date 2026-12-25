@@ -116,7 +116,7 @@ export const EIDOLON_SKILL_LEVEL_BONUS: Record<string, { e3: Partial<Record<Leve
   '1110': { e3: { skill: 2, basic: 1 }, e5: { ult: 2, talent: 2 } },
   '1111': { e3: { skill: 2, talent: 2 }, e5: { ult: 2, basic: 1 } },
   '1215': { e3: { skill: 2, basic: 1 }, e5: { ult: 2, talent: 2 } },
-  '1214': { e3: { ult: 2, basic: 1 }, e5: { skill: 2, talent: 2 } },
+  '1214': { e3: { skill: 2, basic: 1 }, e5: { ult: 2, talent: 2 } },
   '1301': { e3: { skill: 2, basic: 1 }, e5: { ult: 2, talent: 2 } },
   '1312': { e3: { ult: 2, basic: 1 }, e5: { skill: 2, talent: 2 } },
   '1008': { e3: { skill: 2, basic: 1 }, e5: { ult: 2, talent: 2 } },

@@ -76,7 +76,10 @@ export function chance(ctx: Ctx, p: number): boolean {
 /** Hit chance of a debuff: base × (1 + Effect Hit Rate) × (1 − target Effect RES + Effect RES PEN). */
 export function debuffChance(ctx: Ctx, source: number, target: number, base: number, effectResPen = 0): number {
   const ehr = ctx.stats(source).EHR ?? 0;
-  const res = (ctx.def(target).enemy?.effectRes ?? 0) - (ctx.stats(target).EFFECT_RES_DOWN ?? 0) - effectResPen;
+  const def = ctx.def(target);
+  // Enemies use their table Effect RES; allies (e.g. enemy debuffs on allies) use their panel Effect RES stat.
+  const baseRes = def.enemy ? def.enemy.effectRes ?? 0 : ctx.stats(target).RES ?? 0;
+  const res = baseRes - (ctx.stats(target).EFFECT_RES_DOWN ?? 0) - effectResPen;
   return Math.min(1, Math.max(0, base * (1 + ehr) * (1 - res)));
 }
 
@@ -99,6 +102,18 @@ export function cleanseOne(ctx: Ctx, target: number): boolean {
   ctx.removeStatus(target, bad.id);
   ctx.note(`驅散 ${ctx.def(target).name} 的「${bad.name}」`);
   return true;
+}
+
+/** True when the enemy `target` is weak to `element` (native or implanted weakness). */
+export function hasWeakness(ctx: Ctx, target: number, element: Element): boolean {
+  const enemy = ctx.def(target).enemy;
+  if (!enemy) return false;
+  return enemy.weaknesses.includes(element) || ctx.unit(target).extraWeaknesses.includes(element);
+}
+
+/** True when `target` currently holds any shield with value left. */
+export function hasAnyShield(ctx: Ctx, target: number): boolean {
+  return ctx.unit(target).statuses.some((s) => (s.shield ?? 0) > 1e-9);
 }
 
 /** Build one attack hit on ATK scaling. */
@@ -143,6 +158,15 @@ export function detonateDots(ctx: Ctx, target: number, fraction = 1): number {
     if (!dot || s.source < 0) continue;
     const src = ctx.stats(s.source);
     const targetUnit = ctx.unit(target);
+    if (dot.isBreakDot) {
+      // Break DoTs (weakness-break Bleed/Burn/Shock/Wind Shear): level-based, capped, scaled by BE, no DMG boost.
+      let bb = dot.targetMaxHpRatio !== undefined ? targetUnit.maxHp * dot.targetMaxHpRatio : dot.breakAmount ?? 0;
+      if (dot.breakCap !== undefined) bb = Math.min(bb, dot.breakCap);
+      bb *= 1 + (src.BE ?? 0);
+      const rs = ctx.hit(s.source, target, { kind: 'dot', element: dot.element, baseOverride: bb * s.stacks * fraction, boost: 'none', name: (dot.name ?? s.name) + '·引爆' });
+      for (const r of rs) total += r.damage;
+      continue;
+    }
     let base = dot.targetMaxHpRatio !== undefined
       ? targetUnit.maxHp * dot.targetMaxHpRatio
       : scaleStats(dot.scaling, { HP: src.HP ?? 0, ATK: src.ATK ?? 0, DEF: src.DEF ?? 0, SPD: src.SPD ?? 0 }) + (dot.flat ?? 0);

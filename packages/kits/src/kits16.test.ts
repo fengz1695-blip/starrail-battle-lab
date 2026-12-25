@@ -240,8 +240,9 @@ describe('Moze kit (Prey mark, off-field, charges → FUAs, E1–E6)', () => {
     // E4 also unlocks E3: ult +2 → Lv12 291.6%, talent +2 → Lv12 176% FUA / 33% additional.
     expect(b.ctx.status(0, 'moze:e4')!.stats!.DMG_P).toBeCloseTo(0.3, 6);
     expect(b.ctx.status(0, 'moze:e4')!.remaining).toBe(2);
-    // DMG boost = E4 +30% + A6 Prey FUA vulnerability +25%.
-    expect(num(ultHit, 'dmgBoost')).toBeCloseTo(0.55, 6);
+    // DMG boost = E4 +30%; A6 Prey FUA vulnerability (+25%) belongs to the vulnerability zone.
+    expect(num(ultHit, 'dmgBoost')).toBeCloseTo(0.3, 6);
+    expect(num(ultHit, 'vuln')).toBeCloseTo(0.25, 6);
     expect(hitsNamed(b, '伸天卑飛，折翅為芒').length).toBe(1);
     expect(num(hitsNamed(b, '伸天卑飛，折翅為芒')[0], 'base')).toBeCloseTo(atk * 1.76, 2);
     expect((b.st.units[0].mods[0] as { charges: number }).charges).toBe(9); // ult/FUA do not consume Prey charges

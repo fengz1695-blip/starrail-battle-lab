@@ -10,7 +10,7 @@ import type { Breakdown } from './types.ts';
  */
 export const RESISTANCE_FLOOR = -1;
 export const RESISTANCE_CAP = 0.9;
-export const VULNERABILITY_CAP = 2.5;
+export const VULNERABILITY_CAP = Number.POSITIVE_INFINITY;
 export const NOT_BROKEN_MULTIPLIER = 0.9;
 
 export interface DamageInput {
@@ -31,6 +31,8 @@ export interface DamageInput {
   resPen: number;
   vuln: number;
   dmgReduction: number;
+  /** Outgoing damage reduction on the attacker (Weaken debuff, fraction in [0, 1]). */
+  weaken?: number;
   /** 0.9 against a target that is not weakness-broken, 1.0 otherwise. */
   universal: number;
   finalDmg: number;
@@ -60,6 +62,7 @@ export function computeDamage(input: DamageInput): Breakdown {
 
   const vuln = Math.min(VULNERABILITY_CAP, Math.max(0, input.vuln));
   const dmgReduction = Math.min(1, Math.max(0, input.dmgReduction));
+  const weaken = Math.min(1, Math.max(0, input.weaken ?? 0));
 
   const damage =
     input.base *
@@ -69,6 +72,7 @@ export function computeDamage(input: DamageInput): Breakdown {
     resMulti *
     (1 + vuln) *
     (1 - dmgReduction) *
+    (1 - weaken) *
     input.universal *
     (1 + input.finalDmg);
 
@@ -86,6 +90,7 @@ export function computeDamage(input: DamageInput): Breakdown {
     resMulti,
     vuln,
     dmgReduction,
+    weaken,
     universal: input.universal,
     finalDmg: input.finalDmg,
     damage: Math.max(0, damage),

@@ -182,8 +182,16 @@ export interface UnitDef {
  * the engine has defaults so it can be tested in isolation.
  */
 export interface Rules {
-  /** Action value of one full cycle. */
+  /** Base action distance (`10000`: one natural turn takes `cycleAv / SPD` action value). */
   cycleAv: number;
+  /** Action-value budget of the first cycle (0T; default 150). */
+  firstCycleAv?: number;
+  /** Action-value budget of each subsequent cycle (1T+; default 100). */
+  laterCycleAv?: number;
+  /** Reset the current cycle's remaining AV and unit action bars when entering a new wave (Memory of Chaos rule). */
+  waveResetsCycle?: boolean;
+  /** Maximum number of enemies simultaneously on the battlefield (default 5; extras wait in reserve and spawn as slots open). */
+  maxEnemiesOnField?: number;
   maxSp: number;
   /** Base energy: basic attack hitting fewer / at least `basicManyTargets` enemies. */
   basicEnergyFew: number;
@@ -214,17 +222,33 @@ export interface Rules {
 export interface BreakEffect {
   /** Extra delay on break, as a fraction of the target's own action bar (on top of the universal delay). */
   extraDelay?: number;
+  /** Multiply `extraDelay` by `(1 + Break Effect)` (Quantum Entanglement 20%×(1+BE), Imaginary Imprisonment 30%×(1+BE)). */
+  delayScaleWithBe?: boolean;
   /** Control applied to the target for `controlTurns` of its turns. */
-  control?: 'frozen';
+  control?: 'frozen' | 'entangle' | 'imprison';
   controlTurns?: number;
   /** Speed debuff on the target for `spdTurns` of its turns. */
   spdDebuff?: number;
   spdTurns?: number;
-  /** Damage over time lasting `dotTurns`; each tick deals `dotMul` × the breaker's level break base. */
+  /** Damage over time lasting `dotTurns`; each tick deals `dotMul` × `breakDamageBase` (legacy toughness-scaled). */
   dotTurns?: number;
   dotMul?: number;
-  /** The DoT gains one stack at each of the target's turns, up to this many (Wind Shear). */
+  /** Damage over time lasting `dotTurns`; each tick deals `levelDotMul × breakBase(level) × (1 + BE)` (Fire 1.0, Lightning 2.0, Wind 1.0). */
+  levelDotMul?: number;
+  /** Initial stacks applied against Elite/Boss enemies (Wind Shear: 3 stacks vs Elite/Boss, 1 vs Normal). */
+  eliteStacks?: number;
+  /** Maximum stacks of the Break DoT (Wind Shear: 5). */
   dotMaxStacks?: number;
+  /** Physical Bleed Max-HP ratio against Normal enemies (0.16) and Elite/Boss enemies (0.07), capped at `bleedToughnessCapMul × breakBase × (0.5 + maxToughness/120)`. */
+  bleedHpRatioNormal?: number;
+  bleedHpRatioElite?: number;
+  bleedToughnessCapMul?: number;
+  /** Ice Freeze additional break damage multiplier (`1.0 × breakBase(level) × (1 + BE)`) dealt at the start of the frozen turn. */
+  freezeBreakMul?: number;
+  /** Quantum Entanglement duration, per-stack multiplier (`0.6 × breakBase × (0.5 + maxToughness/120) × (1 + BE)`), and stack cap (5). */
+  entangleTurns?: number;
+  entangleMul?: number;
+  entangleMaxStacks?: number;
 }
 
 /** The API kits use to act on a battle. Implemented by the engine. */

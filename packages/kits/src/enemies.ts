@@ -126,10 +126,12 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
         ctx.attack(self, targets, atkHit(element, 'skill', specialMult, 0, { name: '全體攻擊' }), 'skill', '全體攻擊');
       } else if (flags.hasBlast) {
         const main = pickAlly(ctx, self);
-        const second = allies.find((t) => t !== main);
-        targets = second === undefined ? [main] : [main, second];
+        // Blast: the main target plus its lineup neighbours on both sides.
+        const at = allies.indexOf(main);
+        const sides = [allies[at - 1], allies[at + 1]].filter((t): t is number => t !== undefined && t !== main);
+        targets = [main, ...sides];
         ctx.attack(self, main, atkHit(element, 'skill', specialMult, 0, { name: '擴散攻擊' }), 'skill', '擴散攻擊');
-        if (second !== undefined) ctx.attack(self, second, atkHit(element, 'skill', specialMult * 0.5, 0, { name: '擴散攻擊' }), 'skill', '擴散攻擊');
+        for (const s of sides) if (ctx.alive(s)) ctx.attack(self, s, atkHit(element, 'skill', specialMult * 0.5, 0, { name: '擴散攻擊' }), 'skill', '擴散攻擊');
       } else {
         const main = pickAlly(ctx, self);
         targets = [main];
@@ -175,7 +177,7 @@ export function buildEnemyUnit(cfg: EnemyBuildOptions, order: number): UnitDef {
   // unit's base HP is the first phase.
   let phaseHps: number[];
   if (cfg.unitHp !== undefined) {
-    const total = Math.max(1, Math.round(cfg.unitHp));
+    const total = Math.max(1, Math.round(cfg.unitHp * (cfg.hpMult ?? 1)));
     if (stats.phaseHps.length > 1) {
       const sum = stats.phaseHps.reduce((a, b2) => a + b2, 0);
       phaseHps = stats.phaseHps.map((r) => Math.max(1, Math.round((total * r) / sum)));

@@ -1,4 +1,4 @@
-import { changeSp, createContext, gainEnergy, resync, tickDot, tickHot } from './combat.ts';
+import { changeSp, createContext, gainEnergy, onAttackCompleted, resync, tickBreakControl, tickDot, tickHot } from './combat.ts';
 import { alive, blocked, emit, foes, isOffField, push, stats, touch, type Battle, type ResolvedOptions } from './internal.ts';
 import type { ActionCommand, Ability, Ctx, Rules, UnitDef } from './kit.ts';
 import { makeRng } from './rng.ts';
@@ -13,6 +13,10 @@ export { stats as getStats, alive as isAlive };
  */
 export const DEFAULT_RULES: Rules = {
   cycleAv: 10000,
+  firstCycleAv: 150,
+  laterCycleAv: 100,
+  waveResetsCycle: false,
+  maxEnemiesOnField: 5,
   maxSp: 5,
   basicEnergyFew: 20,
   basicEnergyMany: 30,
@@ -25,7 +29,7 @@ export const DEFAULT_RULES: Rules = {
   nonWeaknessToughnessFactor: 0,
   techniquePointsMax: 5,
   breakBase: (level) => 3767.5533 * (breakCurve(level) / breakCurve(80)),
-  breakElementScaling: { Physical: 1.5, Fire: 1, Ice: 1, Lightning: 1, Wind: 1, Quantum: 1, Imaginary: 1 },
+  breakElementScaling: { Physical: 2, Fire: 2, Ice: 1, Lightning: 1, Wind: 1.5, Quantum: 0.5, Imaginary: 0.5 },
   breakHitUniversal: 0.9,
   breakEffects: {},
 };
@@ -105,7 +109,7 @@ function mergeRules(base: Rules, override: Partial<Rules>): Rules {
   };
 }
 
-function createState(defs: UnitDef[], seed: number): BattleState {
+function createState(defs: UnitDef[], seed: number, firstCycleAv: number): BattleState {
   return {
     units: defs.map((def) => ({
       hp: 0,
@@ -117,8 +121,10 @@ function createState(defs: UnitDef[], seed: number): BattleState {
       broken: false,
       extraWeaknesses: [],
       phase: 0,
-      alive: (def.wave ?? 0) === 0,
-      deployed: (def.wave ?? 0) === 0,
+      alive: true,
+      deployed: def.side !== 'enemy',
+      spawned: def.side !== 'enemy',
+      thawing: false,
       statuses: [],
       mods: [def.kit, ...(def.modules ?? [])].map((m) => (m.createState ? m.createState() : null)),
       version: 0,
@@ -132,6 +138,8 @@ function createState(defs: UnitDef[], seed: number): BattleState {
     techniquePoints: 0,
     techniquesCast: [],
     totalAv: 0,
+    cyclesUsed: 0,
+    cycleAvLeft: firstCycleAv,
     steps: 0,
     turnSeq: 0,
     rng: makeRng(seed),
@@ -155,30 +163,38 @@ function createState(defs: UnitDef[], seed: number): BattleState {
  */
 export function createBattle(defs: UnitDef[], options: BattleOptions = {}, rules: Partial<Rules> = {}): Battle {
   const resolved = resolveOptions(options);
+  const mergedRules = mergeRules(DEFAULT_RULES, rules);
   const b: Battle = {
     defs,
     mods: defs.map((def) => (def.modules ? [def.kit, ...def.modules] : [def.kit])),
     options: resolved,
-    rules: mergeRules(DEFAULT_RULES, rules),
-    st: createState(defs, resolved.seed),
+    rules: mergedRules,
+    st: createState(defs, resolved.seed, mergedRules.firstCycleAv ?? 150),
     ctx: undefined as unknown as Ctx,
-    trace: { actor: -1, enemiesHit: [] },
+    trace: { actor: -1, enemiesHit: [], inEmit: false, coalesce: null },
   };
   b.ctx = createContext(b);
+  b.refillWave = () => void spawnWaveEnemies(b, b.st.wave, true);
   startBattle(b);
   return b;
 }
 
 /** An independent copy that shares the static definitions. Cheap enough for search to branch on. */
 export function cloneBattle(b: Battle): Battle {
-  const clone: Battle = { ...b, st: structuredClone(b.st), trace: { actor: -1, enemiesHit: [] } };
+  const clone: Battle = { ...b, st: structuredClone(b.st), trace: { actor: -1, enemiesHit: [], inEmit: false, coalesce: null } };
   clone.ctx = createContext(clone);
+  clone.refillWave = () => void spawnWaveEnemies(clone, clone.st.wave, true);
   return clone;
 }
 
-/** 1-based cycle the battle is in: cycle 1 covers the first `cycleAv` action value. */
+/** 1-based cycle the battle is in: cycle 1 covers the first 150 AV (0T), each subsequent cycle covers 100 AV. */
 export function cycleOf(b: Battle): number {
-  return Math.floor(b.st.totalAv / b.rules.cycleAv) + 1;
+  return b.st.cyclesUsed + 1;
+}
+
+/** 0-based MoC-style cycle count (`T`): 0 during the first 150 AV, +1 for each further 100 AV (honoring MoC wave resets when enabled). */
+export function tOfBattle(b: Battle): number {
+  return b.st.cyclesUsed;
 }
 
 /** True when the unit's ultimate is ready to use (at or above its minimum threshold). */
@@ -259,14 +275,32 @@ function perform(b: Battle, i: number, ability: Ability, targets: number[], via:
     data: { ability: ability.id, kind: ability.kind, via, targets, av: b.st.totalAv, cycle: cycleOf(b) },
   });
 
-  ability.use(b.ctx, i, targets);
+  const outerCoalesce = b.trace.coalesce;
+  const frame: NonNullable<Battle['trace']['coalesce']> = {
+    actor: i,
+    attacker: i,
+    kind: null,
+    beforeTargets: [],
+    afterTargets: [],
+  };
+  b.trace.coalesce = frame;
+  try {
+    ability.use(b.ctx, i, targets);
+  } finally {
+    b.trace.coalesce = outerCoalesce;
+  }
+  if (frame.kind !== null && frame.afterTargets.length > 0) {
+    onAttackCompleted(b, frame.attacker, frame.afterTargets);
+    emit(b, { type: 'afterAttack', unit: frame.attacker, kind: frame.kind, targets: frame.afterTargets });
+  }
   drainFua(b);
   if (ability.sp) changeSp(b, ability.sp, i);
   const energy = typeof ability.energy === 'function' ? ability.energy(b.trace.enemiesHit.length) : (ability.energy ?? 0);
   if (energy) gainEnergy(b, i, energy, label);
   if (via === 'turn') {
-    // A turn action is always a basic attack or a skill; follow-ups and techniques take other paths.
-    emit(b, { type: 'afterAction', unit: i, kind: ability.kind === 'skill' ? 'skill' : 'basic' });
+    const actKind: 'basic' | 'skill' | 'ult' | 'fua' =
+      ability.kind === 'skill' || ability.kind === 'ult' || ability.kind === 'fua' ? ability.kind : 'basic';
+    emit(b, { type: 'afterAction', unit: i, kind: actKind });
     if (ability.kind === 'skill') emit(b, { type: 'skill', unit: i, targets });
     drainFua(b);
   }
@@ -276,15 +310,30 @@ function perform(b: Battle, i: number, ability: Ability, targets: number[], via:
   b.trace.enemiesHit = outer.enemiesHit;
 }
 
-/** Put the next enemy wave on the field when every deployed enemy is down. */
-function deployNextWave(b: Battle): boolean {
-  if (b.defs.some((def, i) => def.side === 'enemy' && alive(b, i))) return false;
-  const next = b.st.wave + 1;
-  let any = false;
+/** Spawn unspawned enemies of `wave` up to `rules.maxEnemiesOnField` (default 5). */
+function spawnWaveEnemies(b: Battle, wave: number, isRefill: boolean): number {
+  const cap = b.rules.maxEnemiesOnField ?? 5;
+  let onField = 0;
+  let unspawnedInWave = 0;
   for (let i = 0; i < b.defs.length; i++) {
+    if (b.defs[i].side !== 'enemy') continue;
+    if (alive(b, i)) onField++;
+    if ((b.defs[i].wave ?? 0) === wave && !b.st.units[i].spawned) unspawnedInWave++;
+  }
+  if (unspawnedInWave === 0) return 0;
+  if (isRefill && onField < cap) {
+    // Clear defeated enemy cards from the stage so replaced slots stay within the 5-unit cap.
+    for (let i = 0; i < b.defs.length; i++) {
+      if (b.defs[i].side === 'enemy' && b.st.units[i].spawned && !b.st.units[i].alive) b.st.units[i].deployed = false;
+    }
+  }
+  const spawned: number[] = [];
+  for (let i = 0; i < b.defs.length && onField < cap; i++) {
     const def = b.defs[i];
-    if (def.side !== 'enemy' || def.wave !== next) continue;
+    if (def.side !== 'enemy' || (def.wave ?? 0) !== wave) continue;
     const u = b.st.units[i];
+    if (u.spawned) continue;
+    u.spawned = true;
     u.deployed = true;
     u.alive = true;
     u.hp = stats(b, i).HP ?? 0;
@@ -292,19 +341,57 @@ function deployNextWave(b: Battle): boolean {
     u.spd = stats(b, i).SPD ?? 0;
     u.av = u.spd > 0 ? b.rules.cycleAv / u.spd : Number.POSITIVE_INFINITY;
     u.toughness = def.enemy?.maxToughness ?? 0;
-    any = true;
+    onField++;
+    spawned.push(i);
   }
-  if (!any) return false;
+  if (isRefill && spawned.length > 0) {
+    for (const idx of spawned) {
+      push(b, 'info', `${b.defs[idx].name} 補位登場`, { target: idx });
+      emit(b, { type: 'enemyEnter', unit: idx });
+    }
+  }
+  return spawned.length;
+}
+
+/** Put the next enemy wave on the field when every enemy of the current wave is down. */
+function deployNextWave(b: Battle): boolean {
+  if (b.defs.some((def, i) => def.side === 'enemy' && ((def.wave ?? 0) === b.st.wave ? b.st.units[i].alive : alive(b, i)))) return false;
+  const next = b.st.wave + 1;
+  if (!b.defs.some((def, i) => def.side === 'enemy' && def.wave === next && !b.st.units[i].spawned)) return false;
   b.st.wave = next;
-  push(b, 'wave', `第 ${next + 1} 波敵人登場`, { data: { wave: next } });
+  if (b.rules.waveResetsCycle) {
+    const firstAv = b.rules.firstCycleAv ?? 150;
+    const laterAv = b.rules.laterCycleAv ?? 100;
+    b.st.cycleAvLeft = b.st.cyclesUsed === 0 ? firstAv : laterAv;
+    for (let i = 0; i < b.defs.length; i++) {
+      const def = b.defs[i];
+      const u = b.st.units[i];
+      if (def.side !== 'ally' || !u.deployed || !u.alive) continue;
+      if (isOffField(b, i)) {
+        u.av = Number.POSITIVE_INFINITY;
+        continue;
+      }
+      const spd = stats(b, i).SPD ?? 0;
+      u.spd = spd;
+      u.av = spd > 0 ? b.rules.cycleAv / spd : Number.POSITIVE_INFINITY;
+      u.nextAdvance = 0;
+    }
+  }
+  // Remove previous wave's defeated corpses before deploying the new wave.
+  for (let i = 0; i < b.defs.length; i++) {
+    if (b.defs[i].side === 'enemy' && b.st.units[i].spawned && !b.st.units[i].alive) b.st.units[i].deployed = false;
+  }
+  const count = spawnWaveEnemies(b, next, false);
+  if (count <= 0) return false;
+  push(b, 'wave', `第 ${next + 1} 波敵人登場${b.rules.waveResetsCycle ? '（重置本輪行動值）' : ''}`, { data: { wave: next } });
   emit(b, { type: 'waveStart', wave: next });
+  resync(b);
   return true;
 }
 
 /** Enemies still to come count as unfinished business; the battle is over when none is left. */
 function enemiesRemain(b: Battle): boolean {
-  for (let i = 0; i < b.defs.length; i++) if (b.defs[i].side === 'enemy' && alive(b, i)) return true;
-  for (let i = 0; i < b.defs.length; i++) if (b.defs[i].side === 'enemy' && !b.st.units[i].deployed) return true;
+  for (let i = 0; i < b.defs.length; i++) if (b.defs[i].side === 'enemy' && b.st.units[i].alive) return true;
   return false;
 }
 
@@ -374,6 +461,7 @@ function startBattle(b: Battle): void {
     u.energy = def.maxEnergy * b.options.startEnergyRatio;
     u.toughness = def.enemy?.maxToughness ?? 0;
   }
+  spawnWaveEnemies(b, 0, false);
   // Techniques resolve before anything counted as "the battle".
   // Techniques resolve before anything counted as "the battle". Rules (from the game's technique text):
   //  - every technique costs one technique point (max 5 by default);
@@ -459,6 +547,7 @@ function beginTurn(b: Battle, i: number): boolean {
   push(b, 'turn', `${def.name} 的回合${st.currentIsExtra ? '（額外回合）' : ''}`, { unit: i, data: { av: st.totalAv, cycle: cycleOf(b), extra: st.currentIsExtra } });
 
   for (const status of [...u.statuses]) {
+    if (status.breakDamage) tickBreakControl(b, i, status);
     if (status.dot) {
       if (!status.dot.noAutoTick) tickDot(b, i, status);
     } else if (status.hot) tickHot(b, i, status);
@@ -469,6 +558,7 @@ function beginTurn(b: Battle, i: number): boolean {
   if (!alive(b, i)) return false;
   emit(b, { type: 'turnStart', unit: i, extra: st.currentIsExtra });
   if (!alive(b, i)) return false;
+  if (u.statuses.some((s) => s.control === 'frozen')) u.thawing = true;
   if (blocked(b, i)) {
     push(b, 'info', `${def.name} 無法行動`, { unit: i });
     return false;
@@ -503,6 +593,13 @@ function endTurn(b: Battle, i: number): void {
     u.statuses = kept;
     touch(b, i);
   }
+  if (u.thawing) {
+    u.thawing = false;
+    // Recovering from Freeze advances the unit's next turn by 50%.
+    if (!u.statuses.some((s) => s.control === 'frozen')) {
+      u.nextAdvance = Math.min(1, u.nextAdvance + 0.5);
+    }
+  }
 
   if (u.deployed && u.alive) {
     // Everyone else keeps their distance to act; the actor starts a fresh action bar.
@@ -511,6 +608,14 @@ function endTurn(b: Battle, i: number): void {
       if (k !== i && st.units[k].deployed) st.units[k].av = Math.max(0, st.units[k].av - elapsed);
     }
     st.totalAv += elapsed;
+    let rem = elapsed;
+    const laterAv = b.rules.laterCycleAv ?? 100;
+    while (rem > st.cycleAvLeft + TIE) {
+      rem -= st.cycleAvLeft;
+      st.cyclesUsed += 1;
+      st.cycleAvLeft = laterAv;
+    }
+    st.cycleAvLeft = Math.max(0, st.cycleAvLeft - rem);
     resync(b);
     const spd = stats(b, i).SPD ?? 0;
     if (u.extraNext) {

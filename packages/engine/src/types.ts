@@ -100,6 +100,8 @@ export type StatKey =
   /** Target takes increased Break DMG (e.g. Lingsha's 醇醉). */
   | 'BREAK_VULN'
   | 'DMG_REDUCTION'
+  /** Outgoing damage reduction debuff on the attacker (e.g. Natasha technique −30%, Luocha E4 −12%). */
+  | 'WEAKEN'
   | 'FINAL_DMG'
   // misc
   | 'AGGRO'
@@ -224,6 +226,7 @@ export interface Breakdown {
   resMulti: number;
   vuln: number;
   dmgReduction: number;
+  weaken: number;
   universal: number;
   finalDmg: number;
   damage: number;
