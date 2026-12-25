@@ -507,6 +507,26 @@ function teamAuraModules(team: AllyBuildConfig[]): Module[] {
       },
     });
   }
+  // --- Anaxa (1405) A4 必要的留白: 2+ Erudition (or Anaxa E6) → all OTHER allies deal +50% DMG (Anaxa's own share is in his kit) ---
+  if (ids.has('1405')) {
+    const eruditionTeammates = new Set(team.map((a) => a.characterId).filter((cid) => getCharacter(cid)?.path === 'Erudition'));
+    const anaxaE6 = team.some((a) => a.characterId === '1405' && (a.eidolon ?? 0) >= 6);
+    if (eruditionTeammates.size >= 2 || anaxaE6) {
+      out.push({
+        id: 'aura:1405a4',
+        name: '那刻夏·必要的留白',
+        stats: (ctx, self) => {
+          const d = ctx.def(self);
+          if (d.kit.id === 'char:1405' || d.summon) return undefined;
+          for (let i = 0; i < ctx.count(); i++) {
+            const x = ctx.def(i);
+            if (x.kit.id === 'char:1405' && ctx.alive(i)) return { DMG_P: 0.5 };
+          }
+          return undefined;
+        },
+      });
+    }
+  }
   // --- Trailblazer • Harmony (8005/8006) E4 袒護白鴿的冠冕: other allies gain +15% of the Trailblazer's Break Effect ---
   const hmcE4 = team.findIndex((a) => (a.characterId === '8005' || a.characterId === '8006') && (a.eidolon ?? 0) >= 4);
   if (hmcE4 >= 0) {
