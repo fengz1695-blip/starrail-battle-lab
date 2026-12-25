@@ -3,6 +3,8 @@ import { relicSetCounts, scalingParam, type LightConeData, type RelicLoadout } f
 import { definesStatus } from './equipHelpers.ts';
 import { modState, tryDebuff } from './helpers.ts';
 import { planarConditionalModules } from './relicConditions.ts';
+import { extraRelicModules } from './relicExpansion.ts';
+import { extraLightConeModules } from './lightConeExpansion.ts';
 
 /**
  * Unconditional stat bonuses stated in a light cone's passive text (e.g. "使裝備者的暴擊率提高#1[i]%").
@@ -69,6 +71,11 @@ export function lightConeStaticStats(lc: LightConeData, superimposition = 1): St
 export function lightConeModules(lc: LightConeData, superimposition: number): Module[] {
   const s = superimposition;
   const sp = (variant: number): number => scalingParam(lc.skill?.params, variant, s);
+  const extra = extraLightConeModules(lc, s);
+  if (extra) {
+    const base = lightConeStaticStats(lc, s);
+    return Object.keys(base).length > 0 ? [{ id: `lc:${lc.id}:stats`, name: lc.name, stats: () => base }, ...extra] : extra;
+  }
   switch (lc.id) {
     case '23001': {
       // In the Night: CR +18–30%. For every 10 SPD above 100: Basic/Skill DMG +6–10%, Ultimate CRIT DMG +12–20%, max 6 stacks.
@@ -454,6 +461,7 @@ export function relicModules(loadout: RelicLoadout): Module[] {
     });
   }
   mods.push(...planarConditionalModules(loadout));
+  mods.push(...extraRelicModules(loadout));
   return mods;
 }
 

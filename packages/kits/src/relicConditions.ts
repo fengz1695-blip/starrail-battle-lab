@@ -14,7 +14,7 @@ function has2Planar(loadout: RelicLoadout, setId: string): boolean {
 }
 
 /** Countdown timers are not real summons/memosprites; Lingsha's 浮元 only counts while it has actions left. */
-function isActiveSummon(ctx: Ctx, i: number): boolean {
+export function isActiveSummon(ctx: Ctx, i: number): boolean {
   const def = ctx.def(i);
   if (!def.summon || !ctx.alive(i)) return false;
   const kitId = def.kit.id;
@@ -447,6 +447,7 @@ export function relicThresholdChecks(loadout: RelicLoadout, stats: Stats, info: 
   if (has2Planar(loadout, '326')) trigger('326', '追加攻擊 → 攻擊 +24% 2 回合；敵人倒下 → 全隊暴傷 +12%', '戰鬥中觸發');
   if (has2Planar(loadout, '328')) check('328', '能量上限 ≥ 200 → 每超 1 點增傷 +0.2%（上限 +32%）', info.maxEnergy >= 200, `能量上限 ${info.maxEnergy} → 增傷 +${pct(info.maxEnergy > 200 ? Math.min(0.32, (info.maxEnergy - 200) * 0.002) : 0)}`);
   if (has2Planar(loadout, '330')) check('330', '速度 > 145 → 開場全隊擊破特攻 +18%', spd > 145, `速度 ${spd.toFixed(1)}`);
+  if (has2Planar(loadout, '324')) trigger('324', '同一回合消耗 ≥3 戰技點 → 暴擊傷害 +32% 3 回合', '戰鬥中觸發');
   return out;
 }
 
@@ -454,5 +455,5 @@ const SET_NAME: Record<string, string> = {
   '301': '太空封印站', '302': '不老者的仙舟', '303': '泛銀河商業公司', '304': '築城者的貝洛伯格', '305': '星體差分機', '306': '停轉的薩爾索圖', '307': '盜賊公國塔利亞',
   '308': '生命的翁瓦克', '309': '繁星競技場', '310': '折斷的龍骨', '311': '蒼穹戰線格拉默', '313': '無主荒星茨岡尼亞', '314': '出雲顯世與高天神國', '315': '奔狼的都藍王朝',
   '316': '劫火蓮燈鑄煉宮', '317': '沉陸海域露莎卡', '318': '奇想蕉樂園', '319': '謐寧拾骨地', '320': '淵思寂慮的巨樹', '321': '妖精織夢的樂園', '322': '沉歡醉飲的海隅',
-  '323': '永恆之地翁法羅斯', '326': '千星薈萃之城', '328': '寰宇生研院', '330': '亞空異容所',
+  '323': '永恆之地翁法羅斯', '324': '天國@直播頻道', '326': '千星薈萃之城', '328': '寰宇生研院', '330': '亞空異容所',
 };

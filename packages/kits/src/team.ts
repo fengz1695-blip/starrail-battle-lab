@@ -1,6 +1,6 @@
 import type { Battle, BattleOptions, Module, Rules, Stats, UnitDef } from '../../engine/src/index.ts';
 import { addStats, createBattle } from '../../engine/src/index.ts';
-import { getCharacter, getLightCone, relicPieceStats, relicSetStats, relicStats, skillLevel, type RelicLoadout } from '../../data/src/index.ts';
+import { getCharacter, getLightCone, relicPieceStats, relicSetCounts, relicSetStats, relicStats, skillLevel, type RelicLoadout } from '../../data/src/index.ts';
 import { fireflyCountdownDef, lightningLordDef, lingshaFuyuanDef, robinCountdownDef, topazNumbyDef, JY_TALENT_LL_ID } from './characters.ts';
 import { modState, sv } from './helpers.ts';
 import { buildEnemyUnit, type EnemyBuildOptions } from './enemies.ts';
@@ -455,6 +455,19 @@ function teamAuraModules(team: AllyBuildConfig[]): Module[] {
             break;
           }
         }
+      },
+    });
+  }
+  // --- 128 自匿星芒的隱士 4pc: allies holding a shield provided by the wearer gain CRIT DMG +15% ---
+  const set128Index = team.findIndex((m) => m.relics && (relicSetCounts(m.relics).cavern['128'] ?? 0) >= 4);
+  if (set128Index >= 0) {
+    out.push({
+      id: 'aura:set128',
+      name: '自匿星芒的隱士 4件套',
+      modifyHit: (ctx, self, mods, target) => {
+        if (!ctx.isEnemy(target) || !ctx.alive(self) || !ctx.alive(set128Index)) return;
+        const shielded = ctx.unit(self).statuses.some((s) => (s.shield ?? 0) > 1e-9 && s.source === set128Index);
+        if (shielded) mods.critDmg += 0.15;
       },
     });
   }
