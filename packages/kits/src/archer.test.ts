@@ -1,0 +1,56 @@
+import { describe, expect, it } from 'vitest';
+import { advance } from '../../engine/src/index.ts';
+import { createSimulation, type SimConfig } from './index.ts';
+
+const enemy = (over: Record<string, unknown> = {}) => ({
+  enemyId: '501211002', level: 85, growth: 1, hpMult: 1000, atkMult: 0.02, ...over,
+});
+const make = (team: SimConfig['team'], opts: Record<string, unknown> = {}) =>
+  createSimulation({ team, enemies: [enemy()] }, { log: true, startSp: 3, startEnergyRatio: 0, ...opts });
+
+describe('Archer (1015)', () => {
+  it('has +2 SP cap (A2) and starts with 1 charge (A4)', () => {
+    const b = make([{ characterId: '1015', technique: false }]);
+    expect(b.defs[0].kit.maxSp!(b.ctx, 0)).toBe(2);
+    expect((b.st.units[0].mods[0] as { charge: number }).charge).toBe(1);
+  });
+
+  it('Skill enters 回路连接, keeps the turn open, stacks damage, and exits after 5 casts', () => {
+    const b = make([{ characterId: '1015', technique: false }], { startSp: 5 });
+    const e = b.defs.findIndex((d) => d.side === 'enemy');
+    b.st.units[0].av = 0;
+    for (let i = 1; i < b.defs.length; i++) b.st.units[i].av = 50;
+    const st = b.st.units[0].mods[0] as { active: boolean; stacks: number; count: number; justExited: boolean };
+    for (let n = 0; n < 5; n++) {
+      advance(b, { ults: () => [], action: () => ({ ability: 'skill', targets: [e] }) });
+    }
+    expect(st.count).toBe(0);
+    expect(st.justExited).toBe(true);
+    expect(b.defs[0].kit.options!(b.ctx, 0).every((x) => x.ability === 'basic')).toBe(true);
+  });
+
+  it('Ultimate gains 2 charge and E2 implants Quantum weakness / RES PEN', () => {
+    const b = make([{ characterId: '1015', technique: false, eidolon: 2 }]);
+    const e = b.defs.findIndex((d) => d.side === 'enemy');
+    b.defs[e].enemy!.weaknesses = b.defs[e].enemy!.weaknesses.filter((w) => w !== 'Quantum');
+    b.st.units[0].energy = 220;
+    advance(b, { ults: () => [{ unit: 0, ability: 'ult', targets: [e] }], action: () => { throw new Error('x'); } });
+    expect((b.st.units[0].mods[0] as { charge: number }).charge).toBe(3); // A4 start 1 + ult 2
+    expect(b.ctx.status(e, 'archer:e2')?.stats?.Quantum_RES_PEN).toBeCloseTo(0.2, 6);
+    expect(b.ctx.unit(e).extraWeaknesses).toContain('Quantum');
+  });
+
+  it('Talent consumes charge for a follow-up attack and restores 1 SP when an ally attacks', () => {
+    const b = make([{ characterId: '1015', technique: false }, { characterId: '1102', technique: false }]);
+    const e = b.defs.findIndex((d) => d.side === 'enemy');
+    const st = b.st.units[0].mods[0] as { charge: number };
+    st.charge = 1;
+    b.st.sp = 0;
+    b.st.units[1].av = 0;
+    for (let i = 0; i < b.defs.length; i++) if (i !== 1) b.st.units[i].av = 50;
+    advance(b, { ults: () => [], action: () => ({ ability: 'basic', targets: [e] }) });
+    expect(st.charge).toBe(0);
+    expect(b.st.sp).toBe(2);
+    expect(b.st.log.some((l) => l.kind === 'hit' && l.text.includes('心眼（真）'))).toBe(true);
+  });
+});
