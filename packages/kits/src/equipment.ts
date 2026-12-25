@@ -17,16 +17,19 @@ export function lightConeStaticStats(lc: LightConeData, superimposition = 1): St
   const STAT_WORDS: [string, string][] = [
     ['受到的治療量', 'HEAL_RECEIVED'],
     ['受到的傷害降低', 'DMG_REDUCTION'],
+    ['提供的護盾量', 'SHIELD_BOOST'],
     ['能量恢復效率', 'ERR'],
     ['擊破特攻', 'BE'],
     ['效果命中', 'EHR'],
     ['效果抵抗', 'RES'],
+    ['效果抗性', 'RES'],
     ['暴擊傷害', 'CD'],
     ['暴擊率', 'CR'],
     ['生命上限', 'HP_P'],
     ['防禦力', 'DEF_P'],
     ['攻擊力', 'ATK_P'],
     ['治療量', 'OHB'],
+    ['歡愉度', 'ELATION'],
     ['造成的傷害', 'DMG_P'],
     ['速度', 'SPD'],
   ];
@@ -239,9 +242,10 @@ export function lightConeModules(lc: LightConeData, superimposition: number): Mo
       ];
     }
     case '21009': {
-      // Landau's Choice: increases the wearer's chance to be attacked; DMG taken −16–24%.
+      // Landau's Choice: increases the wearer's chance to be attacked (+200% aggro); DMG taken −16–24%.
+      const aggro = sp(0);
       const reduction = sp(1);
-      return [{ id: 'lc:21009', name: lc.name, stats: () => ({ DMG_REDUCTION: reduction }) }];
+      return [{ id: 'lc:21009', name: lc.name, stats: () => ({ AGGRO: aggro, DMG_REDUCTION: reduction }) }];
     }
     default: {
       // Most cones start with one or more unconditional stat clauses; apply them so panel stats
@@ -349,13 +353,13 @@ export function relicModules(loadout: RelicLoadout): Module[] {
     });
   }
   if ((counts.cavern['119'] ?? 0) >= 4) {
-    // 119 Iron Cavalry 4pc: BE ≥ 150% break DMG ignores 10% DEF; BE ≥ 250% Super Break additionally ignores 15% DEF.
+    // 119 Iron Cavalry 4pc: BE ≥ 150% Break/Super Break DMG ignores 10% DEF; BE ≥ 250% Super Break additionally ignores 15% DEF (25% total).
     mods.push({
       id: 'set:119:4',
       name: '蕩除蠹災的鐵騎 4件套',
       modifyHit: (ctx, self, m, _target, hit) => {
         const be = ctx.stats(self).BE ?? 0;
-        if (hit.kind === 'break' && be >= 1.5) m.defIgnore += 0.1;
+        if ((hit.kind === 'break' || hit.kind === 'superBreak') && be >= 1.5) m.defIgnore += 0.1;
         if (hit.kind === 'superBreak' && be >= 2.5) m.defIgnore += 0.15;
       },
     });
@@ -365,8 +369,8 @@ export function relicModules(loadout: RelicLoadout): Module[] {
     mods.push({
       id: 'set:108:4',
       name: '繁星璀璨的天才 4件套',
-      modifyHit: (ctx, _self, mods2, target, hit) => {
-        if (hit.kind === 'dot' || hit.kind === 'break' || !ctx.isEnemy(target)) return;
+      modifyHit: (ctx, _self, mods2, target) => {
+        if (!ctx.isEnemy(target)) return;
         mods2.defIgnore += 0.1;
         const weak = (ctx.def(target).enemy?.weaknesses.includes('Quantum') ?? false) || ctx.unit(target).extraWeaknesses.includes('Quantum');
         if (weak) mods2.defIgnore += 0.1;
@@ -406,7 +410,7 @@ export function relicModules(loadout: RelicLoadout): Module[] {
         if (event.type === 'afterHit' && event.source === self && ctx.isEnemy(event.target)) state.enemyHit = true;
         if (event.type === 'abilityEnd' && event.unit === self && event.kind === 'ult' && !state.enemyHit) {
           for (const ally of ctx.alliesOf(self)) {
-            ctx.apply(ally, { id: 'set:messenger', name: '信使4件套', kind: 'buff', stats: { SPD_P: 0.12 }, turns: ally === ctx.st.current ? 2 : 1 }, self);
+            ctx.apply(ally, { id: 'set:messenger', name: '信使4件套', kind: 'buff', stats: { SPD_P: 0.12 }, turns: ally === ctx.st.current ? 2 : 1, unique: true }, self);
           }
         }
       },
@@ -429,18 +433,6 @@ export function relicModules(loadout: RelicLoadout): Module[] {
       name: '生命的翁瓦克 2件套',
       on: (event, ctx, self) => {
         if (event.type === 'battleStart' && (ctx.stats(self).SPD ?? 0) >= 120) ctx.advance(self, 0.4);
-      },
-    });
-  }
-  if (has2Planar('310')) {
-    // Broken Keel: the data grants Effect RES +10%; when Effect RES ≥ 30%, all allies' CRIT DMG +10%.
-    mods.push({
-      id: 'set:310:2',
-      name: '折斷的龍骨 2件套',
-      on: (event, ctx, self) => {
-        if (event.type === 'battleStart' && (ctx.stats(self).RES ?? 0) >= 0.3) {
-          for (const ally of ctx.alliesOf(self)) ctx.apply(ally, { id: 'set:keel', name: '龍骨', kind: 'buff', stats: { CD: 0.1 } }, self);
-        }
       },
     });
   }

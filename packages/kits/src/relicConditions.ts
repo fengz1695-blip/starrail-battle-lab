@@ -8,6 +8,7 @@
 import type { Ctx, Module, Stats } from '../../engine/src/index.ts';
 import { getCharacter, relicSetCounts, type RelicLoadout } from '../../data/src/index.ts';
 import { hasWeakness, modState } from './helpers.ts';
+import { isTrailblazeFellowship } from './elation.ts';
 
 function has2Planar(loadout: RelicLoadout, setId: string): boolean {
   return (relicSetCounts(loadout).planar[setId] ?? 0) >= 2;
@@ -16,7 +17,7 @@ function has2Planar(loadout: RelicLoadout, setId: string): boolean {
 /** Countdown timers are not real summons/memosprites; Lingsha's 浮元 only counts while it has actions left. */
 export function isActiveSummon(ctx: Ctx, i: number): boolean {
   const def = ctx.def(i);
-  if (!def.summon || !ctx.alive(i)) return false;
+  if (!def.summon || def.countdown || !ctx.alive(i)) return false;
   const kitId = def.kit.id;
   if (kitId === 'robin-countdown' || kitId === 'ff-countdown') return false;
   if (kitId === 'lingsha-fuyuan') return (modState<{ actions?: number }>(ctx, i, kitId).actions ?? 0) > 0;
@@ -92,12 +93,16 @@ function syncSelfStatus(ctx: Ctx, self: number, id: string, name: string, stats:
 }
 
 /** Sync a status on every ally of `self` (used by party-wide threshold buffs). */
-function syncPartyStatus(ctx: Ctx, self: number, id: string, name: string, stats: Stats, active: boolean): void {
+function syncPartyStatus(ctx: Ctx, self: number, id: string, name: string, stats: Stats, active: boolean, unique = false): void {
   for (const a of ctx.alliesOf(self)) {
     if (!ctx.alive(a)) continue;
-    const existing = ctx.status(a, id);
+    const existing = unique ? ctx.status(a, id) : ctx.unit(a).statuses.find((s) => s.id === id && s.source === self);
     if (!active) {
-      if (existing) ctx.removeStatus(a, id);
+      if (existing && existing.source === self) {
+        ctx.unit(a).statuses = ctx.unit(a).statuses.filter((s) => s !== existing);
+        ctx.touch(a);
+        ctx.stats(a);
+      }
       continue;
     }
     if (existing) {
@@ -105,7 +110,7 @@ function syncPartyStatus(ctx: Ctx, self: number, id: string, name: string, stats
       existing.stats = { ...stats };
       ctx.touch(a);
     } else {
-      ctx.apply(a, { id, name, kind: 'buff', stats: { ...stats } }, self);
+      ctx.apply(a, { id, name, kind: 'buff', stats: { ...stats }, unique }, self);
     }
   }
 }
@@ -113,7 +118,7 @@ function syncPartyStatus(ctx: Ctx, self: number, id: string, name: string, stats
 function applyToAlliesOnce(ctx: Ctx, source: number, id: string, name: string, stats: Stats, onlyIfAbsent = true): void {
   for (const a of ctx.alliesOf(source)) {
     if (onlyIfAbsent && ctx.status(a, id)) continue;
-    ctx.apply(a, { id, name, kind: 'buff', stats }, source);
+    ctx.apply(a, { id, name, kind: 'buff', stats, unique: true }, source);
   }
 }
 
@@ -292,32 +297,41 @@ export function planarConditionalModules(loadout: RelicLoadout): Module[] {
     stats: (ctx, self) => ({ CD: hasOwnSummon(ctx, self) ? 0.32 : 0 }),
   });
 
-  // 319 Bone Collection: HP (Max HP in battle) ≥ 5000 → CRIT DMG +28%.
+  // 319 Bone Collection: HP (Max HP in battle) ≥ 5000 → wearer & memosprite CRIT DMG +28%.
   add('319', {
     id: 'set:319:2',
     name: '謐寧拾骨地 2件套',
     on: (event, ctx, self) => {
-      if (event.type !== 'battleStart' && event.type !== 'turnStart' && event.type !== 'statusApplied' && event.type !== 'abilityEnd') return;
-      syncSelfStatus(ctx, self, 'set:319:cd', '謐寧拾骨地', { CD: (ctx.stats(self).HP ?? 0) >= 5000 ? 0.28 : 0 });
+      if (event.type !== 'battleStart' && event.type !== 'turnStart' && event.type !== 'statusApplied' && event.type !== 'abilityEnd' && event.type !== 'memospriteSummon') return;
+      const cd = (ctx.stats(self).HP ?? 0) >= 5000 ? 0.28 : 0;
+      syncSelfStatus(ctx, self, 'set:319:cd', '謐寧拾骨地', { CD: cd });
+      for (const m of ctx.memospritesOf(self)) syncSelfStatus(ctx, m, 'set:319:cd', '謐寧拾骨地', { CD: cd });
     },
   });
 
-  // 320 Giant Tree of Rapt Brooding: SPD ≥ 135 / 180 → Outgoing Healing +12% / +20%.
+  // 320 Giant Tree of Rapt Brooding: SPD ≥ 135 / 180 → wearer & memosprite Outgoing Healing +12% / +20%.
   add('320', {
     id: 'set:320:2',
     name: '淵思寂慮的巨樹 2件套',
     on: (event, ctx, self) => {
-      if (event.type !== 'battleStart' && event.type !== 'turnStart' && event.type !== 'statusApplied' && event.type !== 'abilityEnd') return;
+      if (event.type !== 'battleStart' && event.type !== 'turnStart' && event.type !== 'statusApplied' && event.type !== 'abilityEnd' && event.type !== 'memospriteSummon') return;
       const spd = ctx.stats(self).SPD ?? 0;
-      syncSelfStatus(ctx, self, 'set:320:ohb', '巨樹', { OHB: spd >= 180 ? 0.2 : spd >= 135 ? 0.12 : 0 });
+      const ohb = spd >= 180 ? 0.2 : spd >= 135 ? 0.12 : 0;
+      syncSelfStatus(ctx, self, 'set:320:ohb', '巨樹', { OHB: ohb });
+      for (const m of ctx.memospritesOf(self)) syncSelfStatus(ctx, m, 'set:320:ohb', '巨樹', { OHB: ohb });
     },
   });
 
-  // 321 Lush Dreamland: on-field ally target count ≠ 4 → +12% per missing (max 3) / +9% per extra (max 4).
+  // 321 Lush Dreamland: on-field ally target count ≠ 4 → +12% per missing (max 3) / +9% per extra (max 4) for wearer & memosprite.
   add('321', {
     id: 'set:321:2',
     name: '妖精織夢的樂園 2件套',
     modifyHit: (ctx, _self, m) => {
+      const n = fieldAllyTargets(ctx);
+      if (n < 4) m.dmgBoost += 0.12 * Math.min(3, 4 - n);
+      else if (n > 4) m.dmgBoost += 0.09 * Math.min(4, n - 4);
+    },
+    modifyMemospriteHit: (ctx, _self, _memo, m) => {
       const n = fieldAllyTargets(ctx);
       if (n < 4) m.dmgBoost += 0.12 * Math.min(3, 4 - n);
       else if (n > 4) m.dmgBoost += 0.09 * Math.min(4, n - 4);
@@ -341,8 +355,39 @@ export function planarConditionalModules(loadout: RelicLoadout): Module[] {
     id: 'set:323:2',
     name: '永恆之地翁法羅斯 2件套',
     on: (event, ctx, self) => {
-      if (event.type !== 'battleStart' && event.type !== 'turnStart' && event.type !== 'statusApplied' && event.type !== 'abilityEnd') return;
-      syncPartyStatus(ctx, self, 'set:323:spd', '翁法羅斯', { SPD_P: 0.08 }, hasOwnSummon(ctx, self));
+      if (
+        event.type !== 'battleStart' &&
+        event.type !== 'turnStart' &&
+        event.type !== 'statusApplied' &&
+        event.type !== 'abilityEnd' &&
+        event.type !== 'memospriteSummon' &&
+        event.type !== 'memospriteDisappear'
+      ) return;
+      syncPartyStatus(ctx, self, 'set:323:spd', '翁法羅斯', { SPD_P: 0.08 }, hasOwnSummon(ctx, self), true);
+    },
+  });
+
+  // 325 Punklorde Stage Zero: ELATION +8% from data; first time reaching ELATION ≥ 40% / 80% in battle grants permanent CD +20% / +32%.
+  add('325', {
+    id: 'set:325:2',
+    name: '零號關卡龐克洛德 2件套',
+    createState: () => ({ tier: 0 }),
+    on: (event, ctx, self) => {
+      if (
+        event.type !== 'battleStart' &&
+        event.type !== 'turnStart' &&
+        event.type !== 'statusApplied' &&
+        event.type !== 'abilityEnd' &&
+        event.type !== 'ahaInstantStart'
+      ) return;
+      const st = modState<{ tier: number }>(ctx, self, 'set:325:2');
+      if (st.tier >= 2) return;
+      const el = ctx.stats(self).ELATION ?? 0;
+      const nextTier = el >= 0.8 - 1e-9 ? 2 : el >= 0.4 - 1e-9 ? 1 : 0;
+      if (nextTier > st.tier) {
+        st.tier = nextTier;
+        syncSelfStatus(ctx, self, 'set:325:cd', '龐克洛德', { CD: nextTier === 2 ? 0.32 : 0.2 });
+      }
     },
   });
 
@@ -358,6 +403,21 @@ export function planarConditionalModules(loadout: RelicLoadout): Module[] {
     },
   });
 
+  // 327 Fallen Star Anchorage: CR +8% from data; at battle start if wearer and another teammate are both 開拓同行, wearer CD +32%.
+  add('327', {
+    id: 'set:327:2',
+    name: '墜星啟航地 2件套',
+    on: (event, ctx, self) => {
+      if (event.type !== 'battleStart') return;
+      const selfId = ctx.def(self).key.split(':')[0];
+      if (!isTrailblazeFellowship(selfId)) return;
+      const otherFellow = ctx.alliesOf(self).some((a) => a !== self && isTrailblazeFellowship(ctx.def(a).key.split(':')[0]));
+      if (otherFellow) {
+        ctx.apply(self, { id: 'set:327:cd', name: '墜星啟航地', kind: 'buff', stats: { CD: 0.32 } }, self);
+      }
+    },
+  });
+
   // 328 World-Cleansing: at battle start, if Max Energy ≥ 200 → DMG +0.2% per point above 200, max +32%.
   add('328', {
     id: 'set:328:2',
@@ -368,13 +428,24 @@ export function planarConditionalModules(loadout: RelicLoadout): Module[] {
     },
   });
 
+  // 329 God's Moment of Joy: SPD +6% from data; at battle start if ELATION > 40%, action advance 40%.
+  add('329', {
+    id: 'set:329:2',
+    name: '神的瞬息歡愉 2件套',
+    on: (event, ctx, self) => {
+      if (event.type === 'battleStart' && (ctx.stats(self).ELATION ?? 0) > 0.4 + 1e-9) {
+        ctx.advance(self, 0.4);
+      }
+    },
+  });
+
   // 330 Arcadia: SPD > 145 → all allies' Break Effect +18% (non-stackable).
   add('330', {
     id: 'set:330:2',
     name: '亞空異容所 2件套',
     on: (event, ctx, self) => {
       if (event.type !== 'battleStart' && event.type !== 'turnStart' && event.type !== 'statusApplied' && event.type !== 'abilityEnd') return;
-      syncPartyStatus(ctx, self, 'set:330:be', '亞空異容所', { BE: 0.18 }, (ctx.stats(self).SPD ?? 0) > 145);
+      syncPartyStatus(ctx, self, 'set:330:be', '亞空異容所', { BE: 0.18 }, (ctx.stats(self).SPD ?? 0) > 145, true);
     },
   });
 
@@ -400,6 +471,8 @@ export interface ThresholdInfo {
   hasSummon: boolean;
   position: number;
   maxEnergy: number;
+  isFellowship?: boolean;
+  otherFellowshipAllies?: number;
 }
 
 const pct = (v: number): string => `${(v * 100).toFixed(1)}%`;
@@ -444,8 +517,20 @@ export function relicThresholdChecks(loadout: RelicLoadout, stats: Stats, info: 
   }
   if (has2Planar(loadout, '322')) check('322', '攻擊 ≥ 2400／3600 → 持續傷害 +12%／+24%', atk >= 2400, `攻擊 ${atk.toFixed(0)}（${atk >= 3600 ? '+24%' : atk >= 2400 ? '+12%' : '未達標'}）`);
   if (has2Planar(loadout, '323')) check('323', '自身憶靈在場 → 全隊速度 +8%', info.hasSummon, info.hasSummon ? '有召喚物' : '無召喚物');
+  if (has2Planar(loadout, '325')) {
+    const el = stats.ELATION ?? 0;
+    check('325', '戰鬥中歡愉度首次 ≥ 40%／80% → 暴傷 +20%／+32%', el >= 0.4, `面板歡愉度 ${pct(el)}（戰鬥增益亦可觸發）`);
+  }
   if (has2Planar(loadout, '326')) trigger('326', '追加攻擊 → 攻擊 +24% 2 回合；敵人倒下 → 全隊暴傷 +12%', '戰鬥中觸發');
+  if (has2Planar(loadout, '327')) {
+    const met = Boolean(info.isFellowship && (info.otherFellowshipAllies ?? 0) >= 1);
+    check('327', '自身與另一名隊友均為開拓同行角色 → 開場暴傷 +32%', met, info.isFellowship ? `開拓同行隊友 ${info.otherFellowshipAllies ?? 0} 位` : '自身非開拓同行角色');
+  }
   if (has2Planar(loadout, '328')) check('328', '能量上限 ≥ 200 → 每超 1 點增傷 +0.2%（上限 +32%）', info.maxEnergy >= 200, `能量上限 ${info.maxEnergy} → 增傷 +${pct(info.maxEnergy > 200 ? Math.min(0.32, (info.maxEnergy - 200) * 0.002) : 0)}`);
+  if (has2Planar(loadout, '329')) {
+    const el = stats.ELATION ?? 0;
+    check('329', '歡愉度 > 40% → 開場行動提前 40%', el > 0.4, `歡愉度 ${pct(el)}`);
+  }
   if (has2Planar(loadout, '330')) check('330', '速度 > 145 → 開場全隊擊破特攻 +18%', spd > 145, `速度 ${spd.toFixed(1)}`);
   if (has2Planar(loadout, '324')) trigger('324', '同一回合消耗 ≥3 戰技點 → 暴擊傷害 +32% 3 回合', '戰鬥中觸發');
   return out;
@@ -455,5 +540,5 @@ const SET_NAME: Record<string, string> = {
   '301': '太空封印站', '302': '不老者的仙舟', '303': '泛銀河商業公司', '304': '築城者的貝洛伯格', '305': '星體差分機', '306': '停轉的薩爾索圖', '307': '盜賊公國塔利亞',
   '308': '生命的翁瓦克', '309': '繁星競技場', '310': '折斷的龍骨', '311': '蒼穹戰線格拉默', '313': '無主荒星茨岡尼亞', '314': '出雲顯世與高天神國', '315': '奔狼的都藍王朝',
   '316': '劫火蓮燈鑄煉宮', '317': '沉陸海域露莎卡', '318': '奇想蕉樂園', '319': '謐寧拾骨地', '320': '淵思寂慮的巨樹', '321': '妖精織夢的樂園', '322': '沉歡醉飲的海隅',
-  '323': '永恆之地翁法羅斯', '324': '天國@直播頻道', '326': '千星薈萃之城', '328': '寰宇生研院', '330': '亞空異容所',
+  '323': '永恆之地翁法羅斯', '324': '天國@直播頻道', '325': '零號關卡龐克洛德', '326': '千星薈萃之城', '327': '墜星啟航地', '328': '寰宇生研院', '329': '神的瞬息歡愉', '330': '亞空異容所',
 };

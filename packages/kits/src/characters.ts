@@ -2670,6 +2670,7 @@ export function robinCountdownDef(masterIndex: number, level: number, robinChar:
     equipment: {},
     maxEnergy: 0,
     summon: true,
+    countdown: true,
     master: masterIndex,
     kit,
   };
@@ -4790,16 +4791,22 @@ export function silverwolfKit(char: CharacterData): Kit {
         return;
       }
       if (event.type === 'unitDown' && ctx.isEnemy(event.unit) && isEnh(ctx, self)) {
-        // 加強天賦：被消滅時，銀狼添加的弱點轉移給存活且未被添加弱點的敵人（優先精英及以上）。
+        // 加強天賦：被消滅時，銀狼添加的弱點轉移給存活且未被銀狼添加弱點的敵人（優先精英及以上）。
         const dead = ctx.unit(event.unit);
-        const elems = dead.extraWeaknesses.slice();
-        if (!elems.length) return;
+        const own = modState<{ implanted?: Record<string, string> }>(ctx, self, id);
+        const tracked = own.implanted?.[String(event.unit)] as Element | undefined;
+        const chosen = tracked ?? dead.extraWeaknesses[0];
+        if (!chosen) return;
+        const hasImplantMap = own.implanted !== undefined && Object.keys(own.implanted).length > 0;
+        if (own.implanted) delete own.implanted[String(event.unit)];
+        dead.extraWeaknesses = dead.extraWeaknesses.filter((e) => e !== chosen);
         let best = -1;
         let bestScore = -1;
         for (let i = 0; i < ctx.count(); i++) {
           if (i === event.unit || !ctx.alive(i) || !ctx.isEnemy(i)) continue;
           const u = ctx.unit(i);
-          if (u.extraWeaknesses.length > 0) continue;
+          const alreadyHasSw = hasImplantMap ? own.implanted?.[String(i)] !== undefined : u.extraWeaknesses.length > 0;
+          if (alreadyHasSw) continue;
           const rank = ctx.def(i).enemy?.rank;
           const score = rank === 'boss' ? 2 : rank === 'elite' ? 1 : 0;
           if (score > bestScore) {
@@ -4807,18 +4814,18 @@ export function silverwolfKit(char: CharacterData): Kit {
             best = i;
           }
         }
-        dead.extraWeaknesses = [];
         if (best < 0) return;
         const tu = ctx.unit(best);
-        tu.extraWeaknesses = elems;
+        if (!tu.extraWeaknesses.includes(chosen)) tu.extraWeaknesses.push(chosen);
+        own.implanted ??= {};
+        own.implanted[String(best)] = chosen;
         ctx.removeStatus(best, 'sw:weak');
-        const chosen = elems[0];
         const enemy = ctx.def(best).enemy;
         if (enemy && !enemy.weaknesses.includes(chosen)) {
           ctx.apply(best, { id: 'sw:weak', name: '銀狼弱點·抗性降低', kind: 'debuff', stats: { [ELEMENT_RES_PEN_KEY[chosen]]: 0.2 }, turns: 3 }, self);
         }
         ctx.touch(best);
-        ctx.note(`弱點轉移：${elems.join('、')} → ${ctx.def(best).name}`);
+        ctx.note(`弱點轉移：${chosen} → ${ctx.def(best).name}`);
       }
     },
   };
@@ -7183,7 +7190,7 @@ export function fireflyKit(char: CharacterData): Kit {
     },
     modifyHit: (ctx, self, mods, _target, hit) => {
       const state = stateOf(ctx, self);
-      if (state.ultAttack && state.combust && hit.kind === 'break') {
+      if (state.ultAttack && state.combust && (hit.kind === 'break' || hit.kind === 'superBreak')) {
         const l = lv(ctx, self, 'ult');
         const vuln = isEnh(ctx, self) ? svp(char.enhanced?.skills.ult?.params, l, 1) : sv(char, 'ult', l, 0);
         mods.vuln += vuln;
@@ -7338,6 +7345,7 @@ export function fireflyCountdownDef(masterIndex: number, level: number, ffChar: 
     equipment: {},
     maxEnergy: 0,
     summon: true,
+    countdown: true,
     master: masterIndex,
     kit,
   };

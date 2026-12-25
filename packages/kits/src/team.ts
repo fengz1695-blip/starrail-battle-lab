@@ -458,16 +458,20 @@ function teamAuraModules(team: AllyBuildConfig[]): Module[] {
       },
     });
   }
-  // --- 128 自匿星芒的隱士 4pc: allies holding a shield provided by the wearer gain CRIT DMG +15% ---
-  const set128Index = team.findIndex((m) => m.relics && (relicSetCounts(m.relics).cavern['128'] ?? 0) >= 4);
-  if (set128Index >= 0) {
+  // --- 128 自匿星芒的隱士 4pc: allies holding a shield provided by a 128 wearer gain CRIT DMG +15% ---
+  const set128Wearers = team
+    .map((m, idx) => (m.relics && (relicSetCounts(m.relics).cavern['128'] ?? 0) >= 4 ? idx : -1))
+    .filter((idx) => idx >= 0);
+  if (set128Wearers.length > 0) {
     out.push({
       id: 'aura:set128',
       name: '自匿星芒的隱士 4件套',
-      modifyHit: (ctx, self, mods, target) => {
-        if (!ctx.isEnemy(target) || !ctx.alive(self) || !ctx.alive(set128Index)) return;
-        const shielded = ctx.unit(self).statuses.some((s) => (s.shield ?? 0) > 1e-9 && s.source === set128Index);
-        if (shielded) mods.critDmg += 0.15;
+      stats: (ctx, self) => {
+        if (!ctx.alive(self)) return undefined;
+        const shielded = ctx.unit(self).statuses.some(
+          (s) => (s.shield ?? 0) > 1e-9 && set128Wearers.includes(s.source) && ctx.alive(s.source),
+        );
+        return shielded ? { CD: 0.15 } : undefined;
       },
     });
   }

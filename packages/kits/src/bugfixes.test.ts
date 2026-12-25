@@ -75,7 +75,7 @@ describe('engine formula and event regressions', () => {
     const quantum = createSimulation({ team: [{ characterId: '1102', technique: false }], enemies: [enemyDef()] }, { log: false });
     const qe = quantum.defs.findIndex((d) => d.side === 'enemy');
     expect(quantum.ctx.toughness(0, qe, 1000, 'Quantum', true)).toBe(true);
-    expect(quantum.ctx.status(qe, 'break:Quantum:control')?.control).toBe('entangle');
+    expect(quantum.ctx.status(qe, 'break:Quantum:control')).toBeUndefined();
     expect(quantum.ctx.status(qe, 'break:Quantum:entangle')?.control).toBe('entangle');
   });
 
@@ -317,5 +317,155 @@ describe('character and equipment regressions', () => {
     const off = previewAllyStats({ characterId: '1102', lightConeId: '23003', superimposition: 5 })!;
     expect(on.ERR!).toBeCloseTo(0.18, 6);
     expect(off.ERR ?? 0).toBeCloseTo(0, 6);
+  });
+
+  it('310 Broken Keel grants +10% CD per wearer (stacks across wearers), while unique party sets (114/330) do not stack', () => {
+    const keelWearer = (characterId: string) => ({
+      characterId,
+      technique: false,
+      relics: {
+        pieces: [
+          { slot: 'sphere' as const, setId: '310', level: 15, main: 'HP_P' as const, subs: [{ stat: 'RES' as const, value: 0.25 }] },
+          { slot: 'rope' as const, setId: '310', level: 15, main: 'HP_P' as const },
+        ],
+      },
+    });
+    const zero = createSimulation({ team: [{ characterId: '1102', technique: false }, { characterId: '1101', technique: false }, { characterId: '1106', technique: false }], enemies: [enemyDef()] }, { log: false });
+    const one = createSimulation({ team: [{ characterId: '1102', technique: false }, keelWearer('1101'), { characterId: '1106', technique: false }], enemies: [enemyDef()] }, { log: false });
+    const two = createSimulation({ team: [{ characterId: '1102', technique: false }, keelWearer('1101'), keelWearer('1106')], enemies: [enemyDef()] }, { log: false });
+    expect(one.ctx.stats(0).CD! - zero.ctx.stats(0).CD!).toBeCloseTo(0.1, 6);
+    expect(two.ctx.stats(0).CD! - zero.ctx.stats(0).CD!).toBeCloseTo(0.2, 6);
+
+    const arcadiaWearer = (characterId: string) => ({
+      characterId,
+      technique: false,
+      relics: {
+        pieces: [
+          { slot: 'feet' as const, setId: '102', level: 15, main: 'SPD' as const, subs: [{ stat: 'SPD' as const, value: 30 }] },
+          { slot: 'sphere' as const, setId: '330', level: 15, main: 'HP_P' as const },
+          { slot: 'rope' as const, setId: '330', level: 15, main: 'HP_P' as const },
+        ],
+      },
+    });
+    const arcOne = createSimulation({ team: [{ characterId: '1102', technique: false }, arcadiaWearer('1101'), { characterId: '1106', technique: false }], enemies: [enemyDef()] }, { log: false });
+    const arcTwo = createSimulation({ team: [{ characterId: '1102', technique: false }, arcadiaWearer('1101'), arcadiaWearer('1106')], enemies: [enemyDef()] }, { log: false });
+    expect(arcOne.ctx.stats(0).BE! - (zero.ctx.stats(0).BE ?? 0)).toBeCloseTo(0.18, 6);
+    expect(arcTwo.ctx.stats(0).BE! - (zero.ctx.stats(0).BE ?? 0)).toBeCloseTo(0.18, 6);
+  });
+
+  it('Firefly Super Break receives Ultimate Break Vulnerability, 25% DEF ignore from 119 4pc at ≥250% BE, and zero dmgBoost leakage', () => {
+    const cavalryHighBe: RelicLoadout = {
+      pieces: [
+        { slot: 'head', setId: '119', level: 15, subs: [{ stat: 'BE', value: 2.2 }] },
+        { slot: 'hands', setId: '119', level: 15 },
+        { slot: 'body', setId: '119', level: 15, main: 'ATK_P' },
+        { slot: 'feet', setId: '119', level: 15, main: 'SPD' },
+        { slot: 'sphere', setId: '328', level: 15, main: 'ATK_P' },
+        { slot: 'rope', setId: '328', level: 15, main: 'BE' },
+      ],
+    };
+    const b = createSimulation(
+      { team: [{ characterId: '1310', technique: false, eidolon: 1, relics: cavalryHighBe }], enemies: [enemyDef()] },
+      { log: true, startEnergyRatio: 0 },
+    );
+    const e = b.defs.findIndex((d) => d.side === 'enemy');
+    b.st.units[0].energy = 240;
+    advance(b, { ults: () => [{ unit: 0, ability: 'ult', targets: [] }], action: () => ({ ability: 'basic', targets: [] }) });
+    expect(b.ctx.stats(0).BE!).toBeGreaterThanOrEqual(2.5);
+    b.st.units[e].broken = true;
+    b.st.units[e].toughness = 0;
+    b.st.log.length = 0;
+    advance(b, { ults: () => [], action: () => ({ ability: 'enhSkill', targets: [e] }) });
+    const sb = b.st.log.find((l) => l.kind === 'hit' && l.text.includes('超擊破'));
+    expect(sb).toBeTruthy();
+    // 328 planar (+8% dmgBoost at 240 maxEnergy) must NOT leak into Super Break.
+    expect(num(sb, 'dmgBoost')).toBeCloseTo(0, 9);
+    // Firefly Ult Lv10 grants +20% Break DMG Taken on Super Break.
+    expect(num(sb, 'vuln')).toBeCloseTo(0.2, 6);
+    // E1 (15% DEF ignore) + Iron Cavalry 4pc at ≥250% BE (10% + 15% = 25% DEF ignore) = 40% total DEF ignore.
+    const def = b.ctx.stats(e).DEF!;
+    const scale = 200 + 10 * b.defs[0].level;
+    expect(num(sb, 'defMulti')).toBeCloseTo(scale / (def * 0.6 + scale), 4);
+  });
+
+  it('Silver Wolf enhanced weakness transfer works even when surviving enemies already hold Firefly Fire weakness', () => {
+    const b = createSimulation(
+      { team: [{ characterId: '1006', technique: false, enhanced: true }], enemies: [enemyDef({ count: 2 })] },
+      { log: false, startSp: 3 },
+    );
+    const [e0, e1] = b.defs.map((d, i) => (d.side === 'enemy' ? i : -1)).filter((i) => i >= 0);
+    b.defs[e0].enemy!.weaknesses.length = 0;
+    b.defs[e1].enemy!.weaknesses.length = 0;
+    b.st.units[e0].extraWeaknesses = ['Fire'];
+    b.st.units[e1].extraWeaknesses = ['Fire'];
+    b.defs[0].kit.abilities.skill.use(b.ctx, 0, [e0]);
+    expect(b.st.units[e0].extraWeaknesses).toContain('Quantum');
+    b.ctx.hit(0, e0, { element: 'Quantum', kind: 'skill', baseOverride: 1e12 });
+    expect(b.st.units[e1].extraWeaknesses).toContain('Fire');
+    expect(b.st.units[e1].extraWeaknesses).toContain('Quantum');
+  });
+
+  it('124 Poet checks pre-combat SPD, 126 stacks on team-wide ally Ultimates, 23005 triggers through shields, 23026 persists through Concerto, and 24003 triggers on ally kills', () => {
+    const poet4: RelicLoadout = {
+      pieces: [
+        { slot: 'head', setId: '124', level: 15 },
+        { slot: 'hands', setId: '124', level: 15 },
+        { slot: 'body', setId: '124', level: 15, main: 'ATK_P' },
+        { slot: 'feet', setId: '124', level: 15, main: 'ATK_P' },
+      ],
+    };
+    // Clara base SPD 90 × (1 − 0.08) = 82.8 (<95 → +32% CR), even if Ruan Mei's aura pushes in-combat SPD ≥95.
+    const poet = createSimulation(
+      { team: [{ characterId: '1107', technique: false, relics: poet4 }, { characterId: '1303', technique: false }], enemies: [enemyDef()] },
+      { log: false },
+    );
+    expect(poet.ctx.status(0, 'set:124:cr')?.stats?.CR).toBeCloseTo(0.32, 6);
+
+    // 126 Captain: Bronya's team-wide Ultimate grants 1 stack of 助力 to the wearer.
+    const cap4: RelicLoadout = {
+      pieces: [
+        { slot: 'head', setId: '126', level: 15 },
+        { slot: 'hands', setId: '126', level: 15 },
+        { slot: 'body', setId: '126', level: 15, main: 'ATK_P' },
+        { slot: 'feet', setId: '126', level: 15, main: 'SPD' },
+      ],
+    };
+    const cap = createSimulation(
+      { team: [{ characterId: '1102', technique: false, relics: cap4 }, { characterId: '1101', technique: false }], enemies: [enemyDef()] },
+      { log: false, startEnergyRatio: 1 },
+    );
+    advance(cap, { ults: () => [{ unit: 1, ability: 'ult', targets: [] }], action: () => ({ ability: 'basic', targets: [2] }) });
+    expect(cap.ctx.status(0, 'set:126:assist')?.stacks).toBe(1);
+
+    // 23005 Moment of Victory triggers even when Gepard's shield absorbs 100% of the enemy attack.
+    const gep = createSimulation(
+      { team: [{ characterId: '1104', technique: true, lightConeId: '23005' }], enemies: [enemyDef()] },
+      { log: false },
+    );
+    const ge = gep.defs.findIndex((d) => d.side === 'enemy');
+    gep.ctx.attack(ge, 0, { element: 'Physical', kind: 'basic', baseOverride: 10 }, 'basic', 'poke');
+    expect(gep.ctx.status(0, 'lc:23005:def')?.stats?.DEF_P).toBeCloseTo(0.24, 6);
+
+    // 23026 Flowing Nightglow on Robin: teammate keeps +24% DMG across multiple turns during Concerto.
+    const rob = createSimulation(
+      { team: [{ characterId: '1309', technique: false, lightConeId: '23026' }, { characterId: '1102', technique: false }], enemies: [enemyDef()] },
+      { log: false, startEnergyRatio: 1 },
+    );
+    const re = rob.defs.findIndex((d) => d.side === 'enemy');
+    // Robin enters Concerto, advancing Seele to 0 AV; Seele takes her turn and must still keep lc:23026:dmg afterwards.
+    advance(rob, { ults: () => [{ unit: 0, ability: 'ult', targets: [] }], action: () => ({ ability: 'basic', targets: [re] }) });
+    advance(rob, { ults: () => [], action: () => ({ ability: 'basic', targets: [re] }) });
+    expect(rob.ctx.status(1, 'lc:23026:dmg')?.stats?.DMG_P).toBeCloseTo(0.24, 6);
+
+    // 24003 Solitary Healing restores energy when a teammate kills an enemy carrying the wearer's DoT.
+    const sol = createSimulation(
+      { team: [{ characterId: '1005', technique: false, lightConeId: '24003' }, { characterId: '1102', technique: false }], enemies: [enemyDef({ hpMult: 0.01 })] },
+      { log: false, startEnergyRatio: 0 },
+    );
+    const se = sol.defs.findIndex((d) => d.side === 'enemy');
+    sol.ctx.apply(se, { id: 'kafka:shock', name: '觸電', kind: 'dot', turns: 2, dot: { element: 'Lightning', scaling: { ATK: 1 } } }, 0);
+    sol.ctx.hit(1, se, { element: 'Quantum', kind: 'skill', baseOverride: 1e9 });
+    // Kafka A4 掠奪 (+5 Energy on Shocked enemy death) + 24003 Solitary Healing S1 (+4 Energy) = 9.
+    expect(sol.st.units[0].energy).toBeCloseTo(9, 6);
   });
 });

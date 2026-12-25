@@ -1,6 +1,7 @@
 import type { Ctx, Module, Stats } from '../../engine/src/index.ts';
 import { relicSetCounts, type RelicLoadout } from '../../data/src/index.ts';
 import { modState } from './helpers.ts';
+import { certifiedBangerOf } from './elation.ts';
 import { hasOwnSummon, isActiveSummon } from './relicConditions.ts';
 
 function activeOwnSummons(ctx: Ctx, self: number): number[] {
@@ -12,11 +13,26 @@ function activeOwnSummons(ctx: Ctx, self: number): number[] {
   return out;
 }
 
-function applyAllies(ctx: Ctx, self: number, id: string, name: string, stats: Stats | undefined, turns?: number): void {
+function applyAllies(ctx: Ctx, self: number, id: string, name: string, stats: Stats | undefined, turns?: number, unique = false): void {
   for (const a of ctx.alliesOf(self)) {
     if (!ctx.alive(a)) continue;
-    ctx.apply(a, { id, name, kind: 'buff', stats, turns }, self);
+    ctx.apply(a, { id, name, kind: 'buff', stats, turns, unique }, self);
   }
+}
+
+/** Out-of-combat panel SPD of `self` (character base + traces + relics + unconditional light cone SPD, excluding in-combat buffs/auras). */
+function preCombatSpd(ctx: Ctx, self: number): number {
+  const def = ctx.def(self);
+  let spdP = (def.trace.SPD_P ?? 0) + (def.equipment.SPD_P ?? 0);
+  let spdF = (def.trace.SPD_F ?? 0) + (def.trace.SPD_C ?? 0) + (def.equipment.SPD_F ?? 0) + (def.equipment.SPD_C ?? 0);
+  for (const m of def.modules ?? []) {
+    if (!m.id.startsWith('lc:')) continue;
+    const st = m.stats?.(ctx, self);
+    if (!st) continue;
+    spdP += st.SPD_P ?? 0;
+    spdF += (st.SPD_F ?? 0) + (st.SPD_C ?? 0);
+  }
+  return def.base.SPD * (1 + spdP) + spdF;
 }
 
 function removeFromAllies(ctx: Ctx, id: string): void {
@@ -158,8 +174,17 @@ export function extraRelicModules(loadout: RelicLoadout): Module[] {
           st.frames.push({ actor: event.unit, hp: ctx.unit(self).hp, hit: false });
           return;
         }
+        if (event.type === 'afterAttack' && ctx.def(event.unit).side === 'enemy' && event.targets.includes(self)) {
+          const top = st.frames[st.frames.length - 1];
+          if (top && !top.hit) {
+            top.hit = true;
+            applyCr(ctx, self);
+          }
+          return;
+        }
         if (event.type === 'damage' && event.target === self && event.amount > 0 && event.source >= 0 && ctx.def(event.source).side === 'enemy') {
           const top = st.frames[st.frames.length - 1];
+          if (top && top.hit) return;
           if (top) top.hit = true;
           applyCr(ctx, self);
           return;
@@ -184,7 +209,7 @@ export function extraRelicModules(loadout: RelicLoadout): Module[] {
         if (event.type === 'abilityStart' && event.unit === self) st.enemyHit = false;
         else if (event.type === 'afterHit' && event.source === self && ctx.isEnemy(event.target)) st.enemyHit = true;
         else if (event.type === 'abilityEnd' && event.unit === self && event.kind === 'ult' && !st.enemyHit) {
-          applyAllies(ctx, self, 'set:118:be', '鐘錶匠 4件套', { BE: 0.3 }, 2);
+          applyAllies(ctx, self, 'set:118:be', '鐘錶匠 4件套', { BE: 0.3 }, 2, true);
         }
       },
     });
@@ -265,19 +290,25 @@ export function extraRelicModules(loadout: RelicLoadout): Module[] {
     });
   }
 
-  // 124 Poet of Mourning Collapse 4pc: pre-combat SPD < 110 / < 95 grants CR +20% / +32% (summon approximation included).
+  // 124 Poet of Mourning Collapse 4pc: pre-combat SPD < 110 / < 95 grants CR +20% / +32% to wearer and own memosprite.
   if (has4(loadout, '124')) {
     mods.push({
       id: 'set:124:4',
       name: '哀歌覆國的詩人 4件套',
+      createState: () => ({ cr: 0 }),
       on: (event, ctx, self) => {
-        if (event.type !== 'battleStart') return;
-        const spd = ctx.stats(self).SPD ?? 0;
-        const cr = spd < 95 ? 0.32 : spd < 110 ? 0.2 : 0;
-        if (cr <= 0) return;
-        ctx.apply(self, { id: 'set:124:cr', name: '詩人 4件套', kind: 'buff', stats: { CR: cr } }, self);
-        for (const s of activeOwnSummons(ctx, self)) {
-          ctx.apply(s, { id: 'set:124:cr', name: '詩人 4件套', kind: 'buff', stats: { CR: cr } }, self);
+        if (event.type === 'battleStart') {
+          const spd = preCombatSpd(ctx, self);
+          const cr = spd < 95 ? 0.32 : spd < 110 ? 0.2 : 0;
+          modState<{ cr: number }>(ctx, self, 'set:124:4').cr = cr;
+          if (cr <= 0) return;
+          ctx.apply(self, { id: 'set:124:cr', name: '詩人 4件套', kind: 'buff', stats: { CR: cr } }, self);
+          for (const s of activeOwnSummons(ctx, self)) {
+            ctx.apply(s, { id: 'set:124:cr', name: '詩人 4件套', kind: 'buff', stats: { CR: cr } }, self);
+          }
+        } else if (event.type === 'memospriteSummon' && event.master === self) {
+          const cr = modState<{ cr: number }>(ctx, self, 'set:124:4').cr;
+          if (cr > 0) ctx.apply(event.unit, { id: 'set:124:cr', name: '詩人 4件套', kind: 'buff', stats: { CR: cr } }, self);
         }
       },
     });
@@ -300,20 +331,56 @@ export function extraRelicModules(loadout: RelicLoadout): Module[] {
         if (!(event.source === self || srcDef?.master === self)) return;
         st.lastTurn = ctx.st.turnSeq;
         ctx.apply(self, { id: 'set:125:dew', name: '甘霖', kind: 'buff', stats: { SPD_P: 0.06 }, turns: 2 }, self);
-        applyAllies(ctx, self, 'set:125:cd', '女武神 4件套', { CD: 0.15 }, 2);
+        applyAllies(ctx, self, 'set:125:cd', '女武神 4件套', { CD: 0.15 }, 2, true);
       },
     });
   }
 
   // 126 Captain in the Storm 4pc: targeted by another ally's Skill/Ult stacks 助力 (max 2); wearer Ult spends 2 for ATK +48% 1 turn.
   if (has4(loadout, '126')) {
+    interface CapFrame { actor: number; kind: string; explicitSelf: boolean; hitEnemy: boolean; touchedSelf: boolean }
     mods.push({
       id: 'set:126:4',
       name: '惡海逐波的船長 4件套',
+      createState: () => ({ frames: [] as CapFrame[] }),
       on: (event, ctx, self) => {
+        const st = modState<{ frames: CapFrame[] }>(ctx, self, 'set:126:4');
+        if (event.type === 'abilityStart') {
+          st.frames.push({ actor: event.unit, kind: event.kind, explicitSelf: false, hitEnemy: false, touchedSelf: false });
+          return;
+        }
         if ((event.type === 'skill' || event.type === 'ult') && event.unit !== self && ctx.def(event.unit).side === 'ally' && event.targets.includes(self)) {
-          if ((ctx.status(self, 'set:126:assist')?.stacks ?? 0) < 2) {
-            ctx.apply(self, { id: 'set:126:assist', name: '助力', kind: 'buff', maxStacks: 2 }, self);
+          const top = st.frames[st.frames.length - 1];
+          if (top) top.explicitSelf = true;
+          return;
+        }
+        if (event.type === 'afterHit' && ctx.isEnemy(event.target)) {
+          const top = st.frames[st.frames.length - 1];
+          if (top && event.source === top.actor) top.hitEnemy = true;
+          return;
+        }
+        if (
+          (event.type === 'statusApplied' && event.target === self && event.source !== self) ||
+          (event.type === 'heal' && event.target === self && event.source !== self) ||
+          (event.type === 'shieldApplied' && event.target === self && event.source !== self)
+        ) {
+          const top = st.frames[st.frames.length - 1];
+          if (top && event.source === top.actor) top.touchedSelf = true;
+          return;
+        }
+        if (event.type === 'abilityEnd') {
+          const frame = st.frames.pop();
+          if (
+            frame &&
+            frame.actor !== self &&
+            ctx.def(frame.actor).side === 'ally' &&
+            !ctx.def(frame.actor).summon &&
+            (frame.kind === 'skill' || frame.kind === 'ult') &&
+            (frame.explicitSelf || (!frame.hitEnemy && frame.touchedSelf))
+          ) {
+            if ((ctx.status(self, 'set:126:assist')?.stacks ?? 0) < 2) {
+              ctx.apply(self, { id: 'set:126:assist', name: '助力', kind: 'buff', maxStacks: 2 }, self);
+            }
           }
           return;
         }
@@ -365,6 +432,43 @@ export function extraRelicModules(loadout: RelicLoadout): Module[] {
     });
   }
 
+  // 129 功勳閃耀的魔法少女 4pc: wearer & memosprite Elation DMG ignores 10% DEF + 1% per 5 cumulative Punchlines gained (max 10 stacks = 20%).
+  if (has4(loadout, '129')) {
+    const elationDefPen = (ctx: Ctx): number => 0.1 + 0.01 * Math.min(10, Math.floor((ctx.st.totalPunchlines ?? 0) / 5));
+    mods.push({
+      id: 'set:129:4',
+      name: '功勳閃耀的魔法少女 4件套',
+      modifyHit: (ctx, _self, m, target, hit) => {
+        if (ctx.isEnemy(target) && hit.kind === 'elation') m.defIgnore += elationDefPen(ctx);
+      },
+      modifyMemospriteHit: (ctx, _self, _memo, m, target, hit) => {
+        if (ctx.isEnemy(target) && hit.kind === 'elation') m.defIgnore += elationDefPen(ctx);
+      },
+    });
+  }
+
+  // 130 應天涉遠的卜者 4pc: pre-combat SPD ≥ 120 / 160 grants CR +10% / +18%; first Elation Skill cast grants all allies ELATION +10% (non-stackable).
+  if (has4(loadout, '130')) {
+    mods.push({
+      id: 'set:130:4',
+      name: '應天涉遠的卜者 4件套',
+      createState: () => ({ castOnce: false }),
+      on: (event, ctx, self) => {
+        if (event.type === 'battleStart') {
+          const spd = preCombatSpd(ctx, self);
+          const cr = spd >= 160 ? 0.18 : spd >= 120 ? 0.1 : 0;
+          if (cr > 0) ctx.apply(self, { id: 'set:130:cr', name: '卜者 4件套', kind: 'buff', stats: { CR: cr } }, self);
+        } else if (event.type === 'elationSkill' && event.unit === self) {
+          const st = modState<{ castOnce: boolean }>(ctx, self, 'set:130:4');
+          if (!st.castOnce) {
+            st.castOnce = true;
+            applyAllies(ctx, self, 'set:130:elation', '卜者·全隊', { ELATION: 0.1 }, undefined, true);
+          }
+        }
+      },
+    });
+  }
+
   // 131 The Wondrous BananAmusement Park? 131 星如我見的領航員 4pc: stacks of Skill/Ultimate DMG +18% (max 3).
   if (has4(loadout, '131')) {
     mods.push({
@@ -401,7 +505,28 @@ export function extraRelicModules(loadout: RelicLoadout): Module[] {
         const st = ctx.status(event.target, event.id);
         if (!st || (st.kind !== 'debuff' && st.kind !== 'dot' && st.kind !== 'control')) return;
         if (!((st.stats?.DEF_P ?? 0) < 0)) return;
-        applyAllies(ctx, self, 'set:132:burn', '助燃', { DMG_P: 0.15 }, 2);
+        applyAllies(ctx, self, 'set:132:burn', '助燃', { DMG_P: 0.15 }, 2, true);
+      },
+    });
+  }
+
+  // 133 戲夢點星的伶人 4pc: Skill/Ult targeting one other ally grants target ELATION +16% for 3 turns; if wearer holds ≥10 Certified Banger, also grants all allies CD +12% for 3 turns.
+  if (has4(loadout, '133')) {
+    const grant = (ctx: Ctx, self: number, targets: number[]): void => {
+      if (targets.length !== 1) return;
+      const t = targets[0];
+      if (t === self || !ctx.alive(t) || ctx.def(t).side !== 'ally' || ctx.def(t).summon) return;
+      ctx.apply(t, { id: 'set:133:elation', name: '伶人·歡愉', kind: 'buff', stats: { ELATION: 0.16 }, turns: 3 }, self);
+      if (certifiedBangerOf(ctx, self) >= 10) {
+        applyAllies(ctx, self, 'set:133:cd', '伶人·全隊', { CD: 0.12 }, 3);
+      }
+    };
+    mods.push({
+      id: 'set:133:4',
+      name: '戲夢點星的伶人 4件套',
+      on: (event, ctx, self) => {
+        if (event.type === 'skill' && event.unit === self) grant(ctx, self, event.targets);
+        else if (event.type === 'ult' && event.unit === self) grant(ctx, self, event.targets);
       },
     });
   }

@@ -50,8 +50,9 @@ export function extraLightConeModules(lc: LightConeData, superimposition: number
         on: (event, ctx, self) => {
           if (!ctx.alive(self)) return;
           const isKill = event.type === 'unitDown' && event.source === self && ctx.isEnemy(event.unit);
-          const isAttacked = event.type === 'damage' && event.target === self && event.amount > 0 && event.kind !== 'dot' && event.source >= 0 && ctx.def(event.source).side === 'enemy';
-          if (!isKill && !isAttacked) return;
+          const isAttackedHit = event.type === 'damage' && event.target === self && event.amount > 0 && event.kind !== 'dot' && event.source >= 0 && ctx.def(event.source).side === 'enemy';
+          const isAttackedAction = event.type === 'afterAttack' && ctx.def(event.unit).side === 'enemy' && event.targets.includes(self);
+          if (!isKill && !isAttackedHit && !isAttackedAction) return;
           const st = modState<{ lastTurn: number }>(ctx, self, id);
           if (st.lastTurn === ctx.st.turnSeq) return;
           st.lastTurn = ctx.st.turnSeq;
@@ -81,13 +82,16 @@ export function extraLightConeModules(lc: LightConeData, superimposition: number
       }];
     }
     case '23005': {
-      // Moment of Victory: static DEF/EHR parsed; after being attacked DEF +24–40% until end of own turn.
+      // Moment of Victory: static DEF/EHR parsed; +200% aggro; after being attacked DEF +24–40% until end of own turn.
       return [{
         id,
         name: lc.name,
+        stats: () => ({ AGGRO: sp(0) }),
         on: (event, ctx, self) => {
-          if (event.type !== 'damage' || event.target !== self || event.amount <= 0 || event.kind === 'dot') return;
-          if (event.source < 0 || ctx.def(event.source).side !== 'enemy') return;
+          const hitByEnemy =
+            (event.type === 'afterAttack' && ctx.def(event.unit).side === 'enemy' && event.targets.includes(self)) ||
+            (event.type === 'damage' && event.target === self && event.amount > 0 && event.kind !== 'dot' && event.source >= 0 && ctx.def(event.source).side === 'enemy');
+          if (!hitByEnemy) return;
           ctx.apply(self, { id: 'lc:23005:def', name: lc.name, kind: 'buff', stats: { DEF_P: sp(2) }, turns: 1 }, self);
         },
       }];
@@ -104,7 +108,7 @@ export function extraLightConeModules(lc: LightConeData, superimposition: number
             if (n > 0) ctx.gainEnergy(self, sp(2) * Math.min(sp(3), n), lc.name);
           } else if (event.type === 'ult' && event.unit === self) {
             for (const a of ctx.alliesOf(self)) {
-              if (ctx.alive(a)) ctx.apply(a, { id: 'lc:23008:spd', name: lc.name, kind: 'buff', stats: { SPD_C: sp(1) }, turns: 1 }, self);
+              if (ctx.alive(a)) ctx.apply(a, { id: 'lc:23008:spd', name: lc.name, kind: 'buff', stats: { SPD_C: sp(1) }, turns: a === ctx.st.current ? 2 : 1 }, self);
             }
           }
         },
@@ -217,7 +221,7 @@ export function extraLightConeModules(lc: LightConeData, superimposition: number
         name: lc.name,
         createState: () => ({ frames: [] as Frame[] }),
         modifyHit: (ctx, self, m, target, hit) => {
-          if (!ctx.isEnemy(target) || hit.kind === 'dot' || hit.kind === 'superBreak') return;
+          if (!ctx.isEnemy(target) || hit.kind === 'dot') return;
           const stacks = ctx.status(self, 'lc:23014:stack')?.stacks ?? 0;
           if (stacks <= 0) return;
           m.dmgBoost += sp(2) * stacks;
@@ -231,9 +235,20 @@ export function extraLightConeModules(lc: LightConeData, superimposition: number
             st.frames.push({ hp, hit: [] });
             return;
           }
+          if (event.type === 'afterAttack' && ctx.def(event.unit).side === 'enemy') {
+            const top = st.frames[st.frames.length - 1];
+            for (const t of event.targets) {
+              if (t !== self && ctx.def(t).side === 'ally' && !ctx.def(t).summon && (!top || !top.hit.includes(t))) {
+                if (top) top.hit.push(t);
+                addStack(ctx, self);
+              }
+            }
+            return;
+          }
           if (event.type === 'damage' && event.amount > 0 && event.source >= 0 && ctx.def(event.source).side === 'enemy') {
-            if (event.target !== self && ctx.def(event.target).side === 'ally') {
+            if (event.target !== self && ctx.def(event.target).side === 'ally' && !ctx.def(event.target).summon) {
               const top = st.frames[st.frames.length - 1];
+              if (top && top.hit.includes(event.target)) return;
               if (top) top.hit.push(event.target);
               addStack(ctx, self);
             }
@@ -274,7 +289,7 @@ export function extraLightConeModules(lc: LightConeData, superimposition: number
       }];
     }
     case '23019': {
-      // Memories of the Past: Ult gives team DMG +24–40% for 3 turns; at BE ≥150% recover 1 SP; each wave team gains 10–20 Energy.
+      // Past Self in Mirror: Ult gives team DMG +24–40% for 3 turns; at BE ≥150% recover 1 SP; each wave team gains 10–20 Energy (non-stackable across same cone).
       return [{
         id,
         name: lc.name,
@@ -285,14 +300,17 @@ export function extraLightConeModules(lc: LightConeData, superimposition: number
             }
             if ((ctx.stats(self).BE ?? 0) >= sp(3) - 1e-9) ctx.changeSp(1, self);
           } else if (event.type === 'battleStart' || event.type === 'waveStart') {
-            for (const a of ctx.alliesOf(self)) if (ctx.alive(a)) ctx.gainEnergy(a, sp(4), lc.name);
+            const firstHolder = ctx.alliesOf(self).find((a) => (ctx.def(a).modules ?? []).some((m) => m.id === id));
+            if (firstHolder === self) {
+              for (const a of ctx.alliesOf(self)) if (ctx.alive(a)) ctx.gainEnergy(a, sp(4), lc.name);
+            }
           }
         },
       }];
     }
     case '23020': {
       // Baptism of Pure Thought: CRIT DMG static; extra CD per debuff on target (max 3);
-      // after Ult, gain 論辯: DMG +36–60%, FUA ignores 24–40% DEF for 2 turns.
+      // when Ult attacks an enemy, gain 論辯: DMG +36–60%, FUA ignores 24–40% DEF for 2 turns.
       return [{
         id,
         name: lc.name,
@@ -303,8 +321,8 @@ export function extraLightConeModules(lc: LightConeData, superimposition: number
           if (hit.kind === 'fua' && ctx.status(self, 'lc:23020:debate')) m.defIgnore += sp(4);
         },
         on: (event, ctx, self) => {
-          if (event.type === 'abilityEnd' && event.unit === self && event.kind === 'ult') {
-            ctx.apply(self, { id: 'lc:23020:debate', name: '論辯', kind: 'buff', stats: { DMG_P: sp(3) }, turns: sp(5) }, self);
+          if (event.type === 'beforeAttack' && event.unit === self && event.kind === 'ult' && event.targets.some((t) => ctx.isEnemy(t))) {
+            ctx.apply(self, { id: 'lc:23020:debate', name: '論辯', kind: 'buff', stats: { DMG_P: sp(3) }, turns: sp(5) + (ctx.st.current === self ? 1 : 0) }, self);
           }
         },
       }];
@@ -354,9 +372,18 @@ export function extraLightConeModules(lc: LightConeData, superimposition: number
       }];
     }
     case '23026': {
-      // Flowing Nightglow: allies' attacks grant 歌詠 (ERR +3–5% per stack, max 5); Ult consumes it for ATK +48–96% and team DMG +24–40% for 1 turn.
+      // Flowing Nightglow: allies' attacks grant 歌詠 (ERR +3–5% per stack, max 5); Ult consumes it for 華彩 (wearer ATK +48–96%, team DMG +24–40% for 1 wearer turn).
       interface St { stacks: number }
       const maxStacks = sp(1);
+      const clearCadenza = (ctx: Ctx, self: number): void => {
+        for (let i = 0; i < ctx.count(); i++) {
+          const st = ctx.unit(i).statuses.find((s) => s.id === 'lc:23026:dmg' && s.source === self);
+          if (st) {
+            ctx.unit(i).statuses = ctx.unit(i).statuses.filter((s) => s !== st);
+            ctx.touch(i);
+          }
+        }
+      };
       return [{
         id,
         name: lc.name,
@@ -377,31 +404,48 @@ export function extraLightConeModules(lc: LightConeData, superimposition: number
           if (event.type === 'ult' && event.unit === self) {
             st.stacks = 0;
             ctx.touch(self);
-            ctx.apply(self, { id: 'lc:23026:atk', name: lc.name, kind: 'buff', stats: { ATK_P: sp(3) }, turns: sp(4) }, self);
+            const turns = sp(4) + (ctx.st.current === self ? 1 : 0);
+            ctx.apply(self, { id: 'lc:23026:atk', name: lc.name, kind: 'buff', stats: { ATK_P: sp(3) }, turns }, self);
             for (const a of ctx.alliesOf(self)) {
-              if (ctx.alive(a)) ctx.apply(a, { id: 'lc:23026:dmg', name: lc.name, kind: 'buff', stats: { DMG_P: sp(2) }, turns: sp(4) }, self);
+              if (ctx.alive(a)) ctx.apply(a, { id: 'lc:23026:dmg', name: lc.name, kind: 'buff', stats: { DMG_P: sp(2) }, turns: sp(4), manualTurns: true }, self);
             }
+            return;
+          }
+          if (event.type === 'turnEnd' && event.unit === self) {
+            const own = ctx.status(self, 'lc:23026:atk');
+            if (!own || (own.remaining !== undefined && own.remaining <= 1)) clearCadenza(ctx, self);
+            return;
+          }
+          if (event.type === 'unitDown' && event.unit === self) {
+            clearCadenza(ctx, self);
           }
         },
       }];
     }
     case '24003': {
-      // Solitary Healing: BE static; after Ult DoT DMG +24–48% for 2 turns; killing an enemy with own DoT restores 4–6 Energy.
+      // Solitary Healing: BE static; after Ult DoT DMG +24–48% for 2 turns; when an enemy afflicted with wearer's DoT is defeated, restore 4–6 Energy.
       return [{
         id,
         name: lc.name,
+        createState: () => ({ rewarded: {} as Record<number, boolean> }),
         on: (event, ctx, self) => {
           if (!ctx.alive(self)) return;
+          const st = modState<{ rewarded: Record<number, boolean> }>(ctx, self, id);
           if (event.type === 'ult' && event.unit === self) {
             ctx.apply(self, { id: 'lc:24003:dot', name: lc.name, kind: 'buff', stats: { DOT_BOOST: sp(1) }, turns: sp(2) }, self);
             return;
           }
-          if (event.type === 'damage' && event.source === self && event.kind === 'dot' && ctx.isEnemy(event.target)) {
+          if (event.type === 'unitDown' && ctx.isEnemy(event.unit)) {
+            delete st.rewarded[event.unit];
+            return;
+          }
+          if (event.type === 'damage' && ctx.isEnemy(event.target) && !st.rewarded[event.target]) {
             const u = ctx.unit(event.target);
             if (u.hp > 1e-9) return;
             const enemy = ctx.def(event.target).enemy;
             if (enemy?.phases && u.phase < enemy.phases.length - 1) return; // phase transition, not a kill
             if (u.statuses.some((s) => s.kind === 'dot' && s.source === self)) {
+              st.rewarded[event.target] = true;
               ctx.gainEnergy(self, sp(3), lc.name);
             }
           }
