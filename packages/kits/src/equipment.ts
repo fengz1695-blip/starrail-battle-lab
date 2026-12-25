@@ -8,6 +8,7 @@ import { extraLightConeModules } from './lightConeExpansion.ts';
 import { additionalLightConeModules } from './lightConeAdditional.ts';
 import { additionalLightConeModules2 } from './lightConeAdditional2.ts';
 import { additionalLightConeModules3 } from './lightConeAdditional3.ts';
+import { additionalLightConeModules4 } from './lightConeAdditional4.ts';
 
 /**
  * Unconditional stat bonuses stated in a light cone's passive text (e.g. "使裝備者的暴擊率提高#1[i]%").
@@ -77,7 +78,7 @@ export function lightConeStaticStats(lc: LightConeData, superimposition = 1): St
 export function lightConeModules(lc: LightConeData, superimposition: number): Module[] {
   const s = superimposition;
   const sp = (variant: number): number => scalingParam(lc.skill?.params, variant, s);
-  const extra = extraLightConeModules(lc, s) ?? additionalLightConeModules(lc, s) ?? additionalLightConeModules2(lc, s) ?? additionalLightConeModules3(lc, s);
+  const extra = extraLightConeModules(lc, s) ?? additionalLightConeModules(lc, s) ?? additionalLightConeModules2(lc, s) ?? additionalLightConeModules3(lc, s) ?? additionalLightConeModules4(lc, s);
   if (extra) {
     const base = lightConeStaticStats(lc, s);
     return Object.keys(base).length > 0 ? [{ id: `lc:${lc.id}:stats`, name: lc.name, stats: () => base }, ...extra] : extra;
