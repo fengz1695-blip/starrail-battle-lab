@@ -5,6 +5,7 @@ import { modState, tryDebuff } from './helpers.ts';
 import { planarConditionalModules } from './relicConditions.ts';
 import { extraRelicModules } from './relicExpansion.ts';
 import { extraLightConeModules } from './lightConeExpansion.ts';
+import { additionalLightConeModules } from './lightConeAdditional.ts';
 
 /**
  * Unconditional stat bonuses stated in a light cone's passive text (e.g. "使裝備者的暴擊率提高#1[i]%").
@@ -74,7 +75,7 @@ export function lightConeStaticStats(lc: LightConeData, superimposition = 1): St
 export function lightConeModules(lc: LightConeData, superimposition: number): Module[] {
   const s = superimposition;
   const sp = (variant: number): number => scalingParam(lc.skill?.params, variant, s);
-  const extra = extraLightConeModules(lc, s);
+  const extra = extraLightConeModules(lc, s) ?? additionalLightConeModules(lc, s);
   if (extra) {
     const base = lightConeStaticStats(lc, s);
     return Object.keys(base).length > 0 ? [{ id: `lc:${lc.id}:stats`, name: lc.name, stats: () => base }, ...extra] : extra;
