@@ -1,0 +1,10 @@
+{
+  "name": "@srl/data",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Verified game database (characters, light cones, relics, enemies, rules) built from crawled sources",
+  "exports": {
+    ".": "./src/index.ts"
+  }
+}

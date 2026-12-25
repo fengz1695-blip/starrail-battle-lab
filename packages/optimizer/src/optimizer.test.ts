@@ -1,0 +1,80 @@
+import { describe, expect, it } from 'vitest';
+import { optimizeActions, simulatePlan } from './index.ts';
+import type { SimConfig } from '../../kits/src/index.ts';
+import type { RelicPiece } from '../../data/src/index.ts';
+import type { StatKey } from '../../engine/src/index.ts';
+
+const relics = (set4: string, set2: string, sphere: StatKey, rope: StatKey, feet: StatKey = 'SPD'): { pieces: RelicPiece[] } => ({
+  pieces: [
+    { slot: 'head', setId: set4, level: 15 },
+    { slot: 'hands', setId: set4, level: 15 },
+    { slot: 'body', setId: set4, level: 15, main: 'CR' },
+    { slot: 'feet', setId: set4, level: 15, main: feet },
+    { slot: 'sphere', setId: set2, level: 15, main: sphere },
+    { slot: 'rope', setId: set2, level: 15, main: rope },
+  ],
+});
+
+describe('optimizer', () => {
+  it('finds a winning plan that replays to the same result', () => {
+    const config: SimConfig = {
+      team: [
+        { characterId: '1102', technique: false, relics: relics('108', '301', 'Quantum_DMG', 'ATK_P') },
+        { characterId: '1101', technique: false, relics: relics('114', '308', 'Wind_DMG', 'ERR') },
+      ],
+      enemies: [{ enemyId: '501211002', level: 85, growth: 1, hpMult: 0.3, count: 1 }],
+    };
+    const result = optimizeActions(config, { beamWidth: 8, maxDepth: 14 });
+    expect(result.expanded).toBeGreaterThan(0);
+    expect(result.outcome).toBe('win');
+    expect(result.plan.length).toBeGreaterThan(0);
+    expect(result.readable.length).toBe(result.plan.length);
+    const replay = simulatePlan(config, result.plan);
+    expect(replay.battle.st.outcome).toBe('win');
+    expect(result.enemyRemainingHp).toBe(0);
+  });
+
+  it('uses ultimate windows when they improve the outcome', () => {
+    const config: SimConfig = {
+      team: [{ characterId: '1202', technique: false, relics: relics('102', '302', 'Lightning_DMG', 'ERR') }],
+      enemies: [{ enemyId: '501211002', level: 85, growth: 1, hpMult: 2, count: 1 }],
+    };
+    const withUlt = optimizeActions(config, { beamWidth: 8, maxDepth: 16, options: { startEnergyRatio: 1 } });
+    const withoutUlt = optimizeActions(config, { beamWidth: 8, maxDepth: 16, options: { startEnergyRatio: 0 } });
+    expect(withUlt.enemyRemainingHp).toBeLessThanOrEqual(withoutUlt.enemyRemainingHp);
+    expect(withUlt.plan.some((step) => step.kind === 'ult')).toBe(true);
+  });
+
+  it('evaluates keep-turn chains (龍力自在 → enhanced basic) as one turn instead of pruning the setup actions', () => {
+    const config: SimConfig = {
+      team: [{ characterId: '1213', technique: false, relics: relics('102', '301', 'Imaginary_DMG', 'ATK_P') }],
+      enemies: [{ enemyId: '501211002', level: 85, growth: 1, hpMult: 0.5, count: 1 }],
+    };
+    const result = optimizeActions(config, { beamWidth: 8, maxDepth: 16 });
+    expect(result.outcome).toBe('win');
+    const abilities = result.plan.filter((s) => s.kind === 'turn').map((s) => s.ability);
+    expect(abilities.some((a) => ['basic1', 'basic2', 'basic3'].includes(a))).toBe(true);
+    expect(abilities.filter((a) => a === 'skill').length).toBeGreaterThan(0);
+    const replay = simulatePlan(config, result.plan);
+    expect(replay.battle.st.outcome).toBe('win');
+  });
+
+  it('replays ultimates at their planned decision point even when an unrecorded enemy/summon turn granted the energy', () => {
+    const config: SimConfig = {
+      team: [
+        { characterId: '1224', technique: false, eidolon: 6 },
+        { characterId: '1102', technique: false },
+        { characterId: '1101', technique: false },
+        { characterId: '1217', technique: false },
+      ],
+      enemies: [{ enemyId: '501211002', level: 85, growth: 1, hpMult: 1, atkMult: 0.1, count: 1 }],
+    };
+    const result = optimizeActions(config, { beamWidth: 16, maxDepth: 30 });
+    expect(result.outcome).toBe('win');
+    expect(result.plan.every((s) => typeof s.atStep === 'number')).toBe(true);
+    // Replaying must not throw "used an ultimate without enough energy" and must reach the same win.
+    expect(() => simulatePlan(config, result.plan)).not.toThrow();
+    const replay = simulatePlan(config, result.plan);
+    expect(replay.battle.st.outcome).toBe('win');
+  });
+});

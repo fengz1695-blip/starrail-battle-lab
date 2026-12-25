@@ -1,0 +1,173 @@
+import type { GameEvent } from './events.ts';
+import type { Ctx, Module, Rules, UnitDef } from './kit.ts';
+import { addStats, finalize, type CoreStats } from './stats.ts';
+import { statusStats } from './status.ts';
+import type { BattleState, LogEntry, UnitState } from './state.ts';
+import type { Stats } from './types.ts';
+
+export interface ResolvedOptions {
+  seed: number;
+  /** `roll`: each damage instance rolls its crit. `expectation`: crit rate is averaged in. */
+  critMode: 'roll' | 'expectation';
+  /** Record the battle log. Off for bulk search. */
+  log: boolean;
+  /** Stop after this many decisions, whatever the state. Safety net against infinite loops. */
+  maxSteps: number;
+  /** Stop once this much action value has elapsed. */
+  maxAv: number;
+  startSp: number;
+  /** Technique points available before battle (one per technique used). */
+  techniquePoints: number;
+  /** Unit index of the attack-type technique initiator. */
+  techniqueInitiator?: number;
+  /** Fraction of max energy characters start with. */
+  startEnergyRatio: number;
+  /** Apply techniques before the first turn. */
+  techniques: boolean;
+  /** Emit the `battleStart` event (default true). Off for out-of-combat panel previews. */
+  battleStart: boolean;
+}
+
+/**
+ * A battle: static definitions plus mutable state.
+ * `defs` and `mods` are shared by clones; everything that changes lives in `st`, so a battle is
+ * cloned by structured-cloning `st` alone.
+ */
+export interface Battle {
+  defs: UnitDef[];
+  /** Modules per unit, the kit first. */
+  mods: Module[][];
+  options: ResolvedOptions;
+  rules: Rules;
+  st: BattleState;
+  ctx: Ctx;
+  /** Bookkeeping for the ability being executed. Not cloned: it never outlives a step. */
+  trace: {
+    /** Unit using the ability that is currently resolving. */
+    actor: number;
+    /** Enemies hit by that ability so far (basic attacks regenerate more energy against crowds). */
+    enemiesHit: number[];
+  };
+}
+
+export function touch(b: Battle, i: number): void {
+  b.st.units[i].version++;
+}
+
+export function unit(b: Battle, i: number): UnitState {
+  return b.st.units[i];
+}
+
+export function alive(b: Battle, i: number): boolean {
+  const u = b.st.units[i];
+  return u.deployed && u.alive;
+}
+
+/** Whether a control effect currently stops the unit from acting. */
+export function blocked(b: Battle, i: number): boolean {
+  const master = b.defs[i].master;
+  // A summon whose master is down or controlled cannot act at all.
+  if (master !== undefined && (!alive(b, master) || blocked(b, master))) return true;
+  const statuses = b.st.units[i].statuses;
+  for (let k = 0; k < statuses.length; k++) if (statuses[k].control === 'frozen' || statuses[k].control === 'stun') return true;
+  return false;
+}
+
+/** True while any module of `i` marks the unit as off the field (untargetable, no turns). */
+export function isOffField(b: Battle, i: number): boolean {
+  const list = b.mods[i];
+  if (!list) return false;
+  for (let k = 0; k < list.length; k++) if (list[k].offField?.(b.ctx, i)) return true;
+  return false;
+}
+
+/** Living units on the other side of `i`. */
+export function foes(b: Battle, i: number): number[] {
+  const out: number[] = [];
+  const ally = b.defs[i].side === 'ally';
+  for (let k = 0; k < b.defs.length; k++) {
+    if ((b.defs[k].side === 'ally') !== ally && !b.defs[k].summon && alive(b, k) && !isOffField(b, k)) out.push(k);
+  }
+  return out;
+}
+
+/** Living units on the same side as `i`, including itself. */
+export function friends(b: Battle, i: number): number[] {
+  const out: number[] = [];
+  for (let k = 0; k < b.defs.length; k++) if (b.defs[k].side === b.defs[i].side && !b.defs[k].summon && alive(b, k)) out.push(k);
+  return out;
+}
+
+/**
+ * Compute a unit's stats from base + traces + equipment + statuses + module conditionals.
+ * Result is cached until the unit is touched. As a side effect the unit's max HP (and current HP)
+ * is reconciled with the computed max HP.
+ */
+export function stats(b: Battle, i: number): Stats {
+  const u = b.st.units[i];
+  if (u.cache && u.cache.version === u.version) return u.cache.stats;
+  const def = b.defs[i];
+  const acc: Stats = {};
+  addStats(acc, def.trace);
+  addStats(acc, def.equipment);
+  for (const s of u.statuses) statusStats(acc, s);
+  const mods = b.mods[i];
+  for (let k = 0; k < mods.length; k++) {
+    const extra = mods[k].stats?.(b.ctx, i);
+    if (extra) addStats(acc, extra);
+  }
+  const out = finalize(acc, def.base);
+  // Multi-phase enemies: max HP is the current phase's bar (base.HP is the first phase).
+  if (def.enemy?.phases) out.HP = def.enemy.phases[Math.min(u.phase, def.enemy.phases.length - 1)];
+  // Max HP changed under the unit: current HP follows by the same amount, never below 1 while alive.
+  const maxHp = out.HP ?? 0;
+  if (maxHp !== u.maxHp) {
+    u.hp = u.alive ? Math.max(1, u.hp + (maxHp - u.maxHp)) : 0;
+    u.maxHp = maxHp;
+  }
+  u.cache = { version: u.version, stats: out };
+  return out;
+}
+
+/**
+ * Re-read a unit's speed. A waiting unit keeps its distance to act, so when its speed changes its
+ * remaining action value is rescaled: newAV = oldAV × oldSPD / newSPD.
+ */
+export function syncSpeed(b: Battle, i: number): void {
+  const u = b.st.units[i];
+  const spd = stats(b, i).SPD ?? 0;
+  if (spd === u.spd) return;
+  if (u.spd > 0 && spd > 0 && i !== b.st.current && u.deployed) u.av = (u.av * u.spd) / spd;
+  u.spd = spd;
+}
+
+export function syncAll(b: Battle): void {
+  for (let i = 0; i < b.st.units.length; i++) if (b.st.units[i].deployed) syncSpeed(b, i);
+}
+
+/** Send an event to every module of every unit. */
+export function emit(b: Battle, event: GameEvent): void {
+  const mods = b.mods;
+  for (let i = 0; i < mods.length; i++) {
+    const list = mods[i];
+    for (let k = 0; k < list.length; k++) list[k].on?.(event, b.ctx, i);
+  }
+}
+
+export function push(b: Battle, kind: LogEntry['kind'], text: string, extra: { unit?: number; target?: number; data?: LogEntry['data'] } = {}): void {
+  if (!b.options.log) return;
+  b.st.log.push({
+    i: b.st.log.length + 1,
+    av: b.st.totalAv,
+    cycle: Math.floor(b.st.totalAv / b.rules.cycleAv) + 1,
+    kind,
+    text,
+    unit: extra.unit,
+    target: extra.target,
+    data: extra.data,
+  });
+}
+
+export function core(s: Stats): CoreStats {
+  return { HP: s.HP ?? 0, ATK: s.ATK ?? 0, DEF: s.DEF ?? 0, SPD: s.SPD ?? 0 };
+}

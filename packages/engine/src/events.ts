@@ -1,0 +1,48 @@
+/** Events the engine emits; kits and passive modules receive all of them and filter by type. */
+export type GameEvent =
+  /** After techniques, before the first turn. */
+  | { type: 'battleStart' }
+  /** A new enemy wave has been deployed. */
+  | { type: 'waveStart'; wave: number }
+  /** Start of a unit's turn, after its DoTs have ticked. `extra` marks a granted extra turn. */
+  | { type: 'turnStart'; unit: number; extra: boolean }
+  /** End of a unit's turn, before its turn-based statuses tick down. */
+  | { type: 'turnEnd'; unit: number; extra: boolean }
+  /** The unit is about to use an ability on its turn. */
+  | { type: 'beforeAction'; unit: number }
+  /** The unit finished using an ability on its turn. */
+  | { type: 'afterAction'; unit: number; kind: 'basic' | 'skill' | 'ult' }
+  | { type: 'beforeAttack'; unit: number; targets: number[]; kind?: import('./types.ts').DamageKind }
+  /** After an attack resolved (basic, skill, ult, follow-up, technique). */
+  | { type: 'afterAttack'; unit: number; kind: 'basic' | 'skill' | 'ult' | 'fua' | 'technique'; targets: number[] }
+  | { type: 'beforeHit'; source: number; target: number; kind: import('./types.ts').DamageKind }
+  | {
+      type: 'afterHit';
+      source: number;
+      target: number;
+      kind: import('./types.ts').DamageKind;
+      damage: number;
+      crit: boolean;
+    }
+  /** A unit used its ultimate. */
+  | { type: 'ult'; unit: number; targets: number[] }
+  /** A unit used a skill on its turn. */
+  | { type: 'skill'; unit: number; targets: number[] }
+  | { type: 'damage'; source: number; target: number; amount: number; kind: import('./types.ts').DamageKind; element?: import('./types.ts').Element }
+  | { type: 'unitDown'; unit: number; source: number }
+  /** A multi-phase enemy entered its next phase and is about to act immediately. */
+  | { type: 'phaseChange'; unit: number; phase: number }
+  /** A unit's toughness was broken (enemies only). */
+  | { type: 'break'; target: number; source: number; element: import('./types.ts').Element }
+  | { type: 'heal'; source: number; target: number; amount: number }
+  /** A unit was targeted by a notable effect: 'allySkill', 'allyUlt', ... */
+  | { type: 'targeted'; target: number; source: number; tag: string }
+  /** An ability began resolving (basic, skill, ultimate, follow-up or technique). */
+  | { type: 'abilityStart'; unit: number; ability: string; kind: 'basic' | 'skill' | 'ult' | 'fua' | 'technique'; via: 'turn' | 'ult' | 'fua' | 'technique' }
+  /** An ability finished resolving, including its queued follow-ups, skill points and energy. */
+  | { type: 'abilityEnd'; unit: number; ability: string; kind: 'basic' | 'skill' | 'ult' | 'fua' | 'technique'; via: 'turn' | 'ult' | 'fua' | 'technique' }
+  /** A status was applied to (or refreshed on) a unit. */
+  | { type: 'statusApplied'; target: number; source: number; id: string; stacks: number }
+  | { type: 'energy'; unit: number; amount: number; reason: string }
+  /** Skill points changed; `unit` is the character whose action spent/generated them when known. */
+  | { type: 'sp'; delta: number; unit?: number };

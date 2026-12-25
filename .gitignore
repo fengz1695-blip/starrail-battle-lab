@@ -1,0 +1,12 @@
+# Raw third-party downloads (reproducible via `npm run crawl:*`, verified by hash)
+.cache/
+
+node_modules/
+dist/
+*.tsbuildinfo
+.vite/
+apps/web/dist/
+
+# OS / editor noise
+.DS_Store
+Thumbs.db

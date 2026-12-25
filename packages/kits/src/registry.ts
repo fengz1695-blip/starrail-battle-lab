@@ -1,0 +1,137 @@
+import type { Kit } from '../../engine/src/index.ts';
+import type { CharacterData } from '../../data/src/index.ts';
+import { acheronKit, arlanKit, argentiKit, astaKit, aventurineKit, bailuKit, blackswanKit, bladeKit, bronyaKit, claraKit, danhengILKit, danhengKit, fireflyKit, fuxuanKit, gallagherKit, gepardKit, guinaifenKit, hanyaKit, hertaKit, himekoKit, hookKit, huohuoKit, jadeKit, jiaoqiuKit, jingliuKit, jingyuanKit, kafkaKit, lingshaKit, luochaKit, lukaKit, lynxKit, march7thHuntKit, march7thKit, mishaKit, mozeKit, natashaKit, pelaKit, qingqueKit, ratioKit, robinKit, ruanmeiKit, sampoKit, seeleKit, servalKit, silverwolfKit, sparkleKit, sushangKit, tingyunKit, topazKit, weltKit, xueyiKit, yanqingKit, yukongKit, yunliKit } from './characters.ts';
+
+export type KitBuilder = (char: CharacterData) => Kit;
+
+/** Characters whose full kits (abilities, talent, technique, eidolons, bonus abilities) are modelled. */
+export const KIT_BUILDERS: Record<string, KitBuilder> = {
+  '1102': seeleKit,
+  '1101': bronyaKit,
+  '1202': tingyunKit,
+  '1106': pelaKit,
+  '1009': astaKit,
+  '1002': danhengKit,
+  '1204': jingyuanKit,
+  '1001': march7thKit,
+  '1105': natashaKit,
+  '1003': himekoKit,
+  '1013': hertaKit,
+  '1103': servalKit,
+  '1005': kafkaKit,
+  '1306': sparkleKit,
+  '1303': ruanmeiKit,
+  '1309': robinKit,
+  '1107': claraKit,
+  '1304': aventurineKit,
+  '1206': sushangKit,
+  '1212': jingliuKit,
+  '1205': bladeKit,
+  '1201': qingqueKit,
+  '1208': fuxuanKit,
+  '1217': huohuoKit,
+  '1006': silverwolfKit,
+  '1112': topazKit,
+  '1203': luochaKit,
+  '1211': bailuKit,
+  '1308': acheronKit,
+  '1213': danhengILKit,
+  '1004': weltKit,
+  '1307': blackswanKit,
+  '1310': fireflyKit,
+  '1305': ratioKit,
+  '1218': jiaoqiuKit,
+  '1222': lingshaKit,
+  '1209': yanqingKit,
+  '1104': gepardKit,
+  '1210': guinaifenKit,
+  '1108': sampoKit,
+  '1207': yukongKit,
+  '1109': hookKit,
+  '1110': lynxKit,
+  '1111': lukaKit,
+  '1215': hanyaKit,
+  '1214': xueyiKit,
+  '1301': gallagherKit,
+  '1312': mishaKit,
+  '1008': arlanKit,
+  '1223': mozeKit,
+  '1224': march7thHuntKit,
+  '1302': argentiKit,
+  '1221': yunliKit,
+  '1314': jadeKit,
+};
+
+export const SUPPORTED_CHARACTER_IDS = Object.keys(KIT_BUILDERS);
+
+type LevelKind = 'basic' | 'skill' | 'ult' | 'talent';
+
+/**
+ * Skill-level bonuses granted by eidolons (E3 and E5 nodes). The kits add these on top of the
+ * base levels passed in `skillLevels`; the UI uses the same table to display the effective level.
+ */
+export const EIDOLON_SKILL_LEVEL_BONUS: Record<string, { e3: Partial<Record<LevelKind, number>>; e5: Partial<Record<LevelKind, number>> }> = {
+  '1102': { e3: { skill: 2, talent: 2 }, e5: { ult: 2, basic: 1 } },
+  '1101': { e3: { ult: 2, talent: 2 }, e5: { skill: 2, basic: 1 } },
+  '1202': { e3: { ult: 2, basic: 1 }, e5: { skill: 2, talent: 2 } },
+  '1106': { e3: { skill: 2, basic: 1 }, e5: { ult: 2, talent: 2 } },
+  '1009': { e3: { skill: 2, talent: 2 }, e5: { ult: 2, basic: 1 } },
+  '1002': { e3: { skill: 2, basic: 1 }, e5: { ult: 2, talent: 2 } },
+  '1204': { e3: { ult: 2, basic: 1 }, e5: { skill: 2, talent: 2 } },
+  '1001': { e3: { ult: 2, basic: 1 }, e5: { skill: 2, talent: 2 } },
+  '1105': { e3: { skill: 2, basic: 1 }, e5: { ult: 2, talent: 2 } },
+  '1003': { e3: { skill: 2, basic: 1 }, e5: { ult: 2, talent: 2 } },
+  '1013': { e3: { skill: 2, basic: 1 }, e5: { ult: 2, talent: 2 } },
+  '1103': { e3: { skill: 2, basic: 1 }, e5: { ult: 2, talent: 2 } },
+  '1005': { e3: { skill: 2, basic: 1 }, e5: { ult: 2, talent: 2 } },
+  '1306': { e3: { skill: 2, basic: 1 }, e5: { ult: 2, talent: 2 } },
+  '1303': { e3: { ult: 2, talent: 2 }, e5: { skill: 2, basic: 1 } },
+  '1309': { e3: { skill: 2, ult: 2 }, e5: { basic: 1, talent: 2 } },
+  '1107': { e3: { skill: 2, basic: 1 }, e5: { ult: 2, talent: 2 } },
+  '1304': { e3: { ult: 2, basic: 1 }, e5: { skill: 2, talent: 2 } },
+  '1206': { e3: { ult: 2, talent: 2 }, e5: { skill: 2, basic: 1 } },
+  '1212': { e3: { ult: 2, talent: 2 }, e5: { skill: 2, basic: 1 } },
+  '1205': { e3: { ult: 2, talent: 2 }, e5: { skill: 2, basic: 1 } },
+  '1201': { e3: { ult: 2, talent: 2 }, e5: { skill: 2, basic: 1 } },
+  '1208': { e3: { skill: 2, talent: 2 }, e5: { ult: 2, basic: 1 } },
+  '1217': { e3: { ult: 2, talent: 2 }, e5: { skill: 2, basic: 1 } },
+  '1006': { e3: { skill: 2, talent: 2 }, e5: { ult: 2, basic: 1 } },
+  '1112': { e3: { skill: 2, basic: 1 }, e5: { ult: 2, talent: 2 } },
+  '1203': { e3: { skill: 2, basic: 1 }, e5: { ult: 2, talent: 2 } },
+  '1211': { e3: { skill: 2, talent: 2 }, e5: { ult: 2, basic: 1 } },
+  '1308': { e3: { ult: 2, basic: 1 }, e5: { skill: 2, talent: 2 } },
+  '1213': { e3: { skill: 2, basic: 1 }, e5: { ult: 2, talent: 2 } },
+  '1004': { e3: { skill: 2, basic: 1 }, e5: { ult: 2, talent: 2 } },
+  '1307': { e3: { skill: 2, talent: 2 }, e5: { ult: 2, basic: 1 } },
+  '1310': { e3: { skill: 2, basic: 1 }, e5: { ult: 2, talent: 2 } },
+  '1305': { e3: { ult: 2, basic: 1 }, e5: { skill: 2, talent: 2 } },
+  '1218': { e3: { skill: 2, basic: 1 }, e5: { ult: 2, talent: 2 } },
+  '1222': { e3: { ult: 2, talent: 2 }, e5: { skill: 2, basic: 1 } },
+  '1209': { e3: { skill: 2, basic: 1 }, e5: { ult: 2, talent: 2 } },
+  '1104': { e3: { ult: 2, talent: 2 }, e5: { skill: 2, basic: 1 } },
+  '1210': { e3: { skill: 2, basic: 1 }, e5: { ult: 2, talent: 2 } },
+  '1108': { e3: { skill: 2, basic: 1 }, e5: { ult: 2, talent: 2 } },
+  '1207': { e3: { skill: 2, basic: 1 }, e5: { ult: 2, talent: 2 } },
+  '1109': { e3: { skill: 2, basic: 1 }, e5: { ult: 2, talent: 2 } },
+  '1110': { e3: { skill: 2, basic: 1 }, e5: { ult: 2, talent: 2 } },
+  '1111': { e3: { skill: 2, talent: 2 }, e5: { ult: 2, basic: 1 } },
+  '1215': { e3: { skill: 2, basic: 1 }, e5: { ult: 2, talent: 2 } },
+  '1214': { e3: { ult: 2, basic: 1 }, e5: { skill: 2, talent: 2 } },
+  '1301': { e3: { skill: 2, basic: 1 }, e5: { ult: 2, talent: 2 } },
+  '1312': { e3: { ult: 2, basic: 1 }, e5: { skill: 2, talent: 2 } },
+  '1008': { e3: { skill: 2, basic: 1 }, e5: { ult: 2, talent: 2 } },
+  '1223': { e3: { ult: 2, talent: 2 }, e5: { skill: 2, basic: 1 } },
+  '1224': { e3: { skill: 2, basic: 1 }, e5: { ult: 2, talent: 2 } },
+  '1302': { e3: { skill: 2, talent: 2 }, e5: { ult: 2, basic: 1 } },
+  '1221': { e3: { ult: 2, basic: 1 }, e5: { skill: 2, talent: 2 } },
+  '1314': { e3: { skill: 2, talent: 2 }, e5: { ult: 2, basic: 1 } },
+};
+
+/** Effective skill level in battle: base + eidolon bonuses (E3/E5), capped (Basic 10, others 15). */
+export function effectiveSkillLevel(characterId: string, kind: LevelKind, base: number, eidolon: number): number {
+  const bonus = EIDOLON_SKILL_LEVEL_BONUS[characterId];
+  let added = 0;
+  if (bonus && eidolon >= 3) added += bonus.e3[kind] ?? 0;
+  if (bonus && eidolon >= 5) added += bonus.e5[kind] ?? 0;
+  return Math.min(kind === 'basic' ? 10 : 15, base + added);
+}

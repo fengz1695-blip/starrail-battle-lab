@@ -1,0 +1,121 @@
+import type { Element, Scaling, Stats } from './types.ts';
+
+export type StatusKind = 'buff' | 'debuff' | 'dot' | 'control';
+
+/**
+ * Control a status exerts on its owner. `frozen` and `stun` stop the owner from acting;
+ * `entangle` and `imprison` let it act but alter its action value.
+ */
+export type Control = 'frozen' | 'stun' | 'entangle' | 'imprison';
+
+export const BLOCKING_CONTROLS: readonly Control[] = ['frozen', 'stun'];
+
+/** Damage of one damage-over-time tick, evaluated against the applier's stats when it ticks. */
+export interface DotSpec {
+  element: Element;
+  name?: string;
+  scaling?: Scaling;
+  flat?: number;
+  /**
+   * Damage per stack before Break Effect, for DoTs caused by weakness break. Multiplied by
+   * (1 + the applier's Break Effect) at tick time.
+   */
+  breakAmount?: number;
+  /** If set, base DoT damage is target max HP × this ratio instead of scaling × applier stats (e.g. Luka's 裂傷 24% target max HP). */
+  targetMaxHpRatio?: number;
+  /** Caps a target-max-HP-based DoT at applier ATK × this ratio (e.g. Luka's 338% ATK cap). */
+  atkCapRatio?: number;
+  /** Skip the automatic turn-start tick (the kit resolves this DoT manually, but detonations still see it). */
+  noAutoTick?: boolean;
+}
+
+/** What a kit asks the engine to attach to a unit. */
+export interface StatusSpec {
+  /** Identity for stacking: the same id from the same source is one status. */
+  id: string;
+  name?: string;
+  kind: StatusKind;
+  /** Stat contributions, per stack. */
+  stats?: Stats;
+  /**
+   * Lifetime counted in the owner's turns: decremented at the end of each of the owner's turns,
+   * including the turn it was applied in. `'turnEnd'` lasts until the end of the owner's current
+   * turn. Omitted: stays until removed.
+   */
+  turns?: number | 'turnEnd';
+  maxStacks?: number;
+  /** Re-applying refreshes the remaining turns. Default true. */
+  refresh?: boolean;
+  /**
+   * Duration is managed by the kit instead of the engine's holder-turn tick (e.g. Robin's skill
+   * counts down at Robin's own turn start while it sits on every ally). The engine still stores
+   * and displays `remaining`, but never decrements or expires it automatically.
+   */
+  manualTurns?: boolean;
+  /** Free-form duration text shown when there is no numeric turn count (e.g. "協奏期間"). */
+  durationLabel?: string;
+  control?: Control;
+  /** Damage over time; ticks at the start of the owner's turn. */
+  dot?: DotSpec;
+  /** Heal over time; ticks at the start of the owner's turn. */
+  hot?: { scaling?: Scaling; flat?: number };
+  tags?: string[];
+}
+
+/** A status living on a unit. Plain data, so battle state stays cloneable. */
+export interface StatusInstance {
+  id: string;
+  name: string;
+  kind: StatusKind;
+  stats?: Stats;
+  stacks: number;
+  maxStacks: number;
+  /** Remaining owner turns; absent when permanent; `0` means "until end of the owner's current turn". */
+  remaining?: number;
+  refresh: boolean;
+  manualTurns?: boolean;
+  durationLabel?: string;
+  control?: Control;
+  dot?: DotSpec;
+  /** Heal over time; ticks at the start of the owner's turn. */
+  hot?: { scaling?: Scaling; flat?: number };
+  /** Remaining shield value, absorbed before HP damage (shield statuses only). */
+  shield?: number;
+  tags: string[];
+  /** Unit that applied it; -1 for the environment. */
+  source: number;
+  /** Application order; stable identity for logs and for kits that inspect their own statuses. */
+  seq: number;
+  /** Do not decrement at the end of the turn in which it was applied (end-of-turn effects). */
+  skipTick?: boolean;
+}
+
+export function toInstance(spec: StatusSpec, source: number, seq: number): StatusInstance {
+  return {
+    id: spec.id,
+    name: spec.name ?? spec.id,
+    kind: spec.kind,
+    stats: spec.stats ? { ...spec.stats } : undefined,
+    stacks: 1,
+    maxStacks: spec.maxStacks ?? 1,
+    remaining: spec.turns === undefined ? undefined : spec.turns === 'turnEnd' ? 0 : spec.turns,
+    refresh: spec.refresh ?? true,
+    manualTurns: spec.manualTurns === true ? true : undefined,
+    durationLabel: spec.durationLabel,
+    control: spec.control,
+    dot: spec.dot ? { ...spec.dot } : undefined,
+    hot: spec.hot ? { ...spec.hot } : undefined,
+    tags: spec.tags ? [...spec.tags] : [],
+    source,
+    seq,
+  };
+}
+
+/** Add the per-stack stat contributions of a status into `into`. */
+export function statusStats(into: Stats, status: StatusInstance): void {
+  if (!status.stats) return;
+  for (const key in status.stats) {
+    const value = status.stats[key as keyof Stats];
+    if (value) into[key as keyof Stats] = (into[key as keyof Stats] ?? 0) + value * status.stacks;
+  }
+}

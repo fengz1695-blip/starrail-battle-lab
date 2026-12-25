@@ -1,0 +1,669 @@
+import { changeSp, createContext, gainEnergy, resync, tickDot, tickHot } from './combat.ts';
+import { alive, blocked, emit, foes, isOffField, push, stats, touch, type Battle, type ResolvedOptions } from './internal.ts';
+import type { ActionCommand, Ability, Ctx, Rules, UnitDef } from './kit.ts';
+import { makeRng } from './rng.ts';
+import type { StatusInstance } from './status.ts';
+import type { BattleState } from './state.ts';
+
+export { stats as getStats, alive as isAlive };
+
+/**
+ * Numbers of the universal rules. The data package replaces these with sourced, verified values;
+ * the defaults let the engine run and be tested on its own.
+ */
+export const DEFAULT_RULES: Rules = {
+  cycleAv: 10000,
+  maxSp: 5,
+  basicEnergyFew: 20,
+  basicEnergyMany: 30,
+  basicManyTargets: 3,
+  ultEnergy: 5,
+  hitEnergy: 10,
+  killEnergy: 10,
+  techniqueEnergy: 0,
+  breakDelay: 0.25,
+  nonWeaknessToughnessFactor: 0,
+  techniquePointsMax: 5,
+  breakBase: (level) => 3767.5533 * (breakCurve(level) / breakCurve(80)),
+  breakElementScaling: { Physical: 1.5, Fire: 1, Ice: 1, Lightning: 1, Wind: 1, Quantum: 1, Imaginary: 1 },
+  breakHitUniversal: 0.9,
+  breakEffects: {},
+};
+
+/** Level term of break damage: 33.37 + 0.1303·L + 0.0008875·L² + 0.00000075·L³. */
+export function breakCurve(level: number): number {
+  return 33.37 + 0.1303 * level + 0.0008875 * level * level + 0.00000075 * level * level * level;
+}
+
+export interface BattleOptions {
+  /** Seed for crit rolls. */
+  seed?: number;
+  critMode?: 'roll' | 'expectation';
+  /** Record the battle log. Turn off for bulk search. */
+  log?: boolean;
+  /** Stop after this many decisions, whatever the state. Safety net against infinite loops. */
+  maxSteps?: number;
+  /** Stop once this much action value has elapsed. */
+  maxAv?: number;
+  /** Technique points available before battle (default 5, capped by `rules.techniquePointsMax`). */
+  techniquePoints?: number;
+  /** Unit index of the attack-type technique that starts the battle (default: first attack-type ally). */
+  techniqueInitiator?: number;
+  startSp?: number;
+  /** Fraction of max energy characters start with. */
+  startEnergyRatio?: number;
+  /** Apply techniques before the first turn. */
+  techniques?: boolean;
+  /** Emit the `battleStart` event (default true). Off for out-of-combat panel previews. */
+  battleStart?: boolean;
+}
+
+export interface Driver {
+  /** Called before `nextUnit`'s turn begins and again after each ultimate. Return ultimates to use now, in order. */
+  ults?: (b: Battle, nextUnit: number) => UltCommand[];
+  /** Called when it is `unit`'s turn. */
+  action: (b: Battle, unit: number) => ActionCommand;
+}
+
+/** An ultimate used outside the unit's own turn, so the command names its caster. */
+export interface UltCommand extends ActionCommand {
+  unit: number;
+}
+
+export type Outcome = 'win' | 'lose' | 'limit';
+
+export type StepResult =
+  | { kind: 'ult'; unit: number; ability: string; targets: number[] }
+  | { kind: 'action'; unit: number; ability: string; targets: number[] }
+  | { kind: 'skip'; unit: number; reason: string }
+  | { kind: 'done'; outcome: Outcome; reason: string };
+
+const TIE = 1e-9;
+
+function resolveOptions(options: BattleOptions): ResolvedOptions {
+  return {
+    seed: options.seed ?? 1,
+    critMode: options.critMode ?? 'roll',
+    log: options.log ?? true,
+    maxSteps: options.maxSteps ?? 4000,
+    maxAv: options.maxAv ?? Number.POSITIVE_INFINITY,
+    techniquePoints: options.techniquePoints ?? 5,
+    techniqueInitiator: options.techniqueInitiator,
+    startSp: options.startSp ?? 3,
+    startEnergyRatio: options.startEnergyRatio ?? 0.5,
+    techniques: options.techniques ?? true,
+    battleStart: options.battleStart ?? true,
+  };
+}
+
+function mergeRules(base: Rules, override: Partial<Rules>): Rules {
+  return {
+    ...base,
+    ...override,
+    breakElementScaling: { ...base.breakElementScaling, ...override.breakElementScaling },
+    breakEffects: { ...base.breakEffects, ...override.breakEffects },
+  };
+}
+
+function createState(defs: UnitDef[], seed: number): BattleState {
+  return {
+    units: defs.map((def) => ({
+      hp: 0,
+      maxHp: 0,
+      energy: 0,
+      av: 0,
+      spd: 0,
+      toughness: def.enemy?.maxToughness ?? 0,
+      broken: false,
+      extraWeaknesses: [],
+      phase: 0,
+      alive: (def.wave ?? 0) === 0,
+      deployed: (def.wave ?? 0) === 0,
+      statuses: [],
+      mods: [def.kit, ...(def.modules ?? [])].map((m) => (m.createState ? m.createState() : null)),
+      version: 0,
+      cache: undefined,
+      extraNext: false,
+      nextAdvance: 0,
+      turns: 0,
+      damageDealt: 0,
+    })),
+    sp: 0,
+    techniquePoints: 0,
+    techniquesCast: [],
+    totalAv: 0,
+    steps: 0,
+    turnSeq: 0,
+    rng: makeRng(seed),
+    phase: 'window',
+    next: -1,
+    current: -1,
+    currentIsExtra: false,
+    ticking: false,
+    wave: 0,
+    fuaQueue: [],
+    log: [],
+    statusSeq: 0,
+    outcome: undefined,
+    outcomeReason: '',
+  };
+}
+
+/**
+ * Create a battle. Techniques resolve and everyone is placed on the action-value wheel, so the
+ * first call to `advance` already faces a decision (whose turn it is, and any ready ultimates).
+ */
+export function createBattle(defs: UnitDef[], options: BattleOptions = {}, rules: Partial<Rules> = {}): Battle {
+  const resolved = resolveOptions(options);
+  const b: Battle = {
+    defs,
+    mods: defs.map((def) => (def.modules ? [def.kit, ...def.modules] : [def.kit])),
+    options: resolved,
+    rules: mergeRules(DEFAULT_RULES, rules),
+    st: createState(defs, resolved.seed),
+    ctx: undefined as unknown as Ctx,
+    trace: { actor: -1, enemiesHit: [] },
+  };
+  b.ctx = createContext(b);
+  startBattle(b);
+  return b;
+}
+
+/** An independent copy that shares the static definitions. Cheap enough for search to branch on. */
+export function cloneBattle(b: Battle): Battle {
+  const clone: Battle = { ...b, st: structuredClone(b.st), trace: { actor: -1, enemiesHit: [] } };
+  clone.ctx = createContext(clone);
+  return clone;
+}
+
+/** 1-based cycle the battle is in: cycle 1 covers the first `cycleAv` action value. */
+export function cycleOf(b: Battle): number {
+  return Math.floor(b.st.totalAv / b.rules.cycleAv) + 1;
+}
+
+/** True when the unit's ultimate is ready to use (at or above its minimum threshold). */
+export function ultReady(b: Battle, i: number): boolean {
+  if (b.defs[i].side !== 'ally' || !alive(b, i) || b.defs[i].maxEnergy <= 0) return false;
+  let need = b.defs[i].maxEnergy;
+  const mods = b.mods[i];
+  for (let k = 0; k < mods.length; k++) {
+    const t = mods[k].ultThreshold?.(b.ctx, i);
+    if (t !== undefined) need = Math.min(need, t);
+  }
+  return b.st.units[i].energy >= need - 1e-9;
+}
+
+function abilityOf(b: Battle, i: number, id: string): Ability {
+  const ability = b.defs[i].kit.abilities[id];
+  if (!ability) throw new Error(`unit "${b.defs[i].name}" has no ability "${id}"`);
+  return ability;
+}
+
+function assertCommand(b: Battle, i: number, cmd: ActionCommand, via: 'turn' | 'ult'): void {
+  const ability = abilityOf(b, i, cmd.ability);
+  if (!alive(b, i)) throw new Error(`${b.defs[i].name} cannot act: not on the field`);
+  if (via === 'ult') {
+    if (ability.kind !== 'ult') throw new Error(`"${cmd.ability}" is not an ultimate`);
+    if (!ultReady(b, i)) throw new Error(`${b.defs[i].name} used an ultimate without enough energy`);
+    const cost = ability.energyCost ?? b.defs[i].maxEnergy;
+    if (b.st.units[i].energy < cost - 1e-9) throw new Error(`${b.defs[i].name} used "${cmd.ability}" without enough energy (${b.st.units[i].energy.toFixed(1)}/${cost})`);
+  } else if (ability.kind !== 'basic' && ability.kind !== 'skill' && !(b.defs[i].summon && ability.kind === 'fua')) {
+    throw new Error(`"${cmd.ability}" cannot be used as a turn action`);
+  }
+  if ((ability.sp ?? 0) < 0 && b.st.sp + ability.sp! < 0) throw new Error(`not enough skill points for "${cmd.ability}" (${b.st.sp})`);
+  for (const t of cmd.targets) if (!alive(b, t)) throw new Error(`target ${t} of "${cmd.ability}" is not on the field`);
+}
+
+/** The default targets of an ability when a caller gives none: enemies for attacks, self otherwise. */
+function defaultTargets(b: Battle, i: number, ability: Ability): number[] {
+  const enemies = foes(b, i);
+  if (ability.kind === 'ult' || ability.kind === 'basic' || ability.kind === 'skill' || ability.kind === 'fua') return enemies.length ? [enemies[0]] : [];
+  return [i];
+}
+
+/** Resolve a queued follow-up attack. Follow-ups are full abilities, just not turn actions. */
+function drainFua(b: Battle): void {
+  let guard = 0;
+  while (b.st.fuaQueue.length) {
+    if (++guard > 50) {
+      b.st.fuaQueue.length = 0;
+      break;
+    }
+    const job = b.st.fuaQueue.shift()!;
+    if (!alive(b, job.unit)) continue;
+    const ability = abilityOf(b, job.unit, job.ability);
+    perform(b, job.unit, ability, job.targets ?? defaultTargets(b, job.unit, ability), 'fua');
+  }
+}
+
+/** Execute one ability end to end: its effects, queued follow-ups, then skill points and energy. */
+function perform(b: Battle, i: number, ability: Ability, targets: number[], via: 'turn' | 'ult' | 'fua' | 'technique'): void {
+  const outer = { actor: b.trace.actor, enemiesHit: b.trace.enemiesHit };
+  b.trace.actor = i;
+  b.trace.enemiesHit = [];
+  const evKind = ability.kind as 'basic' | 'skill' | 'ult' | 'fua' | 'technique';
+  const evVia = via as 'turn' | 'ult' | 'fua' | 'technique';
+  emit(b, { type: 'abilityStart', unit: i, ability: ability.id, kind: evKind, via: evVia });
+
+  if (via === 'turn') emit(b, { type: 'beforeAction', unit: i });
+  if (ability.kind === 'ult') {
+    // The ultimate spends its energy cost before it resolves (default: the whole bar).
+    const cost = ability.energyCost ?? b.defs[i].maxEnergy;
+    b.st.units[i].energy = Math.max(0, b.st.units[i].energy - cost);
+    touch(b, i);
+    emit(b, { type: 'ult', unit: i, targets });
+  }
+  const label = ability.name ?? ability.id;
+  push(b, 'action', `${b.defs[i].name} 施放【${label}】${targets.length ? ` → ${targets.map((t) => b.defs[t].name).join('、')}` : ''}`, {
+    unit: i,
+    data: { ability: ability.id, kind: ability.kind, via, targets, av: b.st.totalAv, cycle: cycleOf(b) },
+  });
+
+  ability.use(b.ctx, i, targets);
+  drainFua(b);
+  if (ability.sp) changeSp(b, ability.sp, i);
+  const energy = typeof ability.energy === 'function' ? ability.energy(b.trace.enemiesHit.length) : (ability.energy ?? 0);
+  if (energy) gainEnergy(b, i, energy, label);
+  if (via === 'turn') {
+    // A turn action is always a basic attack or a skill; follow-ups and techniques take other paths.
+    emit(b, { type: 'afterAction', unit: i, kind: ability.kind === 'skill' ? 'skill' : 'basic' });
+    if (ability.kind === 'skill') emit(b, { type: 'skill', unit: i, targets });
+    drainFua(b);
+  }
+  resync(b);
+  emit(b, { type: 'abilityEnd', unit: i, ability: ability.id, kind: evKind, via: evVia });
+  b.trace.actor = outer.actor;
+  b.trace.enemiesHit = outer.enemiesHit;
+}
+
+/** Put the next enemy wave on the field when every deployed enemy is down. */
+function deployNextWave(b: Battle): boolean {
+  if (b.defs.some((def, i) => def.side === 'enemy' && alive(b, i))) return false;
+  const next = b.st.wave + 1;
+  let any = false;
+  for (let i = 0; i < b.defs.length; i++) {
+    const def = b.defs[i];
+    if (def.side !== 'enemy' || def.wave !== next) continue;
+    const u = b.st.units[i];
+    u.deployed = true;
+    u.alive = true;
+    u.hp = stats(b, i).HP ?? 0;
+    u.maxHp = u.hp;
+    u.spd = stats(b, i).SPD ?? 0;
+    u.av = u.spd > 0 ? b.rules.cycleAv / u.spd : Number.POSITIVE_INFINITY;
+    u.toughness = def.enemy?.maxToughness ?? 0;
+    any = true;
+  }
+  if (!any) return false;
+  b.st.wave = next;
+  push(b, 'wave', `第 ${next + 1} 波敵人登場`, { data: { wave: next } });
+  emit(b, { type: 'waveStart', wave: next });
+  return true;
+}
+
+/** Enemies still to come count as unfinished business; the battle is over when none is left. */
+function enemiesRemain(b: Battle): boolean {
+  for (let i = 0; i < b.defs.length; i++) if (b.defs[i].side === 'enemy' && alive(b, i)) return true;
+  for (let i = 0; i < b.defs.length; i++) if (b.defs[i].side === 'enemy' && !b.st.units[i].deployed) return true;
+  return false;
+}
+
+function alliesRemain(b: Battle): boolean {
+  // Summons are not counted: they stay on the field after their master falls.
+  for (let i = 0; i < b.defs.length; i++) if (b.defs[i].side === 'ally' && !b.defs[i].summon && alive(b, i)) return true;
+  return false;
+}
+
+/** Set the outcome when the battle has ended; returns true if it has. */
+function checkOutcome(b: Battle): boolean {
+  const st = b.st;
+  if (st.outcome) return true;
+  if (!alliesRemain(b)) return finish(b, 'lose', '我方全員倒下');
+  deployNextWave(b);
+  if (!enemiesRemain(b)) return finish(b, 'win', '敵方全員被擊敗');
+  if (st.steps >= b.options.maxSteps) return finish(b, 'limit', `達到步數上限 ${b.options.maxSteps}`);
+  if (st.totalAv >= b.options.maxAv) return finish(b, 'limit', `達到行動值上限 ${b.options.maxAv}`);
+  return false;
+}
+
+function finish(b: Battle, outcome: Outcome, reason: string): boolean {
+  b.st.outcome = outcome;
+  b.st.outcomeReason = reason;
+  b.st.phase = 'done';
+  push(b, 'info', `戰鬥結束：${reason}（${cycleOf(b)} 輪，AV ${b.st.totalAv.toFixed(1)}）`, { data: { outcome } });
+  return true;
+}
+
+/**
+ * Who acts next: the smallest action value; ties go to the earlier lineup position. Speeds are
+ * reconciled first, so a unit whose speed changed while waiting keeps its distance to act.
+ */
+function chooseNext(b: Battle): void {
+  resync(b);
+  let best = -1;
+  for (let i = 0; i < b.defs.length; i++) {
+    if (!alive(b, i)) continue;
+    if (best < 0) {
+      best = i;
+      continue;
+    }
+    const cand = b.st.units[i];
+    const cur = b.st.units[best];
+    if (cand.av < cur.av - TIE) best = i;
+    else if (Math.abs(cand.av - cur.av) <= TIE) {
+      // Ties go to a unit waiting for an extra turn (granted the immediate action), then lineup order.
+      if (cand.extraNext && !cur.extraNext) best = i;
+      else if (cand.extraNext === cur.extraNext && b.defs[i].order < b.defs[best].order) best = i;
+    }
+  }
+  b.st.next = best;
+}
+
+function startBattle(b: Battle): void {
+  const st = b.st;
+  st.sp = b.options.startSp;
+  for (let i = 0; i < b.defs.length; i++) {
+    const def = b.defs[i];
+    const u = st.units[i];
+    if (!u.deployed) continue;
+    const s = stats(b, i);
+    u.maxHp = s.HP ?? 0;
+    u.hp = u.maxHp;
+    u.spd = s.SPD ?? 0;
+    u.av = u.spd > 0 ? b.rules.cycleAv / u.spd : Number.POSITIVE_INFINITY;
+    u.energy = def.maxEnergy * b.options.startEnergyRatio;
+    u.toughness = def.enemy?.maxToughness ?? 0;
+  }
+  // Techniques resolve before anything counted as "the battle".
+  // Techniques resolve before anything counted as "the battle". Rules (from the game's technique text):
+  //  - every technique costs one technique point (max 5 by default);
+  //  - field-type techniques ("我方製造的領域效果最多存在 1 個"): only the last one cast (later party
+  //    order) stays active; overwritten ones are not cast and cost no point;
+  //  - attack-type techniques ("立即攻擊敵人，進入戰鬥後…"): only the initiator, the character who
+  //    actually attacks to start the battle, triggers theirs; others are not cast.
+  st.techniquePoints = Math.min(b.rules.techniquePointsMax, Math.max(0, Math.floor(b.options.techniquePoints)));
+  if (b.options.techniques) {
+    const holders: { i: number; type: 'attack' | 'field' | 'buff' }[] = [];
+    for (let i = 0; i < b.defs.length; i++) {
+      const def = b.defs[i];
+      if (def.side !== 'ally' || !def.technique || !def.kit.abilities.technique) continue;
+      holders.push({ i, type: def.techniqueType ?? 'buff' });
+    }
+    const active = new Set<number>();
+    const fields = holders.filter((h) => h.type === 'field');
+    for (const h of holders) if (h.type !== 'field' && h.type !== 'attack') active.add(h.i);
+    if (fields.length > 0) {
+      const keep = fields[fields.length - 1];
+      active.add(keep.i);
+      for (const f of fields.slice(0, -1)) {
+        push(b, 'info', `場地類秘技最多存在 1 個：${b.defs[keep.i].name} 的領域覆蓋了 ${b.defs[f.i].name} 的秘技（未施放）`, { unit: f.i });
+      }
+    }
+    const attacks = holders.filter((h) => h.type === 'attack');
+    if (attacks.length > 0) {
+      const chosen = attacks.find((h) => h.i === b.options.techniqueInitiator) ?? attacks[0];
+      active.add(chosen.i);
+      for (const h of attacks) {
+        if (h.i !== chosen.i) push(b, 'info', `攻擊開場類秘技僅先手觸發（先手：${b.defs[chosen.i].name}），${b.defs[h.i].name} 的秘技未施放`, { unit: h.i });
+      }
+    }
+    for (const h of holders) {
+      if (!active.has(h.i)) continue;
+      const i = h.i;
+      const ability = b.defs[i].kit.abilities.technique!;
+      if (st.techniquePoints <= 0) {
+        push(b, 'info', `秘技點不足，${b.defs[i].name} 的秘技未施放`, { unit: i });
+        continue;
+      }
+      st.techniquePoints -= 1;
+      perform(b, i, ability, defaultTargets(b, i, ability), 'technique');
+      st.techniquesCast.push(i);
+      push(b, 'info', `秘技點 −1（剩餘 ${st.techniquePoints}）`, { unit: i, data: { techniquePoints: st.techniquePoints } });
+    }
+  }
+  // Action values were set from the initial speeds above, so battle-start effects (e.g. action
+  // advance from a relic set) apply on top of them. Speeds changed by techniques or battle-start
+  // effects rescale the waiting unit's remaining action value.
+  if (b.options.battleStart) emit(b, { type: 'battleStart' });
+  resync(b);
+  checkOutcome(b);
+  chooseNext(b);
+  if (!st.outcome) st.phase = 'window';
+}
+
+/** Begin a unit's turn: recover from break, tick DoTs, fire turn-start effects. Returns whether it may act. */
+function beginTurn(b: Battle, i: number): boolean {
+  const st = b.st;
+  const u = st.units[i];
+  const def = b.defs[i];
+  st.current = i;
+  st.currentIsExtra = u.extraNext;
+  u.extraNext = false;
+  st.turnSeq++;
+  u.turns++;
+  if (def.enemy && u.broken) {
+    // Weakness break lasts until the enemy's turn comes round; toughness then refills.
+    // Modules may extend the break state from the recovery attempt (Ruan Mei's 殘梅綻).
+    let keptBroken = false;
+    for (let k = 0; k < b.mods.length; k++) {
+      const mods = b.mods[k];
+      for (let j = 0; j < mods.length; j++) {
+        if (mods[j].onBreakRecover?.(b.ctx, k, i)) keptBroken = true;
+      }
+    }
+    if (!keptBroken) {
+      u.broken = false;
+      u.toughness = def.enemy.maxToughness;
+    }
+  }
+  push(b, 'turn', `${def.name} 的回合${st.currentIsExtra ? '（額外回合）' : ''}`, { unit: i, data: { av: st.totalAv, cycle: cycleOf(b), extra: st.currentIsExtra } });
+
+  for (const status of [...u.statuses]) {
+    if (status.dot) {
+      if (!status.dot.noAutoTick) tickDot(b, i, status);
+    } else if (status.hot) tickHot(b, i, status);
+  }
+  if (!alive(b, i)) return false;
+  // DoT ticks at turn start may have queued follow-up attacks (e.g. Blade's talent charges); resolve them now.
+  drainFua(b);
+  if (!alive(b, i)) return false;
+  emit(b, { type: 'turnStart', unit: i, extra: st.currentIsExtra });
+  if (!alive(b, i)) return false;
+  if (blocked(b, i)) {
+    push(b, 'info', `${def.name} 無法行動`, { unit: i });
+    return false;
+  }
+  return true;
+}
+
+/** End a unit's turn: turn-end effects, status durations, then advance the action-value wheel. */
+function endTurn(b: Battle, i: number): void {
+  const st = b.st;
+  const u = st.units[i];
+
+  // Statuses granted by turn-end effects must last their full duration: they skip this tick.
+  st.ticking = true;
+  emit(b, { type: 'turnEnd', unit: i, extra: st.currentIsExtra });
+  st.ticking = false;
+
+  const kept: StatusInstance[] = [];
+  for (const status of u.statuses) {
+    if (status.remaining === undefined) kept.push(status); // permanent
+    else if (status.manualTurns) kept.push(status); // kit-owned duration (counts down elsewhere)
+    else if (status.remaining === 0) continue; // "until end of turn": it is the end of the turn
+    else if (status.skipTick) {
+      status.skipTick = false;
+      kept.push(status);
+    } else {
+      status.remaining -= 1;
+      if (status.remaining > 0) kept.push(status);
+    }
+  }
+  if (kept.length !== u.statuses.length) {
+    u.statuses = kept;
+    touch(b, i);
+  }
+
+  if (u.deployed && u.alive) {
+    // Everyone else keeps their distance to act; the actor starts a fresh action bar.
+    const elapsed = u.av;
+    for (let k = 0; k < st.units.length; k++) {
+      if (k !== i && st.units[k].deployed) st.units[k].av = Math.max(0, st.units[k].av - elapsed);
+    }
+    st.totalAv += elapsed;
+    resync(b);
+    const spd = stats(b, i).SPD ?? 0;
+    if (u.extraNext) {
+      u.av = 0; // the accumulated advance waits for the natural turn after this extra one
+    } else {
+      // nextAdvance may be negative (delays applied to the current actor); clamp to one full bar.
+      const advance = Math.min(1, Math.max(-1, u.nextAdvance));
+      u.av = spd > 0 ? (b.rules.cycleAv / spd) * (1 - advance) : Number.POSITIVE_INFINITY;
+      u.nextAdvance = 0;
+    }
+    // Off-field units (Moze's 離場) stay out of the action order until the kit brings them back.
+    if (isOffField(b, i)) u.av = Number.POSITIVE_INFINITY;
+  }
+  st.current = -1;
+  st.currentIsExtra = false;
+  checkOutcome(b);
+  chooseNext(b);
+  if (!st.outcome) st.phase = 'window';
+}
+
+/** Shared tail of a turn action: keep the turn alive (`keepTurn`), otherwise end it. */
+function finishTurnAction(b: Battle, i: number, ability: Ability): void {
+  const st = b.st;
+  if (ability.keepTurn && !st.outcome) {
+    checkOutcome(b);
+    if (!st.outcome) st.next = i;
+    return;
+  }
+  endTurn(b, i);
+}
+
+/**
+ * Run exactly one decision: an ultimate at a window, a unit's whole turn, or the continuation of
+ * a turn whose previous ability did not end it (`keepTurn`).
+ */
+export function advance(b: Battle, driver: Driver): StepResult {
+  const st = b.st;
+  if (st.phase === 'done') return { kind: 'done', outcome: st.outcome ?? 'limit', reason: st.outcomeReason };
+
+  // A turn is in progress because the unit used an ability with `keepTurn`: same unit acts again.
+  if (st.current >= 0) {
+    const i = st.current;
+    st.next = i;
+    // Ultimates may still be inserted between the kept actions.
+    const commands = driver.ults?.(b, i) ?? [];
+    if (commands.length) {
+      const cmd = commands[0];
+      assertCommand(b, cmd.unit, cmd, 'ult');
+      st.steps++;
+      perform(b, cmd.unit, abilityOf(b, cmd.unit, cmd.ability), cmd.targets, 'ult');
+      checkOutcome(b);
+      if (!st.outcome) st.next = i;
+      return { kind: 'ult', unit: cmd.unit, ability: cmd.ability, targets: cmd.targets };
+    }
+    st.steps++;
+    const cmd = driver.action(b, i);
+    assertCommand(b, i, cmd, 'turn');
+    const ability = abilityOf(b, i, cmd.ability);
+    perform(b, i, ability, cmd.targets, 'turn');
+    finishTurnAction(b, i, ability);
+    return { kind: 'action', unit: i, ability: cmd.ability, targets: cmd.targets };
+  }
+
+  // Anything may have changed between steps (a kit or a test touching state): re-pick who is next.
+  chooseNext(b);
+  // Ultimate window: the player may cut in before the next unit's turn begins.
+  const commands = driver.ults?.(b, st.next) ?? [];
+  if (commands.length) {
+    const cmd = commands[0];
+    assertCommand(b, cmd.unit, cmd, 'ult');
+    st.steps++;
+    perform(b, cmd.unit, abilityOf(b, cmd.unit, cmd.ability), cmd.targets, 'ult');
+    checkOutcome(b);
+    chooseNext(b);
+    return { kind: 'ult', unit: cmd.unit, ability: cmd.ability, targets: cmd.targets };
+  }
+
+  st.steps++;
+  const i = st.next;
+  if (beginTurn(b, i)) {
+    const cmd = driver.action(b, i);
+    assertCommand(b, i, cmd, 'turn');
+    const ability = abilityOf(b, i, cmd.ability);
+    perform(b, i, ability, cmd.targets, 'turn');
+    finishTurnAction(b, i, ability);
+    return { kind: 'action', unit: i, ability: cmd.ability, targets: cmd.targets };
+  }
+  const reason = !alive(b, i) ? '不在場上' : blocked(b, i) ? '被控制' : '無法行動';
+  endTurn(b, i);
+  return { kind: 'skip', unit: i, reason };
+}
+
+/** Run until the battle ends (or a limit is hit). Returns the final state. */
+export function run(b: Battle, driver: Driver): BattleState {
+  for (;;) {
+    const result = advance(b, driver);
+    if (result.kind === 'done') return b.st;
+  }
+}
+
+/** Every turn action the unit may take right now: its kit's own list, or basic / skill on the first enemy. */
+export function legalActions(b: Battle, i: number): ActionCommand[] {
+  const kit = b.defs[i].kit;
+  let options: ActionCommand[];
+  if (kit.options) {
+    options = kit.options(b.ctx, i);
+  } else {
+    const enemies = foes(b, i);
+    if (!enemies.length) return [];
+    options = [{ ability: 'basic', targets: [enemies[0]] }];
+    if (kit.abilities.skill) options.push({ ability: 'skill', targets: [enemies[0]] });
+  }
+  // Actions the unit can actually afford right now (skill points).
+  return options.filter((cmd) => {
+    const ability = kit.abilities[cmd.ability];
+    if (!ability) return false;
+    return !((ability.sp ?? 0) < 0 && b.st.sp + (ability.sp ?? 0) < 0);
+  });
+}
+
+/** Every ultimate that can be used right now, one command per ready unit. */
+export function legalUlts(b: Battle): UltCommand[] {
+  const out: UltCommand[] = [];
+  for (let i = 0; i < b.defs.length; i++) {
+    if (!ultReady(b, i)) continue;
+    const kit = b.defs[i].kit;
+    if (kit.ultOptions) {
+      out.push(...kit.ultOptions(b.ctx, i).map((cmd) => ({ ...cmd, unit: i })));
+    } else {
+      const targets = defaultTargets(b, i, kit.abilities.ult);
+      if (targets.length) out.push({ ability: 'ult', targets, unit: i });
+    }
+  }
+  return out;
+}
+
+export interface AutoPolicy {
+  /** `asap`: use each ultimate the moment it is ready. `never`: hold all ultimates. */
+  ults?: 'asap' | 'never';
+}
+
+/** A driver that plays each unit by its kit's own judgement. */
+export function autoDriver(policy: AutoPolicy = {}): Driver {
+  return {
+    ults: policy.ults === 'never' ? undefined : (b) => (b.st.phase === 'window' ? legalUlts(b) : []),
+    action: (b, i) => {
+      const own = b.defs[i].kit.decide?.(b.ctx, i);
+      if (own) return own;
+      const options = legalActions(b, i);
+      if (!options.length) throw new Error(`${b.defs[i].name} has no legal action`);
+      return options[options.length - 1];
+    },
+  };
+}
+
+export type { Ctx };

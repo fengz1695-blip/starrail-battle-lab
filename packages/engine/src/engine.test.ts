@@ -1,0 +1,437 @@
+import { describe, expect, it } from 'vitest';
+import {
+  advance,
+  autoDriver,
+  cloneBattle,
+  createBattle,
+  cycleOf,
+  DEFAULT_RULES,
+  getStats,
+  legalActions,
+  run,
+  type AbilityKind,
+  type Battle,
+  type Ctx,
+  type Driver,
+  type GameEvent,
+  type Kit,
+  type Module,
+  type Rules,
+  type UnitDef,
+} from '../src/index.ts';
+
+const near = (actual: number, expected: number): void => expect(actual).toBeCloseTo(expected, 9);
+
+/** A no-frills kit: one single-target Fire attack per ability kind, scaling on ATK. */
+function plainKit(multiplier = 1): Kit {
+  const make = (id: AbilityKind, energy: number, sp: number, toughness: number): Kit['abilities'][string] => ({
+    id,
+    kind: id,
+    name: id,
+    energy,
+    sp,
+    use: (ctx: Ctx, self: number, targets: number[]) => {
+      ctx.attack(self, targets, { element: 'Fire', kind: id, scaling: { ATK: multiplier }, toughness }, id);
+    },
+  });
+  return {
+    id: 'plain',
+    abilities: {
+      basic: make('basic', 20, 1, 30),
+      skill: make('skill', 30, -1, 30),
+      ult: make('ult', 5, 0, 60),
+    },
+  };
+}
+
+interface UnitSpec {
+  key: string;
+  side: 'ally' | 'enemy';
+  spd?: number;
+  atk?: number;
+  def?: number;
+  hp?: number;
+  energy?: number;
+  equipment?: UnitDef['equipment'];
+  kit?: Kit;
+  modules?: Module[];
+  enemy?: Partial<NonNullable<UnitDef['enemy']>>;
+  wave?: number;
+  order?: number;
+}
+
+function unit(spec: UnitSpec, index: number): UnitDef {
+  const side = spec.side;
+  const base = { HP: spec.hp ?? 8000, ATK: spec.atk ?? 1000, DEF: spec.def ?? 800, SPD: spec.spd ?? 100 };
+  return {
+    key: spec.key,
+    name: spec.key,
+    side,
+    order: spec.order ?? index,
+    element: 'Fire',
+    level: 80,
+    base,
+    trace: { CR: 0.05, CD: 0.5 }, // every character's intrinsic crit stats
+    equipment: spec.equipment ?? {},
+    maxEnergy: side === 'ally' ? (spec.energy ?? 120) : 0,
+    kit: spec.kit ?? plainKit(),
+    modules: spec.modules,
+    enemy: side === 'enemy' ? { maxToughness: 60, weaknesses: ['Fire'], ...spec.enemy } : undefined,
+    wave: spec.wave ?? 0,
+  };
+}
+
+type Options = Parameters<typeof createBattle>[1];
+
+/** One ally against one enemy. The battle is already underway when returned. */
+function duel(ally: Partial<UnitSpec> = {}, enemy: Partial<UnitSpec> = {}, rules: Partial<Rules> = {}, options: Options = {}): Battle {
+  return createBattle(
+    [unit({ key: 'ally', side: 'ally', ...ally }, 0), unit({ key: 'enemy', side: 'enemy', ...enemy }, 1)],
+    { log: false, techniques: false, ...options },
+    rules,
+  );
+}
+
+/** A driver that never ultimates and always uses the basic attack on the first living foe. */
+const basics: Driver = { action: (b, i) => legalActions(b, i)[0] };
+const holdUlt = autoDriver({ ults: 'never' });
+
+/** Records every event the engine emits to one unit's modules. */
+function recorder(): { module: Module; events: GameEvent[] } {
+  const events: GameEvent[] = [];
+  return { module: { id: 'recorder', on: (event) => void events.push(event) }, events };
+}
+
+describe('stats stacking', () => {
+  it('applies base × (1 + percent) + flat stats', () => {
+    const b = duel({ atk: 500, equipment: { ATK_F: 100, ATK_P: 0.25 } });
+    b.defs[0].trace = { ATK_P: 0.18 };
+    b.ctx.apply(0, { id: 'buff', name: 'buff', kind: 'buff', stats: { ATK_P: 0.4, ATK_C: 50 } });
+    near(getStats(b, 0).ATK!, 500 * 1.83 + 100 + 50);
+  });
+
+  it('scales speed by base × (1 + percent) + flat speed (boots and other flat SPD are not multiplied)', () => {
+    const b = duel({ spd: 101, equipment: { SPD_F: 25 } });
+    b.ctx.apply(0, { id: 'haste', name: 'haste', kind: 'buff', stats: { SPD_P: 0.25 } });
+    near(getStats(b, 0).SPD!, 101 * 1.25 + 25);
+  });
+
+  it('moves current HP with max HP and never below 1 while alive', () => {
+    const b = duel({ hp: 8000 });
+    b.st.units[0].hp = 100;
+    b.ctx.apply(0, { id: 'hp', name: 'hp', kind: 'buff', stats: { HP_P: 0.2 } });
+    near(b.st.units[0].maxHp, 9600);
+    near(b.st.units[0].hp, 1700);
+    b.ctx.removeStatus(0, 'hp');
+    b.st.units[0].hp = 100;
+    b.ctx.apply(0, { id: 'hp', name: 'hp', kind: 'buff', stats: { HP_P: -0.5 } });
+    expect(b.st.units[0].hp).toBe(1);
+  });
+});
+
+describe('damage formula', () => {
+  it('multiplies every zone in order', () => {
+    const b = duel({ atk: 1000 }, { def: 1150, enemy: { maxToughness: 1e6 } }, {}, { critMode: 'expectation' });
+    const bd = b.ctx.hit(0, 1, { element: 'Fire', kind: 'skill', scaling: { ATK: 1 } })[0].breakdown;
+    near(bd.base, 1000);
+    near(bd.critMulti, 1 + 0.05 * 0.5); // 5% crit rate, 50% crit damage, averaged
+    near(bd.defMulti, 100 / (115 + 100)); // enemy level 85 → DEF 1050; 1050 / 10 = 115
+    near(bd.resMulti, 1);
+    near(bd.universal, 0.9);
+    near(bd.damage, 1000 * 1.025 * (100 / 215) * 0.9);
+  });
+
+  it('caps crit rate at 100% when rolling and replays the same rolls for the same seed', () => {
+    const always = duel({ atk: 1000, equipment: { CR: 2 } }, { hp: 1e9, enemy: { maxToughness: 1e6 } }, {}, { critMode: 'roll' });
+    near(getStats(always, 0).CR!, 2.05);
+    expect(always.ctx.hit(0, 1, { element: 'Fire', kind: 'basic', scaling: { ATK: 1 } })[0].crit).toBe(true);
+
+    const roll = (seed: number): boolean[] => {
+      const b = duel({ atk: 1000 }, { hp: 1e12, enemy: { maxToughness: 1e6 } }, {}, { critMode: 'roll', seed });
+      return Array.from({ length: 200 }, () => b.ctx.hit(0, 1, { element: 'Fire', kind: 'basic', scaling: { ATK: 0.001 } })[0].crit);
+    };
+    const rolls = roll(7);
+    expect(rolls).toEqual(roll(7));
+    const crits = rolls.filter(Boolean).length;
+    expect(crits).toBeGreaterThan(0);
+    expect(crits).toBeLessThan(200);
+  });
+
+  it('does not crit, and skips the DMG boost zones, for additional and break damage', () => {
+    const b = duel({ atk: 1000, equipment: { CR: 1, CD: 1, DMG_P: 0.5, Fire_DMG: 0.224 } });
+    const add = b.ctx.hit(0, 1, { element: 'Fire', kind: 'additional', baseOverride: 100 })[0];
+    expect(add.crit).toBe(false);
+    near(add.breakdown.dmgBoost, 0.5); // all-type only
+    const brk = b.ctx.hit(0, 1, { element: 'Fire', kind: 'break', baseOverride: 100, boost: 'none' })[0];
+    expect(brk.crit).toBe(false);
+    near(brk.breakdown.dmgBoost, 0);
+  });
+
+  it('lets RES PEN push resistance below zero', () => {
+    const b = duel({ atk: 1000, equipment: { RES_PEN: 0.3, Fire_RES_PEN: 0.2 } }, { enemy: { res: { Fire: 0.2 }, maxToughness: 1e6 } });
+    const bd = b.ctx.hit(0, 1, { element: 'Fire', kind: 'basic', scaling: { ATK: 1 } })[0].breakdown;
+    near(bd.resPen, 0.5);
+    near(bd.resMulti, 1.3);
+  });
+});
+
+describe('action value', () => {
+  /** An enemy that neither dies nor gets broken, so only speed decides the turn order. */
+  const tough: Partial<UnitSpec> = { hp: 1e9, atk: 1, enemy: { maxToughness: 1e6 } };
+
+  it('orders turns by action value and carries the remainder', () => {
+    const b = duel({ spd: 125, hp: 1e9 }, tough);
+    const seen: string[] = [];
+    for (let n = 0; n < 4; n++) {
+      advance(b, holdUlt);
+      seen.push(`${b.defs[b.st.next].key}@${b.st.units[b.st.next].av}`);
+    }
+    // bars: ally 80, enemy 100 → after ally: enemy 20 · after enemy: ally 60 · after ally: enemy 40 · after enemy: ally 40
+    expect(seen).toEqual(['enemy@20', 'ally@60', 'enemy@40', 'ally@40']);
+    near(b.st.totalAv, 80 + 20 + 60 + 40);
+    expect(cycleOf(b)).toBe(1);
+  });
+
+  it('breaks ties by lineup position', () => {
+    const b = duel({ spd: 100, hp: 1e9 }, { ...tough, spd: 100 });
+    advance(b, holdUlt);
+    expect(b.st.next).toBe(1);
+  });
+
+  it('keeps a waiting unit\u0027s distance to act when its speed changes', () => {
+    const b = duel({ spd: 100, hp: 1e9 }, { ...tough, spd: 50 });
+    advance(b, basics); // ally: 100 AV elapsed, enemy had 100 AV left at speed 50
+    near(b.st.units[1].av, 100);
+    b.ctx.apply(1, { id: 'slow', name: 'slow', kind: 'debuff', stats: { SPD_P: -0.5 } });
+    advance(b, basics); // rescaled to 200 AV, so the ally (100) acts again: enemy left with 100
+    near(b.st.units[1].av, 100);
+    near(b.st.units[1].spd, 25);
+    advance(b, basics); // the tie goes to the ally again: the enemy is due
+    near(b.st.units[1].av, 0);
+    advance(b, basics); // the enemy's turn: 200 AV after the slow, as its slower bar required
+    near(b.st.totalAv, 100 + 200);
+    near(b.st.units[1].av, 10000 / 25); // and it starts a fresh, slower action bar
+  });
+
+  it('advances, delays and grants extra turns', () => {
+    const rec = recorder();
+    const b = duel({ modules: [rec.module] }, { spd: 50, enemy: { maxToughness: 1e6 } }); // unbreakable: a break would delay it
+    advance(b, basics); // ally turn: enemy now 100 AV away
+    b.ctx.delay(1, 0.25);
+    near(b.st.units[1].av, 150);
+    b.ctx.advance(1, 0.5);
+    near(b.st.units[1].av, 50);
+    b.ctx.extraTurn(0);
+    near(b.st.units[0].av, 0);
+    expect(advance(b, basics)).toMatchObject({ kind: 'action', unit: 0 });
+    expect(rec.events.filter((e) => e.type === 'turnStart').map((e) => (e as { extra: boolean }).extra)).toEqual([false, true]);
+    near(b.st.units[1].av, 50); // an extra turn moves nobody else
+  });
+});
+
+describe('resources', () => {
+  it('regenerates energy by ability, multiplied by the regen rate', () => {
+    const b = duel({ energy: 120, equipment: { ERR: 0.25 } });
+    advance(b, basics);
+    near(b.st.units[0].energy, 120 * 0.5 + 20 * 1.25);
+  });
+
+  it('spends and gains skill points within the cap', () => {
+    const b = duel();
+    expect(b.st.sp).toBe(3);
+    advance(b, holdUlt); // ally picks the skill
+    expect(b.st.sp).toBe(2);
+    advance(b, basics); // enemy basic
+    advance(b, basics); // ally basic
+    expect(b.st.sp).toBe(4);
+    b.st.sp = 5;
+    advance(b, basics);
+    expect(b.st.sp).toBe(5);
+  });
+
+  it('empties energy on ultimate, then grants the ultimate\u0027s own regeneration', () => {
+    const b = duel({ energy: 120 });
+    b.st.units[0].energy = 120;
+    expect(advance(b, autoDriver())).toMatchObject({ kind: 'ult', unit: 0 });
+    near(b.st.units[0].energy, DEFAULT_RULES.ultEnergy);
+  });
+
+  it('restores energy to a character hit by an enemy attack', () => {
+    const b = duel({ energy: 120 }, { spd: 200 }, {}, { startEnergyRatio: 0 });
+    advance(b, basics); // the faster enemy acts first
+    near(b.st.units[0].energy, DEFAULT_RULES.hitEnergy);
+  });
+});
+
+describe('statuses', () => {
+  it('counts a self-buff\u0027s turns from the turn it was cast in', () => {
+    const atkWhenAttacking: number[] = [];
+    const kit: Kit = {
+      id: 't',
+      createState: () => null,
+      abilities: {
+        ...plainKit().abilities,
+        basic: {
+          id: 'basic',
+          kind: 'basic',
+          energy: 20,
+          sp: 1,
+          use: (ctx, self, targets) => {
+            // Cast the 2-turn buff once, then only attack on later turns.
+            if (ctx.unit(self).mods[0] === null) {
+              ctx.unit(self).mods[0] = 1;
+              ctx.apply(self, { id: 'up', name: 'up', kind: 'buff', stats: { ATK_P: 0.5 }, turns: 2 });
+            }
+            atkWhenAttacking.push(ctx.stats(self).ATK!);
+            ctx.attack(self, targets, { element: 'Fire', kind: 'basic', scaling: { ATK: 0.001 } }, 'basic');
+          },
+        },
+      },
+    };
+    const b = duel({ kit });
+    advance(b, basics); // cast turn: 2 → 1 at turn end
+    expect(b.ctx.status(0, 'up')?.remaining).toBe(1);
+    advance(b, basics); // enemy
+    advance(b, basics); // second ally turn: still up, then 1 → 0 and gone
+    expect(b.ctx.status(0, 'up')).toBeUndefined();
+    expect(atkWhenAttacking).toHaveLength(2);
+    near(atkWhenAttacking[1], 1500);
+  });
+
+  it('expires "until end of turn" when the turn ends', () => {
+    const kit: Kit = {
+      id: 't',
+      abilities: {
+        ...plainKit().abilities,
+        basic: {
+          id: 'basic',
+          kind: 'basic',
+          energy: 20,
+          sp: 1,
+          use: (ctx, self, targets) => {
+            ctx.apply(self, { id: 'now', name: 'now', kind: 'buff', stats: { CR_BOOST: 1 }, turns: 'turnEnd' });
+            ctx.attack(self, targets, { element: 'Fire', kind: 'basic', scaling: { ATK: 0.001 } }, 'basic');
+          },
+        },
+      },
+    };
+    const b = duel({ kit });
+    advance(b, basics);
+    expect(b.ctx.status(0, 'now')).toBeUndefined();
+  });
+
+  it('stacks up to the cap and refreshes', () => {
+    const b = duel();
+    const spec = { id: 's', name: 's', kind: 'buff' as const, stats: { ATK_P: 0.1 }, turns: 2, maxStacks: 3 };
+    for (let n = 0; n < 4; n++) b.ctx.apply(0, spec);
+    expect(b.ctx.stacks(0, 's')).toBe(3);
+    expect(b.ctx.status(0, 's')?.remaining).toBe(2);
+    near(getStats(b, 0).ATK!, 1300);
+  });
+
+  it('skips the turn of a frozen unit while its DoT still ticks', () => {
+    const b = duel({ spd: 200, hp: 1e9 }, { spd: 150, hp: 1e9 });
+    b.ctx.apply(1, { id: 'dot', name: '灼燒', kind: 'dot', turns: 2, dot: { element: 'Fire', scaling: { ATK: 0.5 } } }, 0);
+    b.ctx.apply(1, { id: 'ice', name: '凍結', kind: 'control', control: 'frozen', turns: 1 }, 0);
+    advance(b, basics); // ally
+    const before = b.st.units[1].hp;
+    expect(advance(b, basics)).toMatchObject({ kind: 'skip', unit: 1 });
+    expect(b.st.units[1].hp).toBeLessThan(before);
+    expect(b.ctx.status(1, 'ice')).toBeUndefined();
+    expect(b.ctx.status(1, 'dot')?.remaining).toBe(1);
+  });
+});
+
+describe('toughness and weakness break', () => {
+  it('breaks on enough weakness toughness damage, delays the enemy and deals break damage', () => {
+    const b = duel({ atk: 600 }, { hp: 1e9, enemy: { maxToughness: 60 } }, {}, { log: true });
+    const first = b.ctx.hit(0, 1, { element: 'Fire', kind: 'basic', scaling: { ATK: 1 }, toughness: 30 })[0];
+    expect(first.broke).toBe(false);
+    near(b.st.units[1].toughness, 30);
+    const second = b.ctx.hit(0, 1, { element: 'Fire', kind: 'basic', scaling: { ATK: 1 }, toughness: 30 })[0];
+    expect(second.broke).toBe(true);
+    expect(b.st.units[1].broken).toBe(true);
+    near(b.st.units[1].toughness, 0);
+    near(b.st.units[1].av, 100 * 1.25);
+    const breakHits = b.st.log.filter((entry) => (entry.data as { name?: string } | undefined)?.name === '擊破傷害');
+    expect(breakHits).toHaveLength(1);
+    const bd = breakHits[0].data as { damage: number; universal: number; dmgBoost: number; crit: boolean };
+    expect(bd.crit).toBe(false);
+    near(bd.dmgBoost, 0);
+    near(bd.universal, DEFAULT_RULES.breakHitUniversal);
+    near(bd.damage, DEFAULT_RULES.breakBase(80) * (0.5 + 60 / 120) * (1000 / (800 + 1000)) * 0.9);
+  });
+
+  it('recovers at the start of the broken enemy\u0027s turn', () => {
+    const b = duel({ atk: 600 }, { hp: 1e9, enemy: { maxToughness: 30 } });
+    b.ctx.hit(0, 1, { element: 'Fire', kind: 'basic', scaling: { ATK: 0.001 }, toughness: 30 });
+    expect(b.st.units[1].broken).toBe(true);
+    advance(b, basics); // ally
+    advance(b, basics); // enemy: the break ends
+    expect(b.st.units[1].broken).toBe(false);
+    near(b.st.units[1].toughness, 30);
+  });
+
+  it('does NOT refill toughness at the start of an unbroken enemy\u0027s turn', () => {
+    const b = duel({ atk: 600 }, { hp: 1e9, enemy: { maxToughness: 30 } });
+    b.ctx.hit(0, 1, { element: 'Fire', kind: 'basic', scaling: { ATK: 0.001 }, toughness: 12 });
+    expect(b.st.units[1].broken).toBe(false);
+    near(b.st.units[1].toughness, 18);
+    // Skip the ally's turn so nothing else hits the enemy before its own turn starts.
+    b.st.units[0].av = 1e9;
+    b.st.units[1].av = 0;
+    advance(b, basics); // enemy takes its turn without being broken
+    expect(b.st.units[1].broken).toBe(false);
+    near(b.st.units[1].toughness, 18);
+  });
+
+  it('does not reduce toughness of an enemy that is not weak (non-weakness factor 0)', () => {
+    const b = duel({ atk: 600 }, { hp: 1e9, enemy: { weaknesses: ['Ice'], maxToughness: 60 } });
+    b.ctx.hit(0, 1, { element: 'Fire', kind: 'basic', scaling: { ATK: 0.001 }, toughness: 30 });
+    near(b.st.units[1].toughness, 60 - 30 * DEFAULT_RULES.nonWeaknessToughnessFactor);
+  });
+});
+
+describe('cloning, determinism, search hooks', () => {
+  it('produces independent clones that share definitions', () => {
+    const b = duel();
+    const c = cloneBattle(b);
+    expect(c.defs).toBe(b.defs);
+    expect(c.st).not.toBe(b.st);
+    advance(b, basics);
+    expect(c.st.steps).toBe(0);
+    expect(b.st.steps).toBe(1);
+  });
+
+  it('is bit-identical for the same seed and decisions', () => {
+    const play = (): string[] => {
+      const b = duel({ hp: 1e9 }, { hp: 1e9 }, {}, { critMode: 'roll', seed: 42 });
+      const out: string[] = [];
+      for (let n = 0; n < 60; n++) {
+        const r = advance(b, autoDriver());
+        out.push(`${r.kind}:${r.kind === 'done' ? r.outcome : r.unit}`);
+      }
+      return out;
+    };
+    expect(play()).toEqual(play());
+  });
+
+  it('lists legal actions', () => {
+    const b = duel();
+    advance(b, holdUlt);
+    expect(legalActions(b, 1).map((a) => a.ability)).toEqual(['basic', 'skill']);
+    b.st.sp = 0;
+    expect(legalActions(b, 1).map((a) => a.ability)).toEqual(['basic']);
+  });
+
+  it('deploys the next wave only once the field is cleared', () => {
+    const waves = createBattle(
+      [unit({ key: 'ally', side: 'ally', hp: 1e9 }, 0), unit({ key: 'e1', side: 'enemy', hp: 1, wave: 0 }, 1), unit({ key: 'e2', side: 'enemy', hp: 5, wave: 1 }, 2)],
+      { log: false, techniques: false },
+    );
+    expect(waves.st.units[2].deployed).toBe(false);
+    run(waves, basics);
+    expect(waves.st.outcome).toBe('win');
+    expect(waves.st.wave).toBe(1);
+  });
+});

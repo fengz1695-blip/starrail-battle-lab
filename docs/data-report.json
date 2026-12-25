@@ -1,0 +1,128 @@
+{
+  "generatedAt": "2026-12-25T05:22:15.301Z",
+  "integrity": {
+    "mar7th": {
+      "ok": 48,
+      "bad": 0,
+      "missing": 0,
+      "files": 48
+    },
+    "miyoushe": {
+      "ok": 577,
+      "bad": 0,
+      "missing": 0,
+      "files": 577
+    },
+    "biligame": {
+      "ok": 684,
+      "bad": 0,
+      "missing": 0,
+      "files": 684
+    },
+    "nanoka": {
+      "ok": 10,
+      "bad": 0,
+      "missing": 0,
+      "files": 10
+    },
+    "hsrtrend": {
+      "ok": 103,
+      "bad": 0,
+      "missing": 0,
+      "files": 103
+    }
+  },
+  "coverage": {
+    "characters": 111,
+    "charactersWithSkillEnergy": 95,
+    "charactersWithEidolons6": 101,
+    "charactersWithExtraEidolon": [
+      "景元(1204)：奇緣星魂「万钧入盏，风静灯明」",
+      "丹恆•飲月(1213)：奇緣星魂「沧溟间，月落潮平」",
+      "黃泉(1308)：奇緣星魂「虚隙一顾…枯骨眠霜」"
+    ],
+    "lightCones": 174,
+    "lightConesWithPassive": 172,
+    "relicSets": 64,
+    "enemies": 2791,
+    "enemyWikiTitles": 245,
+    "enemiesWithWikiEntry": 2251
+  },
+  "crossChecks": {
+    "skillMultiplierLevel1": {
+      "compared": 288,
+      "matched": 234,
+      "rate": 0.8125,
+      "mismatches": [
+        "1006 skill: 米遊社 75% vs StarRailRes 98.0%",
+        "1006 ult: 米遊社 85% vs StarRailRes 228.0%",
+        "1207 skill: 米遊社 40% vs StarRailRes 200.0%",
+        "1205 skill: 米遊社 12% vs StarRailRes 30.0%",
+        "1111 ult: 米遊社 12% vs StarRailRes 198.0%",
+        "1110 ult: 米遊社 9% vs StarRailRes 100.0%",
+        "1208 basic: 米遊社 55% vs StarRailRes 25.0%",
+        "1208 skill: 米遊社 3% vs StarRailRes 65.0%",
+        "1112 skill: 米遊社 25% vs StarRailRes 75.0%",
+        "1215 ult: 米遊社 15% vs StarRailRes 36.0%",
+        "1307 ult: 米遊社 15% vs StarRailRes 72.0%",
+        "1312 ult: 米遊社 36% vs StarRailRes 300.0%",
+        "1306 ult: 米遊社 6% vs StarRailRes 200.0%",
+        "1308 ult: 米遊社 223% vs StarRailRes 14.4%",
+        "1304 ult: 米遊社 162% vs StarRailRes 700.0%"
+      ]
+    },
+    "enemyToughness": {
+      "compared": 222,
+      "matched": 206,
+      "rate": 0.9279279279279279,
+      "mismatches": [
+        "无望冽风的幻灭者: wiki=114190, config=100",
+        "无望冽风的幻灭者•虚妄之母: wiki=162270, config=100",
+        "云骑骁卫•彦卿（完整）: wiki=160, config=120",
+        "金人司阍（错误）: wiki=120, config=100",
+        "雷奔云谲的恶狼主: wiki=340, config=380",
+        "惊梦剧团的十七分熟（错误）: wiki=160, config=240",
+        "惊梦剧团的甜猿泰山（错误）: wiki=100, config=120",
+        "心蕉如火的猴把戏: wiki=17, config=130",
+        "旧梦的回声: wiki=23, config=30",
+        "芒寒色正的银骑士: wiki=140270, config=270",
+        "「星核猎手」萨姆（完整）: wiki=200, config=240",
+        "示死祸源：深魇蝗灾（完整）: wiki=600, config=200",
+        "兵戈扰攘的常胜军: wiki=240, config=480",
+        "共愿帮二当家，恶水: wiki=480, config=160",
+        "摇滚狂徒（错误）: wiki=450, config=150"
+      ]
+    },
+    "enemyWeaknesses": {
+      "compared": 2183,
+      "matched": 1612,
+      "rate": 0.7384333486028402,
+      "mismatches": [
+        "冰锋(1002011): config=Fire,Lightning wiki=Fire,Quantum",
+        "无尽寒冬之槊(1002014): config=Fire,Quantum wiki=Fire,Lightning",
+        "冰锋(1002015): config=Fire,Lightning wiki=Fire,Quantum",
+        "无尽寒冬之槊(1002018): config=Fire,Quantum wiki=Fire,Lightning",
+        "无尽寒冬之槊(1002060): config=Quantum wiki=Fire,Lightning",
+        "无尽寒冬之槊(1002062): config=Fire,Quantum wiki=Fire,Lightning",
+        "无尽寒冬之槊(1002063): config=Fire,Quantum wiki=Fire,Lightning",
+        "杰帕德(1004026): config=Imaginary,Lightning,Quantum wiki=Imaginary,Lightning,Physical",
+        "史瓦罗(1014014): config=Fire,Imaginary,Lightning,Wind wiki=Fire,Lightning,Wind",
+        "史瓦罗(1014015): config=Fire,Imaginary,Lightning,Wind wiki=Fire,Lightning,Wind",
+        "云骑骁卫•彦卿(2004025): config=Fire,Imaginary,Lightning,Wind wiki=Imaginary,Lightning,Wind",
+        "玄爪狼卒(2032011): config=Fire,Imaginary,Quantum,Wind wiki=Fire,Imaginary",
+        "蚀月狼卒(2032022): config=Imaginary,Physical,Quantum,Wind wiki=Physical,Wind",
+        "喰云之首(2032042): config=Fire,Physical,Quantum,Wind wiki=Fire,Quantum,Wind",
+        "裂维之爪(2032052): config=Fire,Lightning,Physical,Wind wiki=Fire,Wind"
+      ]
+    }
+  },
+  "gaps": [],
+  "knownValues": {
+    "Seele Lv80 base ATK (fribbels)": 640.332,
+    "Seele skill Lv10 multiplier (StarRailRes)": 2.2,
+    "Seele skill energy (official wiki tag)": 30,
+    "Seele skill toughness tag": 20,
+    "Enemy 501211002 Lv85 growth5 HP (compute: 372×1.5×188.263594×5)": 525255,
+    "In the Night S1 CR parameter": 0.18
+  }
+}

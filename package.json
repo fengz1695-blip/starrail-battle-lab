@@ -1,0 +1,41 @@
+{
+  "name": "starrail-battle-lab",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Honkai: Star Rail combat simulator: data pipeline, deterministic battle engine, rotation optimizer and web UI",
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "dev": "vite --config apps/web/vite.config.ts",
+    "build": "vite build --config apps/web/vite.config.ts",
+    "crawl:mar7th": "node tools/crawl/mar7th.ts",
+    "crawl:biligame": "node tools/crawl/biligame.ts",
+    "build:data": "node tools/build-data/index.ts",
+    "validate:data": "node tools/validate/data.ts",
+    "crawl:miyoushe": "node tools/crawl/miyoushe.ts",
+    "crawl:nanoka": "node tools/crawl/nanoka.ts",
+    "crawl:all": "npm run -s crawl:mar7th && npm run -s crawl:miyoushe && npm run -s crawl:biligame && npm run -s crawl:nanoka && npm run -s crawl:scenarios",
+    "crawl:scenarios": "node tools/crawl/scenarios.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.0",
+    "vite": "^7.0.0",
+    "vitest": "^3.2.0",
+    "@vitejs/plugin-react": "^5.0.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0"
+  },
+  "dependencies": {
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  }
+}

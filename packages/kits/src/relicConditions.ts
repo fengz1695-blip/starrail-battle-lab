@@ -1,0 +1,361 @@
+/**
+ * Conditional / threshold planar relic set effects (the bits that only switch on when a stat
+ * reaches a threshold, or when a battle condition holds). Stat-only parts of every set are
+ * applied by `relicStats`; unconditional behaviour modules live in `equipment.ts`.
+ *
+ * All values are taken from the official descriptions (StarRailRes `relic_sets.json`).
+ */
+import type { Ctx, Module, Stats } from '../../engine/src/index.ts';
+import { getCharacter, relicSetCounts, type RelicLoadout } from '../../data/src/index.ts';
+
+function has2Planar(loadout: RelicLoadout, setId: string): boolean {
+  return (relicSetCounts(loadout).planar[setId] ?? 0) >= 2;
+}
+
+function hasOwnSummon(ctx: Ctx, self: number): boolean {
+  for (let i = 0; i < ctx.count(); i++) {
+    const def = ctx.def(i);
+    if (def.summon && def.master === self) return true;
+  }
+  return false;
+}
+
+function samePathTeammates(ctx: Ctx, self: number): number {
+  const mine = getCharacter(ctx.def(self).key.split(':')[0])?.path;
+  if (!mine) return 0;
+  let n = 0;
+  for (const a of ctx.alliesOf(self)) {
+    if (a === self) continue;
+    if (getCharacter(ctx.def(a).key.split(':')[0])?.path === mine) n++;
+  }
+  return n;
+}
+
+/** Set or refresh a self-buff status whose stats are recomputed from current thresholds. */
+function syncSelfStatus(ctx: Ctx, self: number, id: string, name: string, stats: Stats): void {
+  const existing = ctx.status(self, id);
+  const any = Object.values(stats).some((v) => (v ?? 0) !== 0);
+  if (!any) {
+    if (existing) ctx.removeStatus(self, id);
+    return;
+  }
+  if (existing) {
+    existing.stats = stats;
+    ctx.touch(self);
+  } else {
+    ctx.apply(self, { id, name, kind: 'buff', stats }, self);
+  }
+}
+
+function applyToAlliesOnce(ctx: Ctx, source: number, id: string, name: string, stats: Stats, onlyIfAbsent = true): void {
+  for (const a of ctx.alliesOf(source)) {
+    if (onlyIfAbsent && ctx.status(a, id)) continue;
+    ctx.apply(a, { id, name, kind: 'buff', stats }, source);
+  }
+}
+
+/** Behaviour modules for the conditional planar sets (303–330). */
+export function planarConditionalModules(loadout: RelicLoadout): Module[] {
+  const mods: Module[] = [];
+  const add = (setId: string, module: Module) => {
+    if (has2Planar(loadout, setId)) mods.push(module);
+  };
+
+  // 303 Pan-Galactic Commercial Enterprise: the data gives EHR +10%; ATK +25% of current EHR, capped at +25%.
+  add('303', {
+    id: 'set:303:2',
+    name: '泛銀河商業公司 2件套',
+    on: (event, ctx, self) => {
+      if (event.type !== 'battleStart' && event.type !== 'turnStart') return;
+      const ehr = ctx.stats(self).EHR ?? 0;
+      syncSelfStatus(ctx, self, 'set:303:atk', '泛銀河商業公司', { ATK_P: Math.min(0.25, ehr * 0.25) });
+    },
+  });
+
+  // 304 Belobog of the Architects: EHR ≥ 50% → DEF +15%.
+  add('304', {
+    id: 'set:304:2',
+    name: '築城者的貝洛伯格 2件套',
+    on: (event, ctx, self) => {
+      if (event.type !== 'battleStart' && event.type !== 'turnStart') return;
+      syncSelfStatus(ctx, self, 'set:304:def', '築城者的貝洛伯格', { DEF_P: (ctx.stats(self).EHR ?? 0) >= 0.5 ? 0.15 : 0 });
+    },
+  });
+
+  // 305 Firmament Frontline: CRIT DMG ≥ 120% → CR +60% from battle start until after the first attack.
+  add('305', {
+    id: 'set:305:2',
+    name: '星體差分機 2件套',
+    on: (event, ctx, self) => {
+      if (event.type === 'battleStart') {
+        if ((ctx.stats(self).CD ?? 0) >= 1.2) ctx.apply(self, { id: 'set:305:cr', name: '星體差分機', kind: 'buff', stats: { CR: 0.6 } }, self);
+      }
+      if (event.type === 'afterAttack' && event.unit === self) ctx.removeStatus(self, 'set:305:cr');
+    },
+  });
+
+  // 307 Talia: Kingdom of Banditry: SPD ≥ 145 → Break Effect +20%.
+  add('307', {
+    id: 'set:307:2',
+    name: '盜賊公國塔利亞 2件套',
+    on: (event, ctx, self) => {
+      if (event.type !== 'battleStart' && event.type !== 'turnStart') return;
+      syncSelfStatus(ctx, self, 'set:307:be', '盜賊公國塔利亞', { BE: (ctx.stats(self).SPD ?? 0) >= 145 ? 0.2 : 0 });
+    },
+  });
+
+  // 309 Rutilant Arena: CR ≥ 70% → Basic ATK and Skill DMG +20%.
+  add('309', {
+    id: 'set:309:2',
+    name: '繁星競技場 2件套',
+    modifyHit: (ctx, self, m, _target, hit) => {
+      if ((hit.kind === 'basic' || hit.kind === 'skill') && (ctx.stats(self).CR ?? 0) >= 0.7) m.dmgBoost += 0.2;
+    },
+  });
+
+  // 311 Glamoth: SPD ≥ 135 / 160 → DMG +12% / +18%.
+  add('311', {
+    id: 'set:311:2',
+    name: '蒼穹戰線格拉默 2件套',
+    modifyHit: (ctx, self, m) => {
+      const spd = ctx.stats(self).SPD ?? 0;
+      if (spd >= 160) m.dmgBoost += 0.18;
+      else if (spd >= 135) m.dmgBoost += 0.12;
+    },
+  });
+
+  // 313 Izumo: CR +4% comes from data; when an enemy is defeated, CRIT DMG +4% per stack (max 10).
+  add('313', {
+    id: 'set:313:2',
+    name: '無主荒星茨岡尼亞 2件套',
+    on: (event, ctx, self) => {
+      if (event.type === 'unitDown' && ctx.isEnemy(event.unit)) {
+        ctx.apply(self, { id: 'set:313:cd', name: '茨岡尼亞', kind: 'buff', stats: { CD: 0.04 }, maxStacks: 10 }, self);
+      }
+    },
+  });
+
+  // 314 Izumo & High Elder: at battle start, if a same-path teammate exists → CR +12%.
+  add('314', {
+    id: 'set:314:2',
+    name: '出雲顯世與高天神國 2件套',
+    on: (event, ctx, self) => {
+      if (event.type === 'battleStart' && samePathTeammates(ctx, self) >= 1) {
+        ctx.apply(self, { id: 'set:314:cr', name: '出雲顯世', kind: 'buff', stats: { CR: 0.12 } }, self);
+      }
+    },
+  });
+
+  // 315 Duran: FUA stacks 功勳 (max 5): +5% FUA DMG per stack; at 5 stacks also CRIT DMG +25%.
+  add('315', {
+    id: 'set:315:2',
+    name: '奔狼的都藍王朝 2件套',
+    modifyHit: (ctx, self, m, _target, hit) => {
+      if (hit.kind !== 'fua') return;
+      m.dmgBoost += 0.05 * (ctx.status(self, 'set:315:stack')?.stacks ?? 0);
+    },
+    on: (event, ctx, self) => {
+      if (event.type === 'afterAttack' && event.kind === 'fua' && event.unit === self) {
+        const inst = ctx.apply(self, { id: 'set:315:stack', name: '功勳', kind: 'buff', maxStacks: 5 }, self);
+        if (inst.stacks >= 5 && !ctx.status(self, 'set:315:cd')) ctx.apply(self, { id: 'set:315:cd', name: '都藍王朝', kind: 'buff', stats: { CD: 0.25 } }, self);
+      }
+    },
+  });
+
+  // 316 Arclight: hitting a Fire-weak enemy → Break Effect +40% for 1 turn.
+  add('316', {
+    id: 'set:316:2',
+    name: '劫火蓮燈鑄煉宮 2件套',
+    on: (event, ctx, self) => {
+      if (event.type !== 'afterAttack' || event.unit !== self) return;
+      const fireWeak = event.targets.some((t) => ctx.alive(t) && ctx.isEnemy(t) && (ctx.def(t).enemy?.weaknesses.includes('Fire') ?? false));
+      if (fireWeak) ctx.apply(self, { id: 'set:316:be', name: '劫火蓮燈', kind: 'buff', stats: { BE: 0.4 }, turns: 1 }, self);
+    },
+  });
+
+  // 317 Lushaka: if the wearer is not in position 1, position 1 ally ATK +12%.
+  add('317', {
+    id: 'set:317:2',
+    name: '沉陸海域露莎卡 2件套',
+    on: (event, ctx, self) => {
+      if (event.type !== 'battleStart') return;
+      const allies = ctx.alliesOf(self);
+      const first = allies[0];
+      if (first !== undefined && first !== self && !ctx.status(first, 'set:317:atk')) {
+        ctx.apply(first, { id: 'set:317:atk', name: '露莎卡', kind: 'buff', stats: { ATK_P: 0.12 } }, self);
+      }
+    },
+  });
+
+  // 318 BananAmusement Park: CRIT DMG +16% from data; if the wearer has a summon on the field → CRIT DMG +32%.
+  add('318', {
+    id: 'set:318:2',
+    name: '奇想蕉樂園 2件套',
+    on: (event, ctx, self) => {
+      if (event.type !== 'battleStart' && event.type !== 'turnStart') return;
+      syncSelfStatus(ctx, self, 'set:318:cd', '奇想蕉樂園', { CD: hasOwnSummon(ctx, self) ? 0.32 : 0 });
+    },
+  });
+
+  // 319 Bone Collection: HP (Max HP in battle) ≥ 5000 → CRIT DMG +28%.
+  add('319', {
+    id: 'set:319:2',
+    name: '謐寧拾骨地 2件套',
+    on: (event, ctx, self) => {
+      if (event.type !== 'battleStart' && event.type !== 'turnStart') return;
+      syncSelfStatus(ctx, self, 'set:319:cd', '謐寧拾骨地', { CD: (ctx.stats(self).HP ?? 0) >= 5000 ? 0.28 : 0 });
+    },
+  });
+
+  // 320 Giant Tree of Rapt Brooding: SPD ≥ 135 / 180 → Outgoing Healing +12% / +20%.
+  add('320', {
+    id: 'set:320:2',
+    name: '淵思寂慮的巨樹 2件套',
+    on: (event, ctx, self) => {
+      if (event.type !== 'battleStart' && event.type !== 'turnStart') return;
+      const spd = ctx.stats(self).SPD ?? 0;
+      syncSelfStatus(ctx, self, 'set:320:ohb', '巨樹', { OHB: spd >= 180 ? 0.2 : spd >= 135 ? 0.12 : 0 });
+    },
+  });
+
+  // 321 Lush Dreamland: ally count ≠ 4 → DMG +9% (fewer) / +12% (more) per difference, max 4 / 3 stacks.
+  add('321', {
+    id: 'set:321:2',
+    name: '妖精織夢的樂園 2件套',
+    modifyHit: (ctx, self, m) => {
+      const n = ctx.alliesOf(self).length;
+      if (n < 4) m.dmgBoost += 0.09 * Math.min(4, 4 - n);
+      else if (n > 4) m.dmgBoost += 0.12 * Math.min(3, n - 4);
+    },
+  });
+
+  // 322 Sacredos: ATK ≥ 2400 / 3600 → DoT DMG +12% / +24%.
+  add('322', {
+    id: 'set:322:2',
+    name: '沉歡醉飲的海隅 2件套',
+    modifyHit: (ctx, self, m, _target, hit) => {
+      if (hit.kind !== 'dot') return;
+      const atk = ctx.stats(self).ATK ?? 0;
+      if (atk >= 3600) m.dmgBoost += 0.24;
+      else if (atk >= 2400) m.dmgBoost += 0.12;
+    },
+  });
+
+  // 323 Amphoreus: with the wearer's memosprite on the field, all allies' SPD +8% (non-stackable).
+  add('323', {
+    id: 'set:323:2',
+    name: '永恆之地翁法羅斯 2件套',
+    on: (event, ctx, self) => {
+      if (event.type === 'battleStart' && hasOwnSummon(ctx, self)) applyToAlliesOnce(ctx, self, 'set:323:spd', '翁法羅斯', { SPD_P: 0.08 });
+    },
+  });
+
+  // 326 Sigonia: after FUA → ATK +24% for 2 turns; when an enemy is defeated → all allies CRIT DMG +12% for the battle (non-stackable).
+  add('326', {
+    id: 'set:326:2',
+    name: '千星薈萃之城 2件套',
+    on: (event, ctx, self) => {
+      if (event.type === 'afterAttack' && event.kind === 'fua' && event.unit === self) {
+        ctx.apply(self, { id: 'set:326:atk', name: '千星之城', kind: 'buff', stats: { ATK_P: 0.24 }, turns: 2 }, self);
+      }
+      if (event.type === 'unitDown' && ctx.isEnemy(event.unit)) applyToAlliesOnce(ctx, self, 'set:326:cd', '千星之城·全隊', { CD: 0.12 });
+    },
+  });
+
+  // 328 World-Cleansing: at battle start, if Max Energy ≥ 200 → DMG +0.2% per point above 200, max +32%.
+  add('328', {
+    id: 'set:328:2',
+    name: '寰宇生研院 2件套',
+    modifyHit: (ctx, self, m) => {
+      const extra = (ctx.def(self).maxEnergy ?? 0) - 200;
+      if (extra > 0) m.dmgBoost += Math.min(0.32, extra * 0.002);
+    },
+  });
+
+  // 330 Arcadia: SPD > 145 → at battle start all allies' Break Effect +18% (non-stackable).
+  add('330', {
+    id: 'set:330:2',
+    name: '亞空異容所 2件套',
+    on: (event, ctx, self) => {
+      if (event.type === 'battleStart' && (ctx.stats(self).SPD ?? 0) > 145) applyToAlliesOnce(ctx, self, 'set:330:be', '亞空異容所', { BE: 0.18 });
+    },
+  });
+
+  return mods;
+}
+
+// ---------------------------------------------------------------------------------------------
+// threshold report for the configuration UI
+// ---------------------------------------------------------------------------------------------
+export interface ThresholdCheck {
+  setId: string;
+  setName: string;
+  /** Short description of the condition and its effect. */
+  label: string;
+  /** null = event-driven trigger (cannot be decided from the panel). */
+  met: boolean | null;
+  detail: string;
+}
+
+export interface ThresholdInfo {
+  allyCount: number;
+  samePathAllies: number;
+  hasSummon: boolean;
+  position: number;
+  maxEnergy: number;
+}
+
+const pct = (v: number): string => `${(v * 100).toFixed(1)}%`;
+
+/** Evaluate the implemented threshold sets for one character's planar slots against its panel stats. */
+export function relicThresholdChecks(loadout: RelicLoadout, stats: Stats, info: ThresholdInfo): ThresholdCheck[] {
+  const out: ThresholdCheck[] = [];
+  const check = (setId: string, label: string, met: boolean, detail: string) => {
+    out.push({ setId, setName: SET_NAME[setId] ?? setId, label, met, detail });
+  };
+  const trigger = (setId: string, label: string, detail: string) => out.push({ setId, setName: SET_NAME[setId] ?? setId, label, met: null, detail });
+  const spd = stats.SPD ?? 0;
+  const cr = stats.CR ?? 0;
+  const cd = stats.CD ?? 0;
+  const ehr = stats.EHR ?? 0;
+  const res = stats.RES ?? 0;
+  const hp = stats.HP ?? 0;
+  const atk = stats.ATK ?? 0;
+  if (has2Planar(loadout, '301')) check('301', '速度 ≥ 120 → 攻擊 +12%', spd >= 120, `速度 ${spd.toFixed(1)}`);
+  if (has2Planar(loadout, '302')) check('302', '速度 ≥ 120 → 全隊攻擊 +8%', spd >= 120, `速度 ${spd.toFixed(1)}`);
+  if (has2Planar(loadout, '303')) check('303', '攻擊 +(效果命中 × 25%)，上限 25%', true, `效果命中 ${pct(ehr)} → 攻擊 +${pct(Math.min(0.25, ehr * 0.25))}`);
+  if (has2Planar(loadout, '304')) check('304', '效果命中 ≥ 50% → 防禦 +15%', ehr >= 0.5, `效果命中 ${pct(ehr)}`);
+  if (has2Planar(loadout, '305')) check('305', '暴傷 ≥ 120% → 開場暴擊 +60%（首次攻擊後結束）', cd >= 1.2, `暴傷 ${pct(cd)}`);
+  if (has2Planar(loadout, '306')) check('306', '暴擊率 ≥ 50% → 終結技／追加 +15%', cr >= 0.5, `暴擊率 ${pct(cr)}`);
+  if (has2Planar(loadout, '307')) check('307', '速度 ≥ 145 → 擊破特攻 +20%', spd >= 145, `速度 ${spd.toFixed(1)}`);
+  if (has2Planar(loadout, '308')) check('308', '速度 ≥ 120 → 開場行動提前 40%', spd >= 120, `速度 ${spd.toFixed(1)}`);
+  if (has2Planar(loadout, '309')) check('309', '暴擊率 ≥ 70% → 普攻／戰技 +20%', cr >= 0.7, `暴擊率 ${pct(cr)}`);
+  if (has2Planar(loadout, '310')) check('310', '效果抵抗 ≥ 30% → 全隊暴傷 +10%', res >= 0.3, `效果抵抗 ${pct(res)}`);
+  if (has2Planar(loadout, '311')) check('311', '速度 ≥ 135／160 → 增傷 +12%／+18%', spd >= 135, `速度 ${spd.toFixed(1)}（${spd >= 160 ? '+18%' : spd >= 135 ? '+12%' : '未達標'}）`);
+  if (has2Planar(loadout, '313')) trigger('313', '敵人被消滅 → 暴傷 +4%（最多 10 層）', '戰鬥中觸發');
+  if (has2Planar(loadout, '314')) check('314', '存在同命途隊友 → 開場暴擊 +12%', info.samePathAllies >= 1, `同命途隊友 ${info.samePathAllies} 位`);
+  if (has2Planar(loadout, '315')) trigger('315', '追加攻擊疊【功勳】（最多 5 層）→ 追加 +5%／層，疊滿暴傷 +25%', '戰鬥中觸發');
+  if (has2Planar(loadout, '316')) trigger('316', '命中火弱點敵人 → 擊破特攻 +40% 1 回合', '戰鬥中觸發');
+  if (has2Planar(loadout, '317')) check('317', '非編隊第 1 位 → 第 1 位隊友攻擊 +12%', info.position > 0, info.position > 0 ? '站位符合' : '目前是第 1 位，不生效');
+  if (has2Planar(loadout, '318')) check('318', '場上有自己的召喚物 → 暴傷 +32%', info.hasSummon, info.hasSummon ? '有召喚物' : '無召喚物');
+  if (has2Planar(loadout, '319')) check('319', '生命上限 ≥ 5000 → 暴傷 +28%', hp >= 5000, `生命 ${hp.toFixed(0)}`);
+  if (has2Planar(loadout, '320')) check('320', '速度 ≥ 135／180 → 治療量 +12%／+20%', spd >= 135, `速度 ${spd.toFixed(1)}（${spd >= 180 ? '+20%' : spd >= 135 ? '+12%' : '未達標'}）`);
+  if (has2Planar(loadout, '321')) {
+    const n = info.allyCount;
+    const diff = n !== 4;
+    check('321', '我方人數 ≠ 4 → 每差 1 位增傷 +9%（多於 4 人 +12%），上限 4／3 層', diff, `我方 ${n} 人 → ${diff ? `增傷 +${pct(n < 4 ? 0.09 * Math.min(4, 4 - n) : 0.12 * Math.min(3, n - 4))}` : '無加成'}`);
+  }
+  if (has2Planar(loadout, '322')) check('322', '攻擊 ≥ 2400／3600 → 持續傷害 +12%／+24%', atk >= 2400, `攻擊 ${atk.toFixed(0)}（${atk >= 3600 ? '+24%' : atk >= 2400 ? '+12%' : '未達標'}）`);
+  if (has2Planar(loadout, '323')) check('323', '自身憶靈在場 → 全隊速度 +8%', info.hasSummon, info.hasSummon ? '有召喚物' : '無召喚物');
+  if (has2Planar(loadout, '326')) trigger('326', '追加攻擊 → 攻擊 +24% 2 回合；敵人倒下 → 全隊暴傷 +12%', '戰鬥中觸發');
+  if (has2Planar(loadout, '328')) check('328', '能量上限 ≥ 200 → 每超 1 點增傷 +0.2%（上限 +32%）', info.maxEnergy >= 200, `能量上限 ${info.maxEnergy} → 增傷 +${pct(info.maxEnergy > 200 ? Math.min(0.32, (info.maxEnergy - 200) * 0.002) : 0)}`);
+  if (has2Planar(loadout, '330')) check('330', '速度 > 145 → 開場全隊擊破特攻 +18%', spd > 145, `速度 ${spd.toFixed(1)}`);
+  return out;
+}
+
+const SET_NAME: Record<string, string> = {
+  '301': '太空封印站', '302': '不老者的仙舟', '303': '泛銀河商業公司', '304': '築城者的貝洛伯格', '305': '星體差分機', '306': '停轉的薩爾索圖', '307': '盜賊公國塔利亞',
+  '308': '生命的翁瓦克', '309': '繁星競技場', '310': '折斷的龍骨', '311': '蒼穹戰線格拉默', '313': '無主荒星茨岡尼亞', '314': '出雲顯世與高天神國', '315': '奔狼的都藍王朝',
+  '316': '劫火蓮燈鑄煉宮', '317': '沉陸海域露莎卡', '318': '奇想蕉樂園', '319': '謐寧拾骨地', '320': '淵思寂慮的巨樹', '321': '妖精織夢的樂園', '322': '沉歡醉飲的海隅',
+  '323': '永恆之地翁法羅斯', '326': '千星薈萃之城', '328': '寰宇生研院', '330': '亞空異容所',
+};

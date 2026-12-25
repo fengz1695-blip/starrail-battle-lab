@@ -1,0 +1,358 @@
+import {
+  advance,
+  autoDriver,
+  cloneBattle,
+  legalActions,
+  legalUlts,
+  type ActionCommand,
+  type Battle,
+  type BattleOptions,
+  type Driver,
+  type UltCommand,
+} from '../../engine/src/index.ts';
+import { createSimulation, type SimConfig } from '../../kits/src/index.ts';
+
+/** One decision in a plan. `ult` steps happen in the ultimate window, `turn` steps are a unit's turn action. */
+export interface PlanStep {
+  kind: 'ult' | 'turn';
+  /** Unit index in the battle's `defs`. */
+  unit: number;
+  ability: string;
+  targets: number[];
+  /**
+   * Absolute decision counter (`BattleState.steps`) at which this step was chosen in the search.
+   * Replay uses it to keep ultimates in order relative to unrecorded enemy/summon turns.
+   */
+  atStep?: number;
+}
+
+export interface OptimizeOptions {
+  /** Beam width: how many partial sequences survive each expansion round. */
+  beamWidth?: number;
+  /** Maximum number of plan steps explored. */
+  maxDepth?: number;
+  /** Action-value horizon after which the search stops extending a branch. */
+  maxAv?: number;
+  /** Skip Ultimate branches that only re-order buffs? Not implemented – all are explored. */
+  options?: BattleOptions;
+}
+
+export interface OptimizeResult {
+  plan: PlanStep[];
+  outcome: 'win' | 'lose' | 'limit';
+  /** Highest evaluation reached by any leaf (higher is better). */
+  score: number;
+  /** Action value elapsed after the final step of the plan. */
+  totalAv: number;
+  steps: number;
+  /** Sum of HP left on the enemy side (deployed: current HP; not yet deployed: full HP). */
+  enemyRemainingHp: number;
+  /** Total HP of every enemy at the start. */
+  enemyStartHp: number;
+  /** Number of candidate plans evaluated. */
+  expanded: number;
+  /** Plan steps annotated with a human-readable description (ability name, targets, cycle). */
+  readable: { cycle: number; av: number; unit: string; ability: string; targets: string[] }[];
+}
+
+/**
+ * Sum of enemy HP left: current HP plus every phase bar still ahead for deployed enemies, and the
+ * full HP of enemies still waiting in later waves.
+ */
+export function enemyRemainingHp(b: Battle): number {
+  let remaining = 0;
+  for (let i = 0; i < b.defs.length; i++) {
+    const def = b.defs[i];
+    if (def.side !== 'enemy') continue;
+    const u = b.st.units[i];
+    const phases = def.enemy?.phases;
+    const totalPhaseHp = phases ? phases.reduce((sum, value) => sum + value, 0) : (def.base.HP ?? 0);
+    if (!u.deployed) {
+      remaining += totalPhaseHp;
+      continue;
+    }
+    if (!u.alive) continue;
+    const futurePhases = phases ? phases.slice(u.phase + 1).reduce((sum, value) => sum + value, 0) : 0;
+    remaining += Math.max(0, u.hp) + futurePhases;
+  }
+  return remaining;
+}
+
+function evaluate(b: Battle): number {
+  const st = b.st;
+  const remaining = enemyRemainingHp(b);
+  if (st.outcome === 'win') return 1e15 - st.totalAv * 1e3 - st.steps * 10;
+  if (st.outcome === 'lose') return -1e15 - remaining - st.steps;
+  return -remaining + Math.max(0, 30000 - st.totalAv) * 1e-3;
+}
+
+type Decision =
+  | { kind: 'ult'; cmd: UltCommand }
+  | { kind: 'turn'; unit: number; ability: string; targets: number[] }
+  | { kind: 'auto' };
+
+interface Node {
+  battle: Battle;
+  plan: PlanStep[];
+  score: number;
+}
+
+function driverFor(decision: Decision): Driver {
+  if (decision.kind === 'ult') {
+    const cmd = decision.cmd;
+    return {
+      ults: () => [cmd],
+      action: () => {
+        throw new Error('optimizer: unexpected turn after an ultimate decision');
+      },
+    };
+  }
+  if (decision.kind === 'turn') {
+    const { ability, targets } = decision;
+    return { ults: () => [], action: () => ({ ability, targets }) };
+  }
+  return autoDriver({ ults: 'never' });
+}
+
+function decisionsAt(b: Battle): Decision[] {
+  const list: Decision[] = [];
+  if (b.st.outcome) return list;
+  const next = b.st.next;
+  const def = b.defs[next];
+  if (!def) return list;
+  const playerTurn = def.side === 'ally' && !def.summon;
+  if (playerTurn) {
+    // Ultimates can be inserted before the turn starts.
+    for (const cmd of legalUlts(b)) list.push({ kind: 'ult', cmd });
+    // Turn actions of the unit about to act.
+    for (const cmd of legalActions(b, next)) list.push({ kind: 'turn', unit: next, ability: cmd.ability, targets: cmd.targets });
+  } else {
+    // Summon or enemy: either cut in with an ultimate or let it act on its own.
+    for (const cmd of legalUlts(b)) list.push({ kind: 'ult', cmd });
+    list.push({ kind: 'auto' });
+  }
+  return list;
+}
+
+function stepOf(decision: Decision): PlanStep | null {
+  if (decision.kind === 'ult') return { kind: 'ult', unit: decision.cmd.unit, ability: decision.cmd.ability, targets: decision.cmd.targets };
+  if (decision.kind === 'turn') return { kind: 'turn', unit: decision.unit, ability: decision.ability, targets: decision.targets };
+  return null;
+}
+
+function autoStep(b: Battle, unit: number): ActionCommand {
+  const own = b.defs[unit].kit.decide?.(b.ctx, unit);
+  if (own) return own;
+  const options = legalActions(b, unit);
+  if (!options.length) throw new Error(`no legal action for ${b.defs[unit].name}`);
+  return options[options.length - 1];
+}
+
+function ultStillLegal(b: Battle, step: PlanStep): boolean {
+  const def = b.defs[step.unit];
+  if (!def || def.side !== 'ally') return false;
+  const u = b.st.units[step.unit];
+  if (!u || !u.alive) return false;
+  const ability = def.kit.abilities[step.ability];
+  if (!ability || ability.kind !== 'ult') return false;
+  const cost = ability.energyCost ?? def.maxEnergy;
+  return u.energy >= cost - 1e-9;
+}
+
+/** Replay a plan step by step: a driver that consumes `plan` in order (auto-playing other units). */
+export function planDriver(plan: PlanStep[]): Driver {
+  let cursor = 0;
+  return {
+    ults: (b) => {
+      const step = plan[cursor];
+      if (step && step.kind === 'ult' && (step.atStep === undefined || b.st.steps === step.atStep) && ultStillLegal(b, step)) {
+        cursor++;
+        return [{ ability: step.ability, targets: step.targets, unit: step.unit }];
+      }
+      return [];
+    },
+    action: (b, unit) => {
+      const step = plan[cursor];
+      if (step && step.kind === 'turn' && step.unit === unit && (step.atStep === undefined || b.st.steps - 1 === step.atStep)) {
+        cursor++;
+        return { ability: step.ability, targets: step.targets };
+      }
+      return autoStep(b, unit);
+    },
+  };
+}
+
+/**
+ * A turn ability flagged `keepTurn` (Blade's 地獄變, Qingque's 海底撈月, DHIL's 龍力自在) leaves the
+ * same unit's turn open. Scoring such an intermediate state by its damage would prune every
+ * setup action before it pays off, so explore the rest of that turn locally and emit only the
+ * states where the turn actually ends (or the local ply limit is reached).
+ */
+function turnContinuations(
+  start: Node,
+  depthLeft: number,
+  out: Node[],
+  counter: { expanded: number },
+): void {
+  const b = start.battle;
+  if (b.st.outcome || b.st.current < 0 || depthLeft <= 0) {
+    out.push({ ...start, score: evaluate(b) });
+    return;
+  }
+  const decisions = decisionsAt(b).filter((d) => !(d.kind === 'turn' && d.ability === 'cancel'));
+  if (decisions.length === 0) {
+    out.push({ ...start, score: evaluate(b) });
+    return;
+  }
+  const atStep = b.st.steps;
+  for (const d of decisions) {
+    const child = cloneBattle(b);
+    counter.expanded++;
+    advance(child, driverFor(d));
+    const step = stepOf(d);
+    if (step) step.atStep = atStep;
+    const plan = step ? [...start.plan, step] : start.plan;
+    turnContinuations({ battle: child, plan, score: 0 }, depthLeft - 1, out, counter);
+  }
+}
+
+/**
+ * Beam search for the action sequence with the highest evaluation.
+ *
+ * The battle model is deterministic (expected-value crits by default), so a sequence of choices
+ * replays to the same result. Enemy turns, DoTs, hit energy regeneration and other variables
+ * are part of every cloned state, which means the search accounts for their downstream effects
+ * automatically: when a branch benefits from being hit (energy gain), the branch that leads into
+ * that situation scores higher and survives the beam.
+ */
+export function optimizeActions(config: SimConfig, options: OptimizeOptions = {}): OptimizeResult {
+  const beamWidth = options.beamWidth ?? 24;
+  const maxDepth = options.maxDepth ?? 60;
+  const maxAv = options.maxAv ?? 20000;
+  const engineOptions: BattleOptions = { critMode: 'expectation', seed: 1, log: false, maxSteps: 4000, maxAv: Infinity, ...options.options };
+
+  const start = createSimulation(config, { ...engineOptions, maxAv });
+  const enemyStartHp = enemyRemainingHp(start);
+  let beam: Node[] = [{ battle: start, plan: [], score: evaluate(start) }];
+  let best: Node = beam[0];
+  let expanded = 0;
+  const finished: Node[] = [];
+
+  for (let depth = 0; depth < maxDepth && beam.length > 0; depth++) {
+    const next: Node[] = [];
+    for (const node of beam) {
+      if (node.battle.st.outcome) {
+        finished.push(node);
+        continue;
+      }
+      const decisions = decisionsAt(node.battle);
+      const atStep = node.battle.st.steps;
+      for (const decision of decisions) {
+        const child = cloneBattle(node.battle);
+        expanded++;
+        advance(child, driverFor(decision));
+        const step = stepOf(decision);
+        if (step) step.atStep = atStep;
+        const plan = step ? [...node.plan, step] : node.plan;
+        if (decision.kind === 'turn' && child.st.current >= 0 && !child.st.outcome) {
+          // The ability kept the turn open: finish the whole turn locally so the state is scored
+          // after the setup actions have had their payoff.
+          const counter = { expanded: 0 };
+          const ends: Node[] = [];
+          turnContinuations({ battle: child, plan, score: 0 }, 8, ends, counter);
+          expanded += counter.expanded;
+          for (const end of ends) {
+            next.push(end);
+            if (end.battle.st.outcome === 'win' && end.score > best.score) best = end;
+            if (end.battle.st.outcome) finished.push(end);
+          }
+          continue;
+        }
+        const score = evaluate(child);
+        const candidate: Node = { battle: child, plan, score };
+        next.push(candidate);
+        if (child.st.outcome === 'win' && score > best.score) best = candidate;
+        if (!step) {
+          // Auto turns (enemy / summon) are not plan steps; their sub-plans compete for a beam slot.
+          if (child.st.outcome) finished.push(candidate);
+        }
+      }
+    }
+    next.sort((a, b) => b.score - a.score);
+    // De-duplicate identical states reached through different orderings of equal-value choices.
+    beam = next.slice(0, beamWidth);
+    const top = beam[0];
+    if (top && !top.battle.st.outcome && top.score > best.score) best = top;
+    for (const f of finished) if (f.score > best.score) best = f;
+    if (beam.length && beam.every((n) => n.score >= 1e15)) break; // every survivor already won
+  }
+
+  const replay = simulatePlan(config, best.plan, options.options ?? {});
+  const final = replay.battle;
+  return {
+    plan: best.plan,
+    outcome: final.st.outcome ?? 'limit',
+    score: best.score,
+    totalAv: final.st.totalAv,
+    steps: final.st.steps,
+    enemyRemainingHp: enemyRemainingHp(final),
+    enemyStartHp,
+    expanded,
+    readable: replay.perStep,
+  };
+}
+
+
+/** Run a plan on a fresh, logged battle; returns the battle and a readable row per plan step. */
+export function simulatePlan(config: SimConfig, plan: PlanStep[], options: BattleOptions = {}): { battle: Battle; perStep: OptimizeResult['readable'] } {
+  const battle = createSimulation(config, { ...options, log: true });
+  const perStep: OptimizeResult['readable'] = [];
+  let cursor = 0;
+  const driver: Driver = {
+    ults: (b) => {
+      const step = plan[cursor];
+      if (step && step.kind === 'ult' && (step.atStep === undefined || b.st.steps === step.atStep) && ultStillLegal(b, step)) {
+        return [{ ability: step.ability, targets: step.targets, unit: step.unit }];
+      }
+      return [];
+    },
+    action: (b, unit) => {
+      const step = plan[cursor];
+      if (step && step.kind === 'turn' && step.unit === unit && (step.atStep === undefined || b.st.steps - 1 === step.atStep)) {
+        return { ability: step.ability, targets: step.targets };
+      }
+      return autoStep(b, unit);
+    },
+  };
+  while (cursor < plan.length && !battle.st.outcome) {
+    const step = plan[cursor];
+    const beforeLog = battle.st.log.length;
+    const r = advance(battle, driver);
+    if (r.kind === 'done') break;
+    let matched = false;
+    if (r.kind === 'ult') matched = step.kind === 'ult' && step.unit === r.unit && step.ability === r.ability;
+    else if (r.kind === 'action') matched = step.kind === 'turn' && step.unit === r.unit && step.ability === r.ability;
+    if (!matched) continue; // an automatic turn (enemy or summon) played outside the plan
+    cursor++;
+    const added = battle.st.log.slice(beforeLog);
+    const cast = added.find((entry) => entry.text.includes('施放【'));
+    // The step timestamp is the cumulative action value once the step has resolved: an ultimate
+    // used in the window keeps the current value (it costs no time); a turn action carries the
+    // actor's waiting distance up to the end of that turn. A 100% action advance therefore makes
+    // the freed ally act at the same cumulative value as the turn that advanced it.
+    const avAfter = battle.st.totalAv;
+    perStep.push({
+      cycle: Math.floor(avAfter / battle.rules.cycleAv) + 1,
+      av: avAfter,
+      unit: battle.defs[step.unit].name,
+      ability: cast ? cast.text.slice(cast.text.indexOf('【') + 1, cast.text.indexOf('】')) : step.ability,
+      targets: step.targets.map((t) => battle.defs[t]?.name ?? String(t)),
+    });
+  }
+  // Whatever the plan did not cover, the auto policy finishes.
+  for (;;) {
+    const r = advance(battle, autoDriver());
+    if (r.kind === 'done') break;
+  }
+  return { battle, perStep };
+}

@@ -1,0 +1,591 @@
+import { computeDamage, NOT_BROKEN_MULTIPLIER } from './damage.ts';
+import { alive, core, emit, foes, friends, push, stats, syncAll, syncSpeed, touch, type Battle } from './internal.ts';
+import type { Ctx } from './kit.ts';
+import { nextRandom } from './rng.ts';
+import { scaleStats } from './stats.ts';
+import { toInstance, type StatusInstance, type StatusSpec } from './status.ts';
+import { ELEMENTAL_DMG, ELEMENTAL_RES_PEN, ELEMENTAL_VULN, isAttack, type Breakdown, type DamageKind, type Element, type HitMods, type HitResult, type HitSpec, type Scaling } from './types.ts';
+
+/** The zones of one damage instance as plain numbers, for the log and the UI. */
+export type BreakdownLog = Record<string, number>;
+
+function breakdownLog(bd: Breakdown): BreakdownLog {
+  return {
+    base: bd.base,
+    critRate: bd.critRate,
+    critDmg: bd.critDmg,
+    critMulti: bd.critMulti,
+    dmgBoost: bd.dmgBoost,
+    def: bd.def,
+    defMulti: bd.defMulti,
+    res: bd.res,
+    resMulti: bd.resMulti,
+    vuln: bd.vuln,
+    dmgReduction: bd.dmgReduction,
+    universal: bd.universal,
+    finalDmg: bd.finalDmg,
+    damage: bd.damage,
+  };
+}
+
+/** Base energy regenerated, scaled by Energy Regen Rate and capped at max energy. Returns what was gained. */
+export function gainEnergy(b: Battle, i: number, base: number, reason = ''): number {
+  const u = b.st.units[i];
+  const max = b.defs[i].maxEnergy;
+  if (base <= 0 || max <= 0 || !u.alive) return 0;
+  let amount = base;
+  const modules = b.mods[i];
+  for (let k = 0; k < modules.length; k++) {
+    const hook = modules[k].energyGain;
+    if (hook) amount = hook(b.ctx, i, amount, reason);
+  }
+  if (amount <= 0) return 0;
+  const before = u.energy;
+  u.energy = Math.min(max, u.energy + amount * (1 + (stats(b, i).ERR ?? 0)));
+  touch(b, i);
+  const gained = u.energy - before;
+  if (gained <= 0) return 0;
+  emit(b, { type: 'energy', unit: i, amount: gained, reason });
+  push(b, 'energy', `${b.defs[i].name} 回能 +${gained.toFixed(2)}（${reason}）→ ${u.energy.toFixed(1)}/${max}`, {
+    unit: i,
+    data: { gained, reason, energy: u.energy, max },
+  });
+  return gained;
+}
+
+/** Current skill-point cap: the rule's base plus every live module's contribution (e.g. Sparkle's talent). */
+export function spCap(b: Battle): number {
+  let cap = b.rules.maxSp;
+  for (let i = 0; i < b.defs.length; i++) {
+    const mods = b.mods[i];
+    for (let k = 0; k < mods.length; k++) {
+      const extra = mods[k].maxSp?.(b.ctx, i);
+      if (extra) cap += extra;
+    }
+  }
+  return cap;
+}
+
+export function changeSp(b: Battle, delta: number, unit = -1): void {
+  const before = b.st.sp;
+  b.st.sp = Math.min(spCap(b), Math.max(0, b.st.sp + delta));
+  if (b.st.sp === before) return;
+  emit(b, { type: 'sp', delta: b.st.sp - before, unit: unit >= 0 ? unit : undefined });
+  push(b, 'sp', `戰技點 ${delta > 0 ? '+' : ''}${b.st.sp - before} → ${b.st.sp}`, { data: { sp: b.st.sp } });
+}
+
+function remainingOf(spec: StatusSpec): number | undefined {
+  return spec.turns === undefined ? undefined : spec.turns === 'turnEnd' ? 0 : spec.turns;
+}
+
+/** Attach a status. Re-applying the same id from the same source adds a stack (if stackable) and refreshes its duration. */
+export function applyStatus(b: Battle, target: number, spec: StatusSpec, source = -1): StatusInstance {
+  const u = b.st.units[target];
+  // A module may declare immunity to a status category (e.g. control immunity during Concerto).
+  const targetMods = b.mods[target];
+  for (let k = 0; k < targetMods.length; k++) {
+    if (targetMods[k].immune?.(b.ctx, target, spec)) {
+      push(b, 'info', `${b.defs[target].name} 免疫「${spec.name ?? spec.id}」`, { target, data: { id: spec.id } });
+      return toInstance({ ...spec, maxStacks: spec.maxStacks ?? 1 }, source, -1);
+    }
+  }
+  // Bosses and other control-immune enemies cannot receive control statuses.
+  if (spec.kind === 'control' && b.defs[target].enemy?.controlImmune) {
+    push(b, 'info', `${b.defs[target].name} 免疫控制「${spec.name ?? spec.id}」`, { target, data: { id: spec.id } });
+    return toInstance({ ...spec, maxStacks: spec.maxStacks ?? 1 }, source, -1);
+  }
+  let inst = u.statuses.find((s) => s.id === spec.id && s.source === source);
+  if (inst) {
+    const maxStacks = spec.maxStacks ?? 1;
+    if (maxStacks > 1) inst.stacks = Math.min(maxStacks, inst.stacks + 1);
+    if (spec.refresh !== false) inst.remaining = remainingOf(spec);
+    inst.manualTurns = spec.manualTurns === true ? true : undefined;
+    inst.durationLabel = spec.durationLabel;
+    if (spec.stats) inst.stats = { ...spec.stats };
+    if (spec.dot) inst.dot = { ...spec.dot };
+  } else {
+    inst = toInstance({ ...spec, maxStacks: spec.maxStacks ?? 1 }, source, b.st.statusSeq++);
+    u.statuses.push(inst);
+  }
+  // Applied while turn-end ticking runs: it must not expire on the very tick it was created for.
+  if (b.st.ticking && inst.remaining !== undefined && inst.remaining > 0) inst.skipTick = true;
+  touch(b, target);
+  stats(b, target); // reconcile max HP now, so kits that read it right after see the new value
+  emit(b, { type: 'statusApplied', target, source, id: spec.id, stacks: inst.stacks });
+  const from = source >= 0 ? b.defs[source].name : '環境';
+  push(b, 'status', `${from} → ${b.defs[target].name}：${inst.name}${inst.stacks > 1 ? ` ×${inst.stacks}` : ''}${inst.remaining !== undefined ? `（${inst.remaining === 0 ? '到回合結束' : `${inst.remaining} 回合`}）` : ''}`, {
+    unit: source >= 0 ? source : undefined,
+    target,
+    data: { id: spec.id, kind: spec.kind, stacks: inst.stacks, remaining: inst.remaining ?? null },
+  });
+  return inst;
+}
+
+export function removeStatus(b: Battle, target: number, id: string): boolean {
+  const u = b.st.units[target];
+  const kept = u.statuses.filter((s) => s.id !== id);
+  if (kept.length === u.statuses.length) return false;
+  u.statuses = kept;
+  touch(b, target);
+  stats(b, target);
+  return true;
+}
+
+/** Healing = (Σ scaling × source stats + flat) × (1 + Outgoing Healing Boost + bonus + target's HEAL_RECEIVED), capped at max HP. */
+export function heal(b: Battle, src: number, target: number, scaling: Scaling, flat = 0, bonus = 0): number {
+  const u = b.st.units[target];
+  if (!u.alive) return 0;
+  const source = stats(b, src);
+  const targetStats = stats(b, target);
+  const before = u.hp;
+  u.hp = Math.min(u.maxHp, u.hp + Math.max(0, (scaleStats(scaling, core(source)) + flat) * (1 + (source.OHB ?? 0) + bonus + (targetStats.HEAL_RECEIVED ?? 0))));
+  touch(b, target);
+  const healed = u.hp - before;
+  if (healed <= 0) return 0;
+  emit(b, { type: 'heal', source: src, target, amount: healed });
+  push(b, 'heal', `${b.defs[src].name} 治療 ${b.defs[target].name} ${healed.toFixed(0)} HP`, { unit: src, target, data: { amount: healed } });
+  return healed;
+}
+
+/**
+ * Move the unit's next turn closer by `fraction` of its own action bar. Called on the unit
+ * that is currently taking its turn, the advance applies to its next natural turn.
+ */
+export function advanceUnit(b: Battle, i: number, fraction: number): void {
+  const u = b.st.units[i];
+  if (!u.deployed || !u.alive || fraction <= 0) return;
+  if (i === b.st.current) {
+    u.nextAdvance = Math.min(1, u.nextAdvance + fraction);
+    return;
+  }
+  syncSpeed(b, i);
+  if (u.spd <= 0) return;
+  u.av = Math.max(0, u.av - (fraction * b.rules.cycleAv) / u.spd);
+}
+
+/** Push the unit's next turn away by `fraction` of its own action bar. */
+export function delayUnit(b: Battle, i: number, fraction: number): void {
+  const u = b.st.units[i];
+  if (!u.deployed || !u.alive || fraction <= 0) return;
+  // Delaying the unit whose turn is already starting pushes back its *next* action instead
+  // (negative accumulated advance, applied when its action value resets at the end of the turn).
+  if (i === b.st.current) {
+    u.nextAdvance = Math.max(-1, u.nextAdvance - fraction);
+    return;
+  }
+  syncSpeed(b, i);
+  if (u.spd <= 0) return;
+  u.av += (fraction * b.rules.cycleAv) / u.spd;
+}
+
+/** Grant an extra turn: the unit acts right after the turn in progress, without moving anyone else. */
+export function grantExtraTurn(b: Battle, i: number): void {
+  const u = b.st.units[i];
+  if (!u.alive) return;
+  u.extraNext = true;
+  if (i !== b.st.current) u.av = 0;
+}
+
+function damageUnit(b: Battle, target: number, amount: number, source: number, kind: DamageKind, element: Element): boolean {
+  const u = b.st.units[target];
+  // Shields absorb damage before HP, consumed in status order.
+  let incoming = amount;
+  let absorbed = 0;
+  for (const st of u.statuses) {
+    if (!st.shield || st.shield <= 0) continue;
+    const part = Math.min(st.shield, incoming);
+    st.shield -= part;
+    incoming -= part;
+    absorbed += part;
+    if (incoming <= 0) break;
+  }
+  if (absorbed > 0) {
+    touch(b, target);
+    push(b, 'info', `護盾吸收 ${absorbed.toFixed(0)} 傷害（${b.defs[target].name}）`, { target, data: { absorbed } });
+  }
+  const dealt = Math.min(u.hp, incoming);
+  u.hp -= dealt;
+  touch(b, target);
+  b.st.units[source].damageDealt += dealt;
+  emit(b, { type: 'damage', source, target, amount: dealt, kind, element });
+  // Being hit by an attack restores energy.
+  if (b.defs[target].side === 'ally' && b.defs[source].side === 'enemy' && isAttack(kind)) gainEnergy(b, target, b.rules.hitEnergy, '受到攻擊');
+  if (u.hp <= 1e-9) {
+    const enemy = b.defs[target].enemy;
+    const phases = enemy?.phases;
+    if (phases && phases.length > 1 && u.phase < phases.length - 1) {
+      // Phase transition: new HP bar, debuffs cleared, toughness refilled, and the boss acts immediately.
+      u.phase += 1;
+      u.hp = phases[u.phase];
+      u.maxHp = phases[u.phase];
+      u.statuses = [];
+      u.broken = false;
+      u.toughness = enemy!.maxToughness;
+      touch(b, target);
+      emit(b, { type: 'phaseChange', unit: target, phase: u.phase });
+      push(b, 'info', `${b.defs[target].name} 進入第 ${u.phase + 1} 階段（共 ${phases.length} 階段）：清除狀態、重置韌性、立即行動`, {
+        unit: source,
+        target,
+        data: { phase: u.phase + 1, phases: phases.length, hp: phases[u.phase] },
+      });
+      grantExtraTurn(b, target);
+      return false;
+    }
+  }
+  if (u.hp <= 1e-9) {
+    // Death prevention for allies (e.g. Fu Xuan E2): an alive ally module may veto the defeat and heal.
+    if (b.defs[target].side === 'ally') {
+      let prevented = false;
+      for (let k = 0; k < b.mods.length && !prevented; k++) {
+        if (b.defs[k].side !== 'ally' || !alive(b, k)) continue;
+        const list = b.mods[k];
+        for (let m = 0; m < list.length; m++) {
+          if (list[m].preventDeath?.(b.ctx, k, target)) {
+            prevented = true;
+            break;
+          }
+        }
+      }
+      if (prevented) {
+        if (u.hp < 1) u.hp = 1;
+        touch(b, target);
+        return false;
+      }
+    }
+  }
+  if (u.hp > 1e-9) return false;
+  u.hp = 0;
+  u.alive = false;
+  u.statuses = [];
+  u.extraNext = false;
+  push(b, 'death', `${b.defs[target].name} 倒下`, { unit: source, target });
+  emit(b, { type: 'unitDown', unit: target, source });
+  if (b.defs[source].side !== b.defs[target].side) gainEnergy(b, source, b.rules.killEnergy, '擊敗敵人');
+  return true;
+}
+
+/**
+ * Apply damage redirected from another ally (e.g. Fu Xuan's 窮觀陣) to `owner`: the owner's own
+ * damage reduction and shields apply, then HP. May defeat the owner.
+ */
+function redirectedDamage(b: Battle, owner: number, amount: number, source: number, kind: DamageKind, element: Element): void {
+  const u = b.st.units[owner];
+  if (!u.alive || amount <= 0) return;
+  const reduction = Math.min(1, Math.max(0, stats(b, owner).DMG_REDUCTION ?? 0));
+  let incoming = amount * (1 - reduction);
+  let absorbed = 0;
+  for (const st of u.statuses) {
+    if (!st.shield || st.shield <= 0) continue;
+    const part = Math.min(st.shield, incoming);
+    st.shield -= part;
+    incoming -= part;
+    absorbed += part;
+    if (incoming <= 0) break;
+  }
+  if (absorbed > 0) touch(b, owner);
+  const dealt = Math.min(u.hp, incoming);
+  u.hp -= dealt;
+  touch(b, owner);
+  emit(b, { type: 'damage', source, target: owner, amount: dealt, kind, element });
+  push(b, 'info', `${b.defs[owner].name} 分攤傷害 ${dealt.toFixed(0)}${absorbed > 0 ? `（護盾吸收 ${absorbed.toFixed(0)}）` : ''}`, {
+    unit: source,
+    target: owner,
+    data: { shared: dealt, absorbed },
+  });
+  if (u.hp <= 1e-9) {
+    u.hp = 0;
+    u.alive = false;
+    u.statuses = [];
+    u.extraNext = false;
+    push(b, 'death', `${b.defs[owner].name} 倒下`, { unit: source, target: owner });
+    emit(b, { type: 'unitDown', unit: owner, source });
+    if (b.defs[source].side !== b.defs[owner].side) gainEnergy(b, source, b.rules.killEnergy, '擊敗敵人');
+  }
+}
+
+/** The break damage of a hit by `source` on an enemy with `maxToughness`, before Break Effect. */
+function breakDamageBase(b: Battle, source: number, element: Element, maxToughness: number): number {
+  return b.rules.breakBase(b.defs[source].level) * (b.rules.breakElementScaling[element] ?? 1) * (0.5 + maxToughness / 120);
+}
+
+function applyBreakEffect(b: Battle, target: number, source: number, element: Element): void {
+  const effect = b.rules.breakEffects[element];
+  const enemy = b.defs[target].enemy;
+  if (!effect || !enemy) return;
+  if (effect.extraDelay) delayUnit(b, target, effect.extraDelay);
+  if (effect.spdDebuff) {
+    applyStatus(b, target, { id: `break:${element}:slow`, name: `${b.defs[source].name}的${element}擊破`, kind: 'debuff', stats: { SPD_P: -effect.spdDebuff }, turns: effect.spdTurns ?? 2 }, source);
+  }
+  if (effect.control && !enemy.controlImmune) {
+    applyStatus(b, target, { id: `break:${element}:control`, name: `${element}擊破`, kind: 'control', control: effect.control, turns: effect.controlTurns ?? 1 }, source);
+  }
+  if (effect.dotTurns && effect.dotMul) {
+    applyStatus(
+      b,
+      target,
+      {
+        id: `break:${element}:dot`,
+        name: `${element}擊破持續傷害`,
+        kind: 'dot',
+        turns: effect.dotTurns,
+        maxStacks: effect.dotMaxStacks ?? 1,
+        dot: { element, name: `${element}擊破持續傷害`, breakAmount: breakDamageBase(b, source, element, enemy.maxToughness) * effect.dotMul },
+      },
+      source,
+    );
+  }
+}
+
+function breakTarget(b: Battle, target: number, source: number, element: Element): boolean {
+  const u = b.st.units[target];
+  const enemy = b.defs[target].enemy!;
+  u.broken = true;
+  u.toughness = 0;
+  // Breaking delays the enemy by a quarter of its action bar.
+  delayUnit(b, target, b.rules.breakDelay);
+  emit(b, { type: 'break', target, source, element });
+  push(b, 'break', `${b.defs[source].name} 以${element}擊破 ${b.defs[target].name}，行動延後`, { unit: source, target });
+  applyBreakEffect(b, target, source, element);
+  // Break damage: level base × element × toughness factor × (1 + Break Effect). No crit, no DMG boost zones.
+  const base = breakDamageBase(b, source, element, enemy.maxToughness) * (1 + (stats(b, source).BE ?? 0));
+  hit(b, source, target, { kind: 'break', element, baseOverride: base, boost: 'none', name: '擊破傷害' });
+  return true;
+}
+
+/** Toughness damage without a damage instance. Returns true if it broke the target. */
+export function toughnessDamage(b: Battle, src: number, target: number, amount: number, element: Element, ignoreWeakness = false, factorOverride?: number): boolean {
+  const u = b.st.units[target];
+  const enemy = b.defs[target].enemy;
+  if (!enemy || !u.alive || u.broken || amount <= 0) return false;
+  const weak0 = enemy.weaknesses.includes(element) || u.extraWeaknesses.includes(element);
+  let weak = weak0;
+  if (!weak) {
+    const mods = b.mods[src];
+    for (let k = 0; k < mods.length && !weak; k++) {
+      if (mods[k].toughnessWeakness?.(b.ctx, src, target, element)) weak = true;
+    }
+  }
+  const factor = weak || ignoreWeakness ? 1 : (factorOverride ?? b.rules.nonWeaknessToughnessFactor);
+  if (factor <= 0) return false;
+  u.toughness -= amount * (1 + (stats(b, src).BREAK_EFF ?? 0)) * factor;
+  if (u.toughness > 1e-9) return false;
+  return breakTarget(b, target, src, element);
+}
+
+/** Damage instances from `src` to `target`. No attack events: use `attack` for abilities. */
+export function hit(b: Battle, src: number, target: number, spec: HitSpec): HitResult[] {
+  const results: HitResult[] = [];
+  const count = spec.hits ?? 1;
+  const roll = b.options.critMode === 'roll' ? () => nextRandom(b.st.rng) : undefined;
+  const canCrit = spec.kind !== 'dot' && spec.kind !== 'break' && spec.kind !== 'additional';
+  for (let n = 0; n < count; n++) {
+    if (!alive(b, src) || !alive(b, target)) break;
+    emit(b, { type: 'beforeHit', source: src, target, kind: spec.kind });
+
+    const sourceStats = stats(b, src);
+    const targetStats = stats(b, target);
+    const mods: HitMods = { dmgBoost: 0, critRate: 0, critDmg: 0, defIgnore: 0, resPen: 0, vuln: 0, finalDmg: 0 };
+    // Additional damage uses only the all-type zone; break damage uses neither.
+    const boost = spec.boost ?? (spec.kind === 'additional' ? 'dmgOnly' : spec.kind === 'break' ? 'none' : 'all');
+    if (boost !== 'none') {
+      mods.dmgBoost += sourceStats.DMG_P ?? 0;
+      if (boost === 'all') mods.dmgBoost += sourceStats[ELEMENTAL_DMG[spec.element]] ?? 0;
+    }
+    // DoT damage modifiers: the applier's DoT boost and the target's DoT vulnerability.
+    if (spec.kind === 'dot') mods.dmgBoost += (sourceStats.DOT_BOOST ?? 0) + (targetStats.DOT_VULN ?? 0);
+    // Follow-up attack vulnerability (e.g. Topaz's 負債證明), including hits tagged as FUA (Moze's ultimate).
+    if (spec.kind === 'fua' || spec.tags?.includes('fua')) mods.dmgBoost += targetStats.FUA_VULN ?? 0;
+    if (canCrit) {
+      if (spec.critOverride) {
+        mods.critRate = spec.critRate ?? 0;
+        mods.critDmg = spec.critDmg ?? 0;
+      } else {
+        mods.critRate = (sourceStats.CR ?? 0) + (sourceStats.CR_BOOST ?? 0) + (spec.critRate ?? 0);
+        mods.critDmg = (sourceStats.CD ?? 0) + (sourceStats.CD_BOOST ?? 0) + (targetStats.CD_TAKEN ?? 0) + (spec.critDmg ?? 0);
+      }
+      if (spec.forcedCrit !== undefined) mods.forcedCrit = spec.forcedCrit;
+    }
+    mods.defIgnore = (sourceStats.DEF_PEN ?? 0) + (spec.defIgnore ?? 0);
+    // Resistance shred carried by the target (a debuff such as "Ice RES −12%") stacks with the attacker's RES PEN.
+    mods.resPen = (sourceStats.RES_PEN ?? 0) + (sourceStats[ELEMENTAL_RES_PEN[spec.element]] ?? 0) + (spec.resPen ?? 0) + (targetStats.RES_PEN ?? 0) + (targetStats[ELEMENTAL_RES_PEN[spec.element]] ?? 0);
+    mods.finalDmg = (sourceStats.FINAL_DMG ?? 0) + (spec.finalDmg ?? 0);
+    mods.vuln = spec.vuln ?? 0;
+    if (spec.kind === 'ult' || spec.tags?.includes('ult')) mods.vuln += targetStats.ULT_VULN ?? 0;
+    if (spec.kind === 'break') mods.vuln += targetStats.BREAK_VULN ?? 0;
+    mods.dmgBoost += spec.dmgBoost ?? 0;
+
+    const sourceModules = b.mods[src];
+    for (let k = 0; k < sourceModules.length; k++) sourceModules[k].modifyHit?.(b.ctx, src, mods, target, spec);
+    const targetModules = b.mods[target];
+    for (let k = 0; k < targetModules.length; k++) targetModules[k].modifyIncoming?.(b.ctx, target, mods, src, spec);
+
+    const enemy = b.defs[target].enemy;
+    let base = spec.baseOverride ?? scaleStats(spec.scaling, core(sourceStats)) + (spec.flat ?? 0);
+    if (mods.baseMult !== undefined) base *= mods.baseMult;
+    // True damage deals the base value directly, bypassing every damage zone.
+    const bd: Breakdown = spec.trueDamage
+      ? { base, critRate: 0, critDmg: 0, crit: false, critMulti: 1, dmgBoost: 0, def: 0, defMulti: 1, res: 0, resPen: 0, resMulti: 1, vuln: 0, dmgReduction: 0, universal: 1, finalDmg: 0, damage: Math.max(0, base) }
+      : computeDamage({
+          base,
+          critRate: mods.critRate,
+          critDmg: mods.critDmg,
+          forcedCrit: mods.forcedCrit,
+          dmgBoost: mods.dmgBoost,
+          def: targetStats.DEF ?? 0,
+          defIgnore: mods.defIgnore,
+          attackerLevel: b.defs[src].level,
+          res: enemy?.res?.[spec.element] ?? 0,
+          resPen: mods.resPen,
+          vuln: (targetStats.VULN ?? 0) + (targetStats[ELEMENTAL_VULN[spec.element]] ?? 0) + mods.vuln + (b.st.current === target ? (targetStats.TURN_VULN ?? 0) : 0),
+          dmgReduction: (targetStats.DMG_REDUCTION ?? 0) + (enemy?.dmgReduction ?? 0) + (mods.dmgReduction ?? 0),
+          universal: spec.kind === 'break' ? b.rules.breakHitUniversal : enemy && !b.st.units[target].broken ? NOT_BROKEN_MULTIPLIER : 1,
+          finalDmg: mods.finalDmg,
+          roll,
+        });
+
+    if (b.trace.actor >= 0 && enemy && !b.trace.enemiesHit.includes(target)) b.trace.enemiesHit.push(target);
+    // Damage sharing (e.g. Fu Xuan's 窮觀陣): part of the damage aimed at an ally is redirected to another ally.
+    if (bd.damage > 0 && b.defs[target].side === 'ally') {
+      const shares: { owner: number; amount: number }[] = [];
+      let totalShare = 0;
+      for (let k = 0; k < b.mods.length && totalShare < 1; k++) {
+        if (k === target || b.defs[k].side !== 'ally' || !alive(b, k)) continue;
+        const list = b.mods[k];
+        for (let m = 0; m < list.length; m++) {
+          const hook = list[m].sharedDamage;
+          if (!hook) continue;
+          const f = hook(b.ctx, k, target, bd.damage, spec);
+          if (f > 0) {
+            const take = Math.min(1 - totalShare, f);
+            totalShare += take;
+            shares.push({ owner: k, amount: bd.damage * take });
+          }
+        }
+      }
+      if (totalShare > 0) {
+        bd.damage *= 1 - totalShare;
+        for (const sh of shares) redirectedDamage(b, sh.owner, sh.amount, src, spec.kind, spec.element);
+      }
+    }
+    const killed = damageUnit(b, target, bd.damage, src, spec.kind, spec.element);
+    const broke = spec.toughness ? toughnessDamage(b, src, target, spec.toughness, spec.element, spec.ignoreWeakness, spec.toughnessFactor) : false;
+    const result: HitResult = { source: src, target, kind: spec.kind, element: spec.element, damage: bd.damage, crit: bd.crit, killed, broke, breakdown: bd };
+    results.push(result);
+    push(b, 'hit', `${spec.name ?? spec.kind} → ${b.defs[target].name}：${bd.damage.toFixed(0)}${bd.crit ? '（暴擊）' : ''}`, {
+      unit: src,
+      target,
+      data: { kind: spec.kind, element: spec.element, name: spec.name ?? null, crit: bd.crit, killed, broke, toughness: spec.toughness ?? 0, ...breakdownLog(bd) },
+    });
+    emit(b, { type: 'afterHit', source: src, target, kind: spec.kind, damage: bd.damage, crit: bd.crit });
+  }
+  return results;
+}
+
+/** An attack on one or more targets: emits before/after-attack events around its damage instances. */
+export function attack(b: Battle, src: number, targets: number | number[], specs: HitSpec | HitSpec[], kind: DamageKind, name?: string): HitResult[] {
+  const list = (Array.isArray(targets) ? targets : [targets]).filter((t) => alive(b, t));
+  if (!list.length) return [];
+  emit(b, { type: 'beforeAttack', unit: src, targets: list, kind });
+  const results: HitResult[] = [];
+  for (const raw of Array.isArray(specs) ? specs : [specs]) {
+    const spec: HitSpec = { ...raw, name: raw.name ?? name };
+    for (const t of list) results.push(...hit(b, src, t, spec));
+  }
+  const attackKind = kind as 'basic' | 'skill' | 'ult' | 'fua' | 'technique';
+  emit(b, { type: 'afterAttack', unit: src, kind: attackKind, targets: list });
+  return results;
+}
+
+/** One damage-over-time tick on `owner` at the start of its turn. */
+export function tickDot(b: Battle, owner: number, status: StatusInstance): HitResult[] {
+  const dot = status.dot;
+  const source = status.source;
+  if (!dot || source < 0 || !alive(b, owner)) return [];
+  const sourceStats = stats(b, source);
+  let base = dot.targetMaxHpRatio !== undefined
+    ? b.st.units[owner].maxHp * dot.targetMaxHpRatio
+    : scaleStats(dot.scaling, core(sourceStats)) + (dot.flat ?? 0);
+  if (dot.atkCapRatio !== undefined) base = Math.min(base, (sourceStats.ATK ?? 0) * dot.atkCapRatio);
+  if (dot.breakAmount) base += dot.breakAmount * (1 + (sourceStats.BE ?? 0));
+  return hit(b, source, owner, { kind: 'dot', element: dot.element, baseOverride: base * status.stacks, name: dot.name ?? status.name });
+}
+
+/** One heal-over-time tick on `owner` at the start of its turn. */
+export function tickHot(b: Battle, owner: number, status: StatusInstance): void {
+  const hot = status.hot;
+  if (!hot || status.source < 0 || !alive(b, owner)) return;
+  heal(b, status.source, owner, hot.scaling ?? {}, hot.flat ?? 0);
+}
+
+export function createContext(b: Battle): Ctx {
+  return {
+    st: b.st,
+    rules: b.rules,
+    critMode: b.options.critMode,
+    get sp(): number {
+      return b.st.sp;
+    },
+    unit: (i) => b.st.units[i],
+    count: () => b.defs.length,
+    restoreEnergy: (i, amount, reason = '') => {
+      const u = b.st.units[i];
+      const max = b.defs[i].maxEnergy;
+      if (amount <= 0 || max <= 0 || !u.alive) return;
+      const before = u.energy;
+      u.energy = Math.min(max, u.energy + amount);
+      touch(b, i);
+      const gained = u.energy - before;
+      if (gained > 0) {
+        emit(b, { type: 'energy', unit: i, amount: gained, reason });
+        push(b, 'energy', `${b.defs[i].name} 回能 +${gained.toFixed(1)}（${reason}）→ ${u.energy.toFixed(1)}/${max}`, { unit: i, data: { gained, reason, energy: u.energy, max } });
+      }
+    },
+    def: (i) => b.defs[i],
+    touch: (i) => touch(b, i),
+    signal: (target, tag, source = -1) => emit(b, { type: 'targeted', target, source, tag }),
+    stats: (i) => stats(b, i),
+    alive: (i) => alive(b, i),
+    isEnemy: (i) => b.defs[i].side === 'enemy',
+    isBoss: (i) => b.defs[i].enemy?.rank === 'boss',
+    enemiesOf: (i) => foes(b, i),
+    alliesOf: (i) => friends(b, i),
+    taunt: (i) => {
+      const mods = b.mods[i];
+      for (let k = 0; k < mods.length; k++) if (mods[k].taunt?.(b.ctx, i)) return true;
+      return false;
+    },
+    hit: (src, target, spec) => hit(b, src, target, spec),
+    attack: (src, targets, specs, kind, name) => attack(b, src, targets, specs, kind, name),
+    apply: (target, spec, source = -1) => applyStatus(b, target, spec, source),
+    removeStatus: (target, id) => removeStatus(b, target, id),
+    status: (target, id) => b.st.units[target].statuses.find((s) => s.id === id),
+    stacks: (target, id) => b.st.units[target].statuses.filter((s) => s.id === id).reduce((sum, s) => sum + s.stacks, 0),
+    advance: (i, fraction) => advanceUnit(b, i, fraction),
+    delay: (i, fraction) => delayUnit(b, i, fraction),
+    extraTurn: (i) => grantExtraTurn(b, i),
+    gainEnergy: (i, base, reason) => gainEnergy(b, i, base, reason),
+    changeSp: (delta, unit) => changeSp(b, delta, unit ?? -1),
+    heal: (src, target, scaling, flat, bonus) => heal(b, src, target, scaling, flat, bonus),
+    addShield: (target, spec) => {
+      const inst = applyStatus(b, target, { id: spec.id, name: spec.name, kind: 'buff', turns: spec.turns, stats: spec.stats }, spec.source ?? -1);
+      inst.shield = Math.max(inst.shield ?? 0, spec.amount);
+      touch(b, target);
+      push(b, 'status', `${b.defs[target].name} 獲得護盾 ${Math.round(spec.amount)}（${spec.name}）`, { target, data: { shield: spec.amount } });
+      return inst;
+    },
+    toughness: (src, target, amount, element, ignoreWeakness, factorOverride) => toughnessDamage(b, src, target, amount, element, ignoreWeakness, factorOverride),
+    queueFua: (unit, ability, targets) => void b.st.fuaQueue.push({ unit, ability, targets }),
+    note: (text, data) => push(b, 'info', text, { data }),
+    random: () => nextRandom(b.st.rng),
+    lowestHpEnemy: () => {
+      let best = -1;
+      for (const k of foes(b, b.trace.actor >= 0 ? b.trace.actor : 0)) if (best < 0 || b.st.units[k].hp < b.st.units[best].hp) best = k;
+      return best;
+    },
+  };
+}
+
+/** Re-read every unit's speed after a batch of changes, rescaling waiting units' action values. */
+export function resync(b: Battle): void {
+  syncAll(b);
+}

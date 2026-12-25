@@ -1,0 +1,178 @@
+/**
+ * Data validation report.
+ *
+ * Cross-checks the generated database against the raw sources it came from, and re-verifies
+ * every crawled file against the hashes recorded in the provenance manifests.
+ * Writes docs/data-report.json. Exits non-zero only on integrity failures (hash mismatch).
+ */
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { ROOT, rawDir } from '../lib/paths.ts';
+
+const readJson = (file: string): any => JSON.parse(readFileSync(file, 'utf8'));
+const sha = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
+
+const report: any = { generatedAt: new Date().toISOString(), integrity: {}, coverage: {}, crossChecks: {}, gaps: [] };
+
+// 1. integrity: re-hash every file listed in each provenance manifest
+const manifests: [string, string][] = [
+  ['mar7th', 'manifest.json'],
+  ['miyoushe', 'manifest.json'],
+  ['biligame', 'manifest.json'],
+  ['nanoka', 'manifest.json'],
+  ['hsrtrend', 'hsr-trend-manifest.json'],
+];
+for (const [source, manifestName] of manifests) {
+  const manifestPath = rawDir(source, manifestName);
+  if (!existsSync(manifestPath)) {
+    report.gaps.push(`manifest missing: ${source}/${manifestName}`);
+    report.integrity[source] = { ok: 0, bad: 0, missing: 0 };
+    continue;
+  }
+  const manifest = readJson(manifestPath);
+  const base = rawDir(source);
+  let ok = 0;
+  let bad = 0;
+  let missing = 0;
+  for (const entry of manifest.files) {
+    const file = path.join(base, entry.file);
+    if (!existsSync(file)) {
+      missing++;
+      continue;
+    }
+    const bytes = readFileSync(file);
+    if (sha(bytes) === entry.sha256) ok++;
+    else bad++;
+  }
+  report.integrity[source] = { ok, bad, missing, files: manifest.files.length };
+  if (bad > 0) process.exitCode = 1;
+}
+
+// 2. coverage
+const gen = path.join(ROOT, 'packages', 'data', 'src', 'generated');
+const characters = readJson(path.join(gen, 'characters.json')).characters as Record<string, any>;
+const lightCones = readJson(path.join(gen, 'lightCones.json')).lightCones as Record<string, any>;
+const relicSets = readJson(path.join(gen, 'relicSets.json')).relicSets as Record<string, any>;
+const enemies = readJson(path.join(gen, 'enemies.json')).enemies as Record<string, any>;
+const enemyWiki = readJson(path.join(gen, 'enemyWiki.json')).enemyWiki as Record<string, any>;
+const chars = Object.values(characters);
+report.coverage = {
+  characters: chars.length,
+  charactersWithSkillEnergy: chars.filter((c) => Object.values(c.skills).some((s: any) => typeof s.energy === 'number')).length,
+  charactersWithEidolons6: chars.filter((c) => Array.isArray(c.eidolons) && c.eidolons.filter((e: any) => e.rank >= 1 && e.rank <= 6).length === 6).length,
+  charactersWithExtraEidolon: chars.filter((c) => c.extraEidolon).map((c) => `${c.name}(${c.id})：奇緣星魂「${c.extraEidolon.name}」`),
+  lightCones: Object.keys(lightCones).length,
+  lightConesWithPassive: Object.values(lightCones).filter((l) => l.skill).length,
+  relicSets: Object.keys(relicSets).length,
+  enemies: Object.keys(enemies).length,
+  enemyWikiTitles: Object.keys(enemyWiki).length,
+  enemiesWithWikiEntry: Object.values(enemies).filter((e) => enemyWiki[e.name]).length,
+};
+
+// 3. cross-check: skill multipliers Lv1 — official miyoushe table vs StarRailRes params
+const srSkills = readJson(path.join(rawDir('mar7th', 'index_min', 'cht', 'character_skills.json')));
+const srCharsAll = readJson(path.join(rawDir('mar7th', 'index_min', 'cht', 'characters.json')));
+const miyoDir = rawDir('miyoushe', 'characters');
+const KIND_BY_TAG: Record<string, string> = { 普攻: 'basic', 战技: 'skill', 终结技: 'ult' };
+const KIND_BY_TYPE: Record<string, string> = { Normal: 'basic', BPSkill: 'skill', Ultra: 'ult' };
+let compared = 0;
+let matched = 0;
+const mismatches: string[] = [];
+const seenRole = new Set<string>();
+for (const file of readdirSync(miyoDir).filter((f) => f.endsWith('.json'))) {
+  let entry: any;
+  try {
+    entry = readJson(path.join(miyoDir, file));
+  } catch {
+    continue;
+  }
+  if (seenRole.has(String(entry?.data?.content?.id))) continue;
+  const roleKey = String(entry?.data?.content?.title ?? file);
+  void roleKey;
+  const rpg = entry?.data?.content?.rpg_new_tmp_content;
+  if (!rpg || !Array.isArray(rpg.modules)) continue;
+  let roleId: string | null = null;
+  const byKind: Record<string, { percent: number; name: string }> = {};
+  for (const mod of rpg.modules) {
+    for (const comp of mod.components ?? []) {
+      if (comp.componentId !== 'trace_graph') continue;
+      const data = JSON.parse(comp.data);
+      if (data.roleId != null) roleId = String(data.roleId);
+      for (const p of data.points ?? []) {
+        const kind = KIND_BY_TAG[p.tag];
+        if (!kind || byKind[kind]) continue;
+        const row = p.tableData?.rows?.[0];
+        if (!row || row.length < 2) continue;
+        const m = String(row[1]).match(/(\d+(?:\.\d+)?)\s*%/);
+        if (m) byKind[kind] = { percent: Number(m[1]), name: p.name };
+      }
+    }
+  }
+  if (!roleId || seenRole.has(roleId)) continue;
+  seenRole.add(roleId);
+  const srChar = srCharsAll[roleId];
+  if (!srChar) continue;
+  const doneKind = new Set<string>();
+  for (const sid of srChar.skills ?? []) {
+    const s = srSkills[sid];
+    const kind = KIND_BY_TYPE[s?.type];
+    if (!kind || doneKind.has(kind) || !byKind[kind] || !s?.params?.[0]?.[0]) continue;
+    doneKind.add(kind);
+    compared++;
+    const expected = s.params[0][0] * 100;
+    const got = byKind[kind].percent;
+    if (Math.abs(expected - got) <= Math.max(0.6, expected * 0.01)) matched++;
+    else if (mismatches.length < 15) mismatches.push(`${roleId} ${kind}: 米遊社 ${got}% vs StarRailRes ${expected.toFixed(1)}%`);
+  }
+}
+report.crossChecks.skillMultiplierLevel1 = { compared, matched, rate: compared ? matched / compared : 0, mismatches };
+
+// 4. cross-check: enemy toughness display = StanceBase × StanceModify ÷ 3 vs Bilibili wiki 韌性
+const toughnessByName = new Map<string, Set<number>>();
+for (const e of Object.values(enemies)) {
+  const display = Math.round(((e.stanceBase * e.mods.stance) / 3) * 100) / 100;
+  if (!toughnessByName.has(e.name)) toughnessByName.set(e.name, new Set());
+  toughnessByName.get(e.name)!.add(display);
+}
+let tCompared = 0;
+let tMatched = 0;
+const tMismatch: string[] = [];
+for (const [name, wiki] of Object.entries<any>(enemyWiki)) {
+  if (typeof wiki.toughness !== 'number') continue;
+  const set = toughnessByName.get(name);
+  if (!set) continue;
+  tCompared++;
+  if (set.has(wiki.toughness)) tMatched++;
+  else if (tMismatch.length < 15) tMismatch.push(`${name}: wiki=${wiki.toughness}, config=${[...set].join('/')}`);
+}
+report.crossChecks.enemyToughness = { compared: tCompared, matched: tMatched, rate: tCompared ? tMatched / tCompared : 0, mismatches: tMismatch };
+
+// 5. cross-check: enemy weaknesses — config (nanoka) vs wiki (biligame)
+let wCompared = 0;
+let wMatched = 0;
+const wMismatch: string[] = [];
+for (const e of Object.values(enemies) as any[]) {
+  const wiki = enemyWiki[e.name];
+  if (!wiki || !Array.isArray(wiki.weaknesses) || !wiki.weaknesses.length) continue;
+  wCompared++;
+  const a = [...e.weaknesses].sort().join(',');
+  const b = [...wiki.weaknesses].sort().join(',');
+  if (a === b) wMatched++;
+  else if (wMismatch.length < 15) wMismatch.push(`${e.name}(${e.id}): config=${a} wiki=${b}`);
+}
+report.crossChecks.enemyWeaknesses = { compared: wCompared, matched: wMatched, rate: wCompared ? wMatched / wCompared : 0, mismatches: wMismatch };
+
+// 6. sanity: some known values
+report.knownValues = {
+  'Seele Lv80 base ATK (fribbels)': characters['1102']?.stats.ATK,
+  'Seele skill Lv10 multiplier (StarRailRes)': characters['1102']?.skills.skill?.params?.[9]?.[0],
+  'Seele skill energy (official wiki tag)': characters['1102']?.skills.skill?.energy,
+  'Seele skill toughness tag': characters['1102']?.skills.skill?.toughness,
+  'Enemy 501211002 Lv85 growth5 HP (compute: 372×1.5×188.263594×5)': Math.round(372 * 1.5 * 188.263594 * 5),
+  'In the Night S1 CR parameter': lightCones['23001']?.skill?.params?.[0]?.[0],
+};
+
+mkdirSync(path.join(ROOT, 'docs'), { recursive: true });
+writeFileSync(path.join(ROOT, 'docs', 'data-report.json'), JSON.stringify(report, null, 2) + '\n');
+console.log(JSON.stringify({ integrity: report.integrity, coverage: report.coverage, crossChecks: Object.fromEntries(Object.entries(report.crossChecks).map(([k, v]: any) => [k, { compared: v.compared, matched: v.matched, rate: Number(v.rate.toFixed(4)) }])) }, null, 1));

@@ -1,0 +1,10 @@
+{
+  "name": "@srl/kits",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Character kits, light cone passives, relic set effects, enemy AI and team assembly for the simulator",
+  "exports": {
+    ".": "./src/index.ts"
+  }
+}

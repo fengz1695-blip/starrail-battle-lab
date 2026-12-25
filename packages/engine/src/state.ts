@@ -1,0 +1,82 @@
+import type { Json } from './types.ts';
+
+/** One line of the battle log: enough to replay the battle step by step and show every number. */
+export interface LogEntry {
+  /** Sequence number, starting at 1. */
+  i: number;
+  /** Action value elapsed since battle start when this happened. */
+  av: number;
+  /** 1-based cycle: `floor(av / cycleAv) + 1`. */
+  cycle: number;
+  kind: 'turn' | 'action' | 'hit' | 'heal' | 'status' | 'break' | 'energy' | 'sp' | 'death' | 'info' | 'wave';
+  /** Unit the entry is about (actor, source...). */
+  unit?: number;
+  target?: number;
+  text: string;
+  /** Structured details (per-hit breakdown, status spec...). */
+  data?: Json;
+}
+
+/** Per-unit mutable state. Plain data so the whole battle can be cloned with structuredClone. */
+export interface UnitState {
+  hp: number;
+  maxHp: number;
+  energy: number;
+  /** Action value: distance to the unit's next turn. */
+  av: number;
+  /** Speed at the time `av` was last reconciled. */
+  spd: number;
+  toughness: number;
+  broken: boolean;
+  /** Weaknesses added during battle (e.g. Silver Wolf's Skill); combined with `EnemyDef.weaknesses`. */
+  extraWeaknesses: import('./types.ts').Element[];
+  /** Current phase index of a multi-phase enemy (0-based). */
+  phase: number;
+  alive: boolean;
+  deployed: boolean;
+  statuses: import('./status.ts').StatusInstance[];
+  /** Runtime state of each module, in module order. */
+  mods: unknown[];
+  /** Bumped whenever something may have changed this unit's stats. */
+  version: number;
+  /** Cached computed stats, valid while `version` matches. */
+  cache: { version: number; stats: import('./types.ts').Stats } | undefined;
+  /** The unit's next turn is an extra turn (acts immediately after the current one). */
+  extraNext: boolean;
+  /** Action-advance fraction for the unit's next natural turn, accumulated while it is acting. */
+  nextAdvance: number;
+  turns: number;
+  /** Total damage this unit has dealt to the other side. */
+  damageDealt: number;
+}
+
+export type Phase = 'window' | 'done';
+
+export interface BattleState {
+  units: UnitState[];
+  sp: number;
+  /** Technique points left (consumed one per technique at battle start). */
+  techniquePoints: number;
+  /** Indices of the units whose technique actually resolved at battle start. */
+  techniquesCast: number[];
+  totalAv: number;
+  steps: number;
+  /** Number of turns taken by anyone; identifies "the turn in which a status was applied". */
+  turnSeq: number;
+  /** Seeded generator state for crit rolls. */
+  rng: { s: number };
+  phase: Phase;
+  /** Index of the unit whose turn comes next. */
+  next: number;
+  /** Index of the unit whose turn is in progress, -1 outside a turn. */
+  current: number;
+  currentIsExtra: boolean;
+  /** True while turn-end status ticking runs: statuses applied now skip their first tick. */
+  ticking: boolean;
+  wave: number;
+  fuaQueue: { unit: number; ability: string; targets?: number[] }[];
+  log: LogEntry[];
+  statusSeq: number;
+  outcome: 'win' | 'lose' | 'limit' | undefined;
+  outcomeReason: string;
+}

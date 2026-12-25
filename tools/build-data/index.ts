@@ -1,0 +1,589 @@
+/**
+ * Build the simulator's database from the verified crawls in `.cache/raw/`.
+ *
+ * Inputs (all re-verifiable with `npm run crawl:all`):
+ *   fribbels-sparse/repo/src/data/game_data.json   MIT – level-80 stats, traces, light-cone stats
+ *   mar7th/index_min/cht/*.json                    MIT – official zh-TW names/text, skill params, eidolons
+ *   miyoushe/**.json                               official wiki – skill energy / SP / toughness tags
+ *   biligame/{characters,enemies}/*.json           Bilibili wiki – eidolons incl. 奇缘星魂, enemy resistances
+ *   nanoka/hsr-4.8/*.json                          game config tables – enemy base stats & growth tables
+ *
+ * Output: packages/data/src/generated/*.json + tools/../docs/data-report.json (cross-source checks).
+ */
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { ROOT, rawDir } from '../lib/paths.ts';
+import { buildScenarios } from './scenarios.ts';
+
+const outDir = path.join(ROOT, 'packages', 'data', 'src', 'generated');
+mkdirSync(outDir, { recursive: true });
+
+type JsonObj = Record<string, any>;
+const readJson = (file: string): any => JSON.parse(readFileSync(file, 'utf8'));
+const listJson = (dir: string): JsonObj[] => (existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith('.json') && !f.startsWith('_')).map((f) => readJson(path.join(dir, f))) : []);
+const writeJson = (name: string, data: unknown): number => {
+  const text = JSON.stringify(data) + '\n';
+  writeFileSync(path.join(outDir, name), text);
+  return text.length;
+};
+
+const measures: Record<string, any> = { sources: {}, checks: [], gaps: [] };
+
+// ---------------------------------------------------------------------------------------------
+// shared maps
+// ---------------------------------------------------------------------------------------------
+const ELEMENT_MAP: Record<string, string> = {
+  Physical: 'Physical', Fire: 'Fire', Ice: 'Ice', Lightning: 'Lightning', Thunder: 'Lightning', Wind: 'Wind', Quantum: 'Quantum', Imaginary: 'Imaginary',
+};
+const CN_ELEMENT: Record<string, string> = { 物理: 'Physical', 火: 'Fire', 冰: 'Ice', 雷: 'Lightning', 风: 'Wind', 量子: 'Quantum', 虚数: 'Imaginary' };
+const STAT_FROM_FRIBBELS: Record<string, string> = {
+  HP: 'HP', ATK: 'ATK', DEF: 'DEF', SPD: 'SPD', 'CRIT Rate': 'CR', 'CRIT DMG': 'CD',
+  'ATK%': 'ATK_P', 'HP%': 'HP_P', 'DEF%': 'DEF_P', 'SPD%': 'SPD_P', 'Effect Hit Rate': 'EHR', 'Effect RES': 'RES',
+  'Break Effect': 'BE', 'Energy Regeneration Rate': 'ERR', 'Outgoing Healing Boost': 'OHB',
+  'Physical DMG Boost': 'Physical_DMG', 'Fire DMG Boost': 'Fire_DMG', 'Ice DMG Boost': 'Ice_DMG', 'Lightning DMG Boost': 'Lightning_DMG',
+  'Wind DMG Boost': 'Wind_DMG', 'Quantum DMG Boost': 'Quantum_DMG', 'Imaginary DMG Boost': 'Imaginary_DMG',
+};
+/** StarRailRes / game property names → engine stat keys. */
+const PROP_TO_STAT: Record<string, string> = {
+  HPDelta: 'HP_F', AttackDelta: 'ATK_F', DefenceDelta: 'DEF_F', SpeedDelta: 'SPD',
+  HPAddedRatio: 'HP_P', AttackAddedRatio: 'ATK_P', DefenceAddedRatio: 'DEF_P',
+  CriticalChanceBase: 'CR', CriticalDamageBase: 'CD', StatusProbabilityBase: 'EHR', StatusResistanceBase: 'RES',
+  BreakDamageAddedRatioBase: 'BE', EnergyRegenerationRate: 'ERR', HealRatioBase: 'OHB',
+  SpeedAddedRatio: 'SPD_P', SPRatioBase: 'ERR',
+  PhysicalAddedRatio: 'Physical_DMG', FireAddedRatio: 'Fire_DMG', IceAddedRatio: 'Ice_DMG', ThunderAddedRatio: 'Lightning_DMG',
+  WindAddedRatio: 'Wind_DMG', QuantumAddedRatio: 'Quantum_DMG', ImaginaryAddedRatio: 'Imaginary_DMG',
+};
+
+/** Trace stat bonuses: flat HP/ATK/DEF/SPD become pre-flat (equipment-style) additions. */
+function convertStats(src: JsonObj | undefined): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const [key, value] of Object.entries(src ?? {})) {
+    if (typeof value !== 'number') continue;
+    // Flat stats come first: SPD (etc.) must become a pre-flat addition, not a result key.
+    if (key === 'HP') out.HP_F = value;
+    else if (key === 'ATK') out.ATK_F = value;
+    else if (key === 'DEF') out.DEF_F = value;
+    else if (key === 'SPD') out.SPD_F = value;
+    else {
+      const mapped = STAT_FROM_FRIBBELS[key];
+      if (mapped) out[mapped] = value;
+    }
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------------------------
+// 1. characters
+// ---------------------------------------------------------------------------------------------
+const fb = readJson(path.join(rawDir('fribbels-sparse', 'repo', 'src', 'data', 'game_data.json')));
+const srCht = rawDir('mar7th', 'index_min', 'cht');
+const srChars = readJson(path.join(srCht, 'characters.json'));
+const srSkills = readJson(path.join(srCht, 'character_skills.json'));
+const srRanks = readJson(path.join(srCht, 'character_ranks.json'));
+const srLc = readJson(path.join(srCht, 'light_cones.json'));
+const srLcRanks = readJson(path.join(srCht, 'light_cone_ranks.json'));
+const srRelicSets = readJson(path.join(srCht, 'relic_sets.json'));
+const srSubAffixes = readJson(path.join(srCht, 'relic_sub_affixes.json'));
+
+const miyoChars = listJson(rawDir('miyoushe', 'characters'));
+
+interface MiyoEnhancedSkill {
+  name: string;
+  desc: string;
+  params: number[][];
+  subs: { name: string; desc: string }[];
+  tags: string[];
+}
+interface MiyoParse {
+  roleId: string | null;
+  title: string;
+  points: { name: string; kind: string; tag: string; subTags: string[]; desc: string }[];
+  rich: string;
+  /** 角色加強 (enhanced) data from the official wiki's 加強後 section, when present. */
+  enhanced: {
+    skills: Record<string, MiyoEnhancedSkill>;
+    bonusAbilities: { name: string; desc: string; req: string }[];
+    changes: { title: string; detail: string }[];
+  } | null;
+}
+function htmlToPlain(html: string): string {
+  return String(html ?? '')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/p>/gi, '\n')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/\n{2,}/g, '\n')
+    .trim();
+}
+function parseMiyoTable(tableData: { headers?: unknown[]; rows?: unknown[][] } | undefined): number[][] {
+  const cols = Math.max(0, (tableData?.headers?.length ?? 1) - 1);
+  const rows = tableData?.rows ?? [];
+  return rows.map((row) => {
+    const out: number[] = [];
+    for (let c = 1; c <= cols; c++) {
+      const raw = row[c];
+      if (raw == null) {
+        out.push(0);
+        continue;
+      }
+      const text = String(raw).trim();
+      const n = parseFloat(text);
+      out.push(Number.isNaN(n) ? 0 : text.includes('%') ? n / 100 : n);
+    }
+    return out;
+  });
+}
+function parseMiyoEnhanced(data: JsonObj): MiyoParse['enhanced'] {
+  if (!data.isEnhanced || !Array.isArray(data.pointsEnhanced)) return null;
+  const skills: Record<string, MiyoEnhancedSkill> = {};
+  const bonusAbilities: { name: string; desc: string; req: string }[] = [];
+  for (const point of data.pointsEnhanced as JsonObj[]) {
+    const tag = String(point.tag ?? '');
+    const kind = KIND_BY_POINT_TAG[tag];
+    const subs = ((point.subList ?? []) as JsonObj[]).map((s) => ({
+      name: htmlToPlain(String(s.subTitle ?? '')).trim(),
+      desc: htmlToPlain(String(s.subDesc ?? '')),
+    }));
+    if (kind) {
+      skills[kind] = {
+        name: String(point.name ?? kind),
+        desc: subs[0]?.desc ?? '',
+        params: parseMiyoTable(point.tableData as JsonObj),
+        subs,
+        tags: ((point.subList?.[0] as JsonObj | undefined)?.subTag ?? []) as string[],
+      };
+    } else if (tag === '额外能力') {
+      const req = (((point.subList?.[0] as JsonObj | undefined)?.subTag ?? []) as string[])[0] ?? '';
+      bonusAbilities.push({ name: String(point.name ?? ''), desc: subs[0]?.desc ?? '', req });
+    }
+  }
+  const changes = ((data.enhancements ?? []) as JsonObj[]).map((e) => ({ title: String(e.title ?? ''), detail: htmlToPlain(String(e.detail ?? '')) }));
+  return { skills, bonusAbilities, changes };
+}
+function parseMiyoChar(entry: JsonObj): MiyoParse {
+  const content = entry.data.content;
+  const rpg = content.rpg_new_tmp_content;
+  const out: MiyoParse = { roleId: null, title: content.title, points: [], rich: '', enhanced: null };
+  if (!rpg || !Array.isArray(rpg.modules)) return out;
+  for (const mod of rpg.modules) {
+    for (const comp of mod.components ?? []) {
+      if (comp.componentId === 'trace_graph') {
+        try {
+          const data = JSON.parse(comp.data);
+          out.roleId = data.roleId != null ? String(data.roleId) : null;
+          for (const p of data.points ?? []) {
+            const sub = p.subList?.[0];
+            out.points.push({
+              name: p.name ?? '',
+              kind: p.kind ?? '',
+              tag: p.tag ?? '',
+              subTags: sub?.subTag ?? [],
+              desc: String(sub?.subDesc ?? '').replace(/<[^>]+>/g, '').trim(),
+            });
+          }
+          out.enhanced = parseMiyoEnhanced(data);
+        } catch (error) {
+          measures.gaps.push(`miyoushe trace_graph parse failed: ${content.title}`);
+        }
+      } else if (comp.componentId === 'character_rich' && mod.name === '角色星魂') {
+        try {
+          out.rich = String(JSON.parse(comp.data).richText ?? '');
+        } catch {}
+      }
+    }
+  }
+  return out;
+}
+
+const KIND_BY_POINT_TAG: Record<string, string> = { 普攻: 'basic', 战技: 'skill', 终结技: 'ult', 天赋: 'talent', 秘技: 'technique' };
+const KIND_BY_SR_TYPE: Record<string, string> = { Normal: 'basic', BPSkill: 'skill', Ultra: 'ult', Talent: 'talent', Maze: 'technique', MazeNormal: 'technique' };
+
+function parseSkillTags(tags: string[]): { energy?: number; sp?: number; toughness?: number; maxEnergy?: number } {
+  const out: { energy?: number; sp?: number; toughness?: number; maxEnergy?: number } = {};
+  for (const tag of tags) {
+    let m = tag.match(/^回能\s*(-?\d+)/);
+    if (m) out.energy = Number(m[1]);
+    m = tag.match(/^战技点\s*([+-]?\d+)/);
+    if (m) out.sp = Number(m[1]);
+    m = tag.match(/^削韧\s*(\d+)/);
+    if (m) out.toughness = Number(m[1]);
+    m = tag.match(/^能量\s*(\d+)/);
+    if (m) out.maxEnergy = Number(m[1]);
+  }
+  return out;
+}
+
+/** Parse 【1】..【6】 and 【奇缘星魂】 sections out of the eidolon rich text (fallback source). */
+function parseRichEidolons(rich: string): { eidolons: { rank: number; name: string; desc: string }[]; extra: { name: string; desc: string } | null } {
+  const plain = rich.replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').trim();
+  const eidolons: { rank: number; name: string; desc: string }[] = [];
+  let extra: { name: string; desc: string } | null = null;
+  const extraAt = plain.search(/【奇缘星魂】/);
+  const main = extraAt >= 0 ? plain.slice(0, extraAt) : plain;
+  const tail = extraAt >= 0 ? plain.slice(extraAt + '【奇缘星魂】'.length).trim() : '';
+  if (tail) {
+    const nl = tail.search(/\s|【/);
+    extra = nl > 0 ? { name: tail.slice(0, nl).trim(), desc: tail.slice(nl).replace(/^【/, '【').trim() } : { name: tail.trim(), desc: '' };
+  }
+  const parts = main.split(/【(\d)】/);
+  for (let i = 1; i + 1 < parts.length; i += 2) {
+    const rank = Number(parts[i]);
+    const body = parts[i + 1].trim();
+    const nl = body.search(/\s/);
+    eidolons.push({ rank, name: nl > 0 ? body.slice(0, nl) : '', desc: nl > 0 ? body.slice(nl).trim() : body });
+  }
+  return { eidolons, extra };
+}
+
+const biligameChars = listJson(rawDir('biligame', 'characters'));
+const bgCharByName = new Map<string, string>();
+for (const entry of biligameChars) {
+  const m = entry.wikitext.match(/\|名称=([^\n|]*)/);
+  if (m) bgCharByName.set(m[1].trim(), entry.wikitext);
+}
+function bgField(wikitext: string, key: string): string | undefined {
+  const m = wikitext.match(new RegExp(`\\|${key}=([^\\n]*)`));
+  return m ? m[1].trim() : undefined;
+}
+function cleanWiki(text: string | undefined): string {
+  if (!text) return '';
+  return text
+    .replace(/\{\{颜色\|[^|]*\|([^}]*)\}\}/g, '$1')
+    .replace(/\{\{效果说明\|([^}]*)\}\}/g, '$1')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .trim();
+}
+
+const miyoByRole = new Map<string, MiyoParse>();
+const miyoTitleToRole = new Map<string, string>();
+for (const entry of miyoChars) {
+  const parsed = parseMiyoChar(entry);
+  if (parsed.roleId) {
+    if (!miyoByRole.has(parsed.roleId)) miyoByRole.set(parsed.roleId, parsed);
+    miyoTitleToRole.set(parsed.title, parsed.roleId);
+  }
+}
+
+const characters: JsonObj = {};
+let bgMatched = 0;
+for (const [id, c] of Object.entries<any>(fb.characters)) {
+  const sr = srChars[id];
+  const miyo = miyoByRole.get(id);
+  const skills: JsonObj = {};
+  const srChar = sr ?? null;
+  // StarRailRes skill params for this character (base id; enhanced variants are prefixed with '1')
+  const srSkillIds: string[] = srChar?.skills ?? [];
+  const srByKind = new Map<string, JsonObj>();
+  for (const sid of srSkillIds) {
+    const s = srSkills[sid];
+    if (!s) continue;
+    const kind = KIND_BY_SR_TYPE[s.type];
+    if (kind && !srByKind.has(kind)) srByKind.set(kind, { ...s, sid });
+    else if (kind === 'technique' && s.icon?.includes('_maze')) srByKind.set(kind, { ...s, sid });
+  }
+  const miyoPoints = miyo?.points ?? [];
+  for (const kind of ['basic', 'skill', 'ult', 'talent', 'technique']) {
+    const point = miyoPoints.find((p) => KIND_BY_POINT_TAG[p.tag] === kind);
+    const srSkill = srByKind.get(kind);
+    const tagInfo = parseSkillTags(point?.subTags ?? []);
+    if (!point && !srSkill) continue;
+    skills[kind] = {
+      id: srSkill?.sid ?? null,
+      name: srSkill?.name ?? point?.name ?? kind,
+      tag: point?.tag ?? kind,
+      desc: point?.desc || srSkill?.desc || '',
+      descZhTw: srSkill?.desc ?? '',
+      ...tagInfo,
+      params: srSkill?.params ?? [],
+      maxLevel: srSkill?.max_level ?? (kind === 'basic' ? 10 : kind === 'talent' ? 15 : 15),
+    };
+  }
+  const bonusAbilities = miyoPoints.filter((p) => p.tag === '额外能力').map((p) => ({ name: p.name, desc: p.desc, req: p.subTags[0] ?? '' }));
+  const bg = bgCharByName.get(miyo?.title ?? '');
+  let eidolons: { rank: number; name: string; desc: string; nameZhTw?: string; descZhTw?: string }[] = [];
+  let extraEidolon: { name: string; desc: string } | null = null;
+  // Bilibili wiki is the only source that carries 奇缘星魂; it also carries all six normal eidolons.
+  if (bg) {
+    bgMatched++;
+    for (let rank = 1; rank <= 6; rank++) {
+      const name = bgField(bg, `星魂${rank}`);
+      const desc = cleanWiki(bgField(bg, `星魂${rank}描述`));
+      if (name || desc) eidolons.push({ rank, name: name ?? '', desc });
+    }
+    const exName = bgField(bg, '奇缘星魂1');
+    const exDesc = cleanWiki(bgField(bg, '奇缘星魂1描述'));
+    if (exName || exDesc) extraEidolon = { name: exName ?? '', desc: exDesc };
+  }
+  // StarRailRes names (zh-TW) preferred for the six normal eidolons; fill from miyoushe rich text otherwise.
+  const richParsed = parseRichEidolons(miyo?.rich ?? '');
+  const srRankIds: string[] = srChar?.ranks ?? [];
+  for (let i = 0; i < srRankIds.length; i++) {
+    const r = srRanks[srRankIds[i]];
+    if (!r) continue;
+    const existing = eidolons.find((e) => e.rank === r.rank);
+    if (existing) {
+      existing.nameZhTw = r.name;
+      existing.descZhTw = r.desc;
+    } else {
+      eidolons.push({ rank: r.rank, name: r.name, desc: r.desc });
+    }
+  }
+  if (eidolons.length === 0 && richParsed.eidolons.length) eidolons = richParsed.eidolons;
+  if (!extraEidolon && richParsed.extra) extraEidolon = richParsed.extra;
+  eidolons.sort((a, b) => a.rank - b.rank);
+
+  // Technique category from the official description:
+  //  attack: 「立即攻击敌人，进入战斗后…」 (only the initiator can trigger theirs)
+  //  field:  「製造…領域／一定區域…」 (at most one field effect exists at a time)
+  //  buff:  every other technique
+  const techniqueDesc = skills.technique?.desc ?? '';
+  const techniqueType: 'attack' | 'field' | 'buff' = /立即攻击敌人|立即攻擊敵人/.test(techniqueDesc) ? 'attack' : /领域|領域|结界|結界|一定区域|一定區域|力场|力場|场地|場地/.test(techniqueDesc) ? 'field' : 'buff';
+  characters[id] = {
+    id,
+    techniqueType,
+    name: srChar?.name ?? c.name,
+    nameEn: c.name,
+    rarity: c.rarity,
+    path: c.path,
+    element: c.element,
+    maxSp: c.max_sp ?? 120,
+    stats: { ...c.stats },
+    traces: convertStats(c.traces),
+    skills,
+    bonusAbilities,
+    eidolons,
+    extraEidolon,
+    enhanced: miyo?.enhanced ?? null,
+    hasMiyousheData: Boolean(miyo),
+  };
+}
+measures.checks.push({ check: 'characters: biligame page matched by name', value: bgMatched, of: Object.keys(characters).length });
+
+// ---------------------------------------------------------------------------------------------
+// 2. light cones
+// ---------------------------------------------------------------------------------------------
+const lightCones: JsonObj = {};
+for (const [id, lc] of Object.entries<any>(fb.lightCones)) {
+  const sr = srLc[id];
+  const rank = srLcRanks[id];
+  lightCones[id] = {
+    id,
+    name: sr?.name ?? lc.name,
+    nameEn: lc.name,
+    rarity: lc.rarity,
+    path: lc.path,
+    stats: { ...lc.stats },
+    skill: rank ? { name: rank.skill, desc: rank.desc, params: rank.params ?? [] } : undefined,
+  };
+}
+let lcMissingSkill = 0;
+for (const id of Object.keys(lightCones)) if (!lightCones[id].skill) lcMissingSkill++;
+
+// ---------------------------------------------------------------------------------------------
+// 3. relic sets + affixes
+// ---------------------------------------------------------------------------------------------
+const relicSets: JsonObj = {};
+for (const [id, set] of Object.entries<any>(srRelicSets)) {
+  const planar = Number(id) >= 300;
+  relicSets[id] = {
+    id,
+    name: set.name,
+    type: planar ? 'planar' : 'cavern',
+    effects: (set.desc ?? []).map((text: string, i: number) => ({ pieces: planar ? 2 : (i + 1) * 2, desc: text, stats: convertPropertyList((set.properties ?? [])[i]) })),
+  };
+}
+function convertPropertyList(list: JsonObj[] | undefined): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const p of list ?? []) {
+    const key = PROP_TO_STAT[p?.type];
+    if (key) out[key] = (out[key] ?? 0) + Number(p.value ?? 0);
+  }
+  return out;
+}
+
+/** 5★ main stat values at +15 (base & per-level increment from fribbels constants, percent stats divided by 100). */
+const MAIN_5 = {
+  'HP': [112.896, 39.5136], 'ATK': [56.448, 19.7568], 'HP_P': [0.06912, 0.024192], 'ATK_P': [0.06912, 0.024192], 'DEF_P': [0.0864, 0.03024],
+  'SPD': [4.032, 1.4], 'CR': [0.05184, 0.018144], 'CD': [0.10368, 0.036288], 'EHR': [0.06912, 0.024192], 'BE': [0.10368, 0.036288],
+  'ERR': [0.031104, 0.010886], 'OHB': [0.055296, 0.019354],
+  'Physical_DMG': [0.062208, 0.021773], 'Fire_DMG': [0.062208, 0.021773], 'Ice_DMG': [0.062208, 0.021773], 'Lightning_DMG': [0.062208, 0.021773],
+  'Wind_DMG': [0.062208, 0.021773], 'Quantum_DMG': [0.062208, 0.021773], 'Imaginary_DMG': [0.062208, 0.021773],
+} as const;
+const mainAt15: Record<string, number> = {};
+for (const [key, [base, inc]] of Object.entries(MAIN_5)) {
+  mainAt15[key] = Math.round((base + inc * 15) * 10000) / 10000;
+}
+const slots: Record<string, string[]> = {
+  head: ['HP'], hands: ['ATK'], body: ['HP_P', 'ATK_P', 'DEF_P', 'CR', 'CD', 'OHB', 'EHR'], feet: ['HP_P', 'ATK_P', 'DEF_P', 'SPD'],
+  sphere: ['HP_P', 'ATK_P', 'DEF_P', 'Physical_DMG', 'Fire_DMG', 'Ice_DMG', 'Lightning_DMG', 'Wind_DMG', 'Quantum_DMG', 'Imaginary_DMG'],
+  rope: ['HP_P', 'ATK_P', 'DEF_P', 'ERR', 'BE'],
+};
+const subRolls: Record<string, number[]> = {};
+for (const affix of Object.values<any>(srSubAffixes['5'].affixes)) {
+  const key = PROP_TO_STAT[affix.property];
+  if (!key) continue;
+  const values = [0, 1, 2, 3].map((i) => affix.base + affix.step * Math.min(i, affix.step_num ?? 1));
+  subRolls[key] = [values[0], values[1], values[2]].map((v) => Math.round(v * 1e6) / 1e6);
+}
+// SPD from StarRailRes sub affixes uses "SpeedDelta"; fix integer display
+if (subRolls.SPD) subRolls.SPD = [2, 2.3, 2.6];
+
+// ---------------------------------------------------------------------------------------------
+// 4. enemies: game config tables (nanoka) + Bilibili wiki numeric fields
+// ---------------------------------------------------------------------------------------------
+const nk = rawDir('nanoka', 'hsr-4.8');
+const monsters = readJson(path.join(nk, 'monster.json'));
+const monsterValues = readJson(path.join(nk, 'monstervalue.json'));
+const hardLevel = readJson(path.join(nk, 'HardLevelGroup.json')) as JsonObj[];
+const eliteGroup = readJson(path.join(nk, 'EliteGroup.json')) as JsonObj[];
+const infiniteElite = readJson(path.join(nk, 'InfiniteEliteGroup.json')) as JsonObj[];
+
+const hardTable: Record<string, JsonObj> = {};
+for (const row of hardLevel) {
+  hardTable[`${row.HardLevelGroup}:${row.Level}`] = {
+    atk: row.AttackRatio, def: row.DefenceRatio, hp: row.HPRatio, spd: row.SpeedRatio, stance: row.StanceRatio,
+    statusRes: row.StatusResistance, statusProb: row.StatusProbability,
+  };
+}
+const eliteTable: Record<string, JsonObj> = {};
+for (const row of [...eliteGroup, ...infiniteElite]) {
+  eliteTable[String(row.EliteGroup)] = { atk: row.AttackRatio, def: row.DefenceRatio, hp: row.HPRatio, spd: row.SpeedRatio, stance: row.StanceRatio };
+}
+
+// Bilibili wiki enemies → numeric fields keyed by simplified Chinese title
+const bgEnemyByTitle = new Map<string, JsonObj>();
+for (const entry of listJson(rawDir('biligame', 'enemies'))) {
+  const w: string = entry.wikitext;
+  const name = (bgField(w, '名称') ?? entry.title ?? '').trim();
+  if (!name) continue;
+  const res: Record<string, number> = {};
+  const RES_KEY: Record<string, string> = { 物抗: 'Physical', 火抗: 'Fire', 冰抗: 'Ice', 雷抗: 'Lightning', 风抗: 'Wind', 量子抗: 'Quantum', 虚数抗: 'Imaginary' };
+  for (const [cnField, element] of Object.entries(RES_KEY)) {
+    const raw = bgField(w, cnField);
+    const m = raw?.match(/(-?\d+(?:\.\d+)?)\s*%/);
+    if (m) res[element] = Number(m[1]) / 100;
+  }
+  const skills: { name: string; tag: string; desc: string }[] = [];
+  const skillCount = Number(bgField(w, '技能数') ?? 0);
+  for (let i = 1; i <= Math.min(10, skillCount); i++) {
+    const sName = bgField(w, `技能${i}名称`);
+    if (!sName) continue;
+    skills.push({ name: sName, tag: bgField(w, `技能${i}TAG`) ?? '', desc: cleanWiki(bgField(w, `技能${i}描述`)) });
+  }
+  // Later phases of multi-phase bosses have their own skill sets (阶段2技能N名称/TAG/描述...).
+  const skillPhases: { phase: number; skills: { name: string; tag: string; desc: string }[] }[] = [];
+  for (let phase = 2; phase <= 5; phase++) {
+    const count = Number(bgField(w, `阶段${phase}技能数`) ?? 0);
+    const list: { name: string; tag: string; desc: string }[] = [];
+    for (let i = 1; i <= Math.min(12, count); i++) {
+      const sName = bgField(w, `阶段${phase}技能${i}名称`);
+      if (!sName) continue;
+      list.push({ name: sName, tag: bgField(w, `阶段${phase}技能${i}TAG`) ?? '', desc: cleanWiki(bgField(w, `阶段${phase}技能${i}描述`)) });
+    }
+    if (list.length) skillPhases.push({ phase, skills: list });
+  }
+  bgEnemyByTitle.set(name, {
+    type: cleanWiki(bgField(w, '类型')),
+    series: bgField(w, '系列') ?? '',
+    weaknesses: (bgField(w, '弱点') ?? '').split(/[、,，]/).map((s) => CN_ELEMENT[s.trim()]).filter(Boolean),
+    speed: bgField(w, '速度') ?? '',
+    toughness: Number((bgField(w, '韧性') ?? '').replace(/[^\d.]/g, '')) || undefined,
+    resistances: res,
+    statusRes: bgField(w, '状态抵抗') ?? '',
+    attackElement: CN_ELEMENT[(bgField(w, '攻击属性') ?? '').split(/[、,，]/)[0]?.trim() ?? ''] ?? 'Physical',
+    skills,
+    skillPhases,
+  });
+}
+
+const enemies: JsonObj = {};
+const enemyWiki: JsonObj = {};
+let enemyWikiMatched = 0;
+for (const [pid, mon] of Object.entries<any>(monsters)) {
+  const mv = monsterValues[pid];
+  if (!mv) continue;
+  for (const child of mv.child ?? []) {
+    const cid = String(child.Id);
+    const name: string = mon.zh ?? '';
+    const bg = bgEnemyByTitle.get(name);
+    const weakEn: string[] = (child.StanceWeakList ?? mon.weak ?? []).map((w: string) => ELEMENT_MAP[w] ?? w);
+    if (bg && (bg.weaknesses as string[]).length) {
+      const bgSet = new Set(bg.weaknesses as string[]);
+      const same = weakEn.length === bgSet.size && weakEn.every((w) => bgSet.has(w));
+      if (!same) measures.gaps.push(`weakness mismatch ${name} (${cid}): config=${weakEn.join('/')} wiki=${(bg.weaknesses as string[]).join('/')}`);
+    }
+    if (bg) enemyWikiMatched++;
+    enemies[cid] = {
+      id: cid,
+      parent: pid,
+      name,
+      nameEn: mon.en ?? '',
+      rank: mon.rank,
+      weaknesses: weakEn,
+      hpBase: mv.HPBase, atkBase: mv.AttackBase, defBase: mv.DefenceBase, spdBase: mv.SpeedBase, stanceBase: mv.StanceBase,
+      statusResBase: mv.StatusResistanceBase ?? 0, maxPhase: mv.MaxMonsterPhase ?? 1, phases: mv.PhaseList ?? null,
+      mods: {
+        hp: child.HPModifyRatio ?? 1, atk: child.AttackModifyRatio ?? 1, def: child.DefenceModifyRatio ?? 1,
+        spd: child.SpeedModifyRatio ?? 1, spdAdd: child.SpeedModifyValue ?? 0, stance: child.StanceModifyRatio ?? 1,
+        eliteGroup: child.EliteGroup ?? 1, hardLevelGroup: child.HardLevelGroup ?? 1,
+      },
+    };
+    if (bg && !enemyWiki[name]) enemyWiki[name] = { type: bg.type, series: bg.series, weaknesses: bg.weaknesses, speed: bg.speed, toughness: bg.toughness, resistances: bg.resistances, attackElement: bg.attackElement, skills: bg.skills, skillPhases: bg.skillPhases };
+  }
+}
+measures.checks.push({ check: 'enemies: bilibili wiki page matched by name', value: enemyWikiMatched, of: Object.keys(enemies).length });
+
+// ---------------------------------------------------------------------------------------------
+// 5. scenario (endgame mode) metadata from the nanoka config tables
+// ---------------------------------------------------------------------------------------------
+const modes: JsonObj = {};
+for (const [key, file] of [['moc', 'maze.json'], ['fiction', 'maze_extra.json'], ['doom', 'maze_boss.json'], ['peak', 'maze_peak.json']] as const) {
+  const raw = readJson(path.join(nk, file));
+  modes[key] = Object.values<any>(raw).map((m) => ({ id: String(m.id), name: m.zh ?? '', nameEn: m.en ?? '', begin: m.begin ?? '', end: m.end ?? '' })).sort((a, b) => Number(a.id) - Number(b.id));
+}
+
+// ---------------------------------------------------------------------------------------------
+// 6. write outputs
+// ---------------------------------------------------------------------------------------------
+const sizes = {
+  characters: writeJson('characters.json', { version: '4.8', characters }),
+  scenarios: writeJson('scenarios.json', buildScenarios()),
+  lightCones: writeJson('lightCones.json', { version: '4.8', lightCones }),
+  relicSets: writeJson('relicSets.json', { relicSets, mainAt15, mainBase: Object.fromEntries(Object.entries(MAIN_5).map(([key, [base, inc]]) => [key, { base, inc }])), slots, subRolls }),
+  enemies: writeJson('enemies.json', { version: '4.8', enemies }),
+  enemyWiki: writeJson('enemyWiki.json', { enemyWiki }),
+  enemyTables: writeJson('enemyTables.json', { hardTable, eliteTable }),
+  modes: writeJson('modes.json', { modes }),
+  provenance: writeJson('provenance.json', {
+    version: '4.8',
+    builtAt: new Date().toISOString(),
+    sources: [
+      { id: 'mar7th', name: 'Mar-7th/StarRailRes (index_min/cht)', license: 'MIT', manifest: '.cache/raw/mar7th/manifest.json', url: 'https://github.com/Mar-7th/StarRailRes', commit: '03907e798b46f9eb109a1f882055cdf49ce3d374' },
+      { id: 'fribbels', name: 'fribbels/hsr-optimizer (src/data/game_data.json)', license: 'MIT', url: 'https://github.com/fribbels/hsr-optimizer', commit: 'd777202f0eaf414736e0886db18d78117f374c77' },
+      { id: 'miyoushe', name: '米游社·崩坏：星穹铁道WIKI（开拓者笔记）官方 wiki', license: '© miHoYo / HoYoverse; official wiki text with attribution', manifest: '.cache/raw/miyoushe/manifest.json', url: 'https://bbs.mihoyo.com/sr/wiki/' },
+      { id: 'biligame', name: 'wiki.biligame.com/sr（Bilibili 崩坏：星穹铁道 WIKI）', license: '© Bilibili; community wiki with attribution', manifest: '.cache/raw/biligame/manifest.json', url: 'https://wiki.biligame.com/sr/' },
+      { id: 'nanoka', name: 'static.nanoka.cc (game config tables, referenced by hsr-trend.cduyzh.top)', license: 'No license stated by the host; game config data © miHoYo / HoYoverse, republished by nanoka.cc', manifest: '.cache/raw/nanoka/nanoka-manifest.json', url: 'https://static.nanoka.cc/manifest.json' },
+      { id: 'hsrtrend', name: 'hsr-trend.cduyzh.top (endgame statistics site; formula reference, no data copied)', url: 'https://hsr-trend.cduyzh.top/trends/fiction' },
+    ],
+    coverage: {
+      characters: Object.keys(characters).length,
+      charactersWithMiyoushe: Object.values<any>(characters).filter((c) => c.hasMiyousheData).length,
+      lightCones: Object.keys(lightCones).length,
+      lightConesWithoutSkillText: lcMissingSkill,
+      relicSets: Object.keys(relicSets).length,
+      enemies: Object.keys(enemies).length,
+      enemiesWithWiki: enemyWikiMatched,
+    },
+    gaps: measures.gaps,
+  }),
+};
+console.log('generated sizes (bytes):', JSON.stringify(sizes));
+console.log('coverage:', JSON.stringify(JSON.parse(readFileSync(path.join(outDir, 'provenance.json'), 'utf8')).coverage));
+console.log('sample character 1102:', JSON.stringify(characters['1102']).slice(0, 1100));
+console.log('sample enemy:', JSON.stringify(enemies['501211002']).slice(0, 700));
+console.log('enemyWiki names:', Object.keys(enemyWiki).length, JSON.stringify(enemyWiki[Object.keys(enemyWiki)[0]]).slice(0, 500));
+console.log('sample mainAt15:', JSON.stringify(mainAt15));

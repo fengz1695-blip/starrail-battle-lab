@@ -1,0 +1,10 @@
+{
+  "name": "@srl/engine",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Deterministic Honkai: Star Rail combat engine: stats, damage zones, action value, energy, statuses, enemy turns",
+  "exports": {
+    ".": "./src/index.ts"
+  }
+}

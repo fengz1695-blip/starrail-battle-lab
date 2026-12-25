@@ -1,0 +1,619 @@
+import type { Battle, BattleOptions, Module, Rules, Stats, UnitDef } from '../../engine/src/index.ts';
+import { addStats, createBattle } from '../../engine/src/index.ts';
+import { getCharacter, getLightCone, relicPieceStats, relicSetStats, relicStats, skillLevel, type RelicLoadout } from '../../data/src/index.ts';
+import { fireflyCountdownDef, lightningLordDef, lingshaFuyuanDef, robinCountdownDef, topazNumbyDef, JY_TALENT_LL_ID } from './characters.ts';
+import { modState, sv } from './helpers.ts';
+import { buildEnemyUnit, type EnemyBuildOptions } from './enemies.ts';
+import { lightConeModules, lightConeStaticStats, relicModules } from './equipment.ts';
+import { KIT_BUILDERS, SUPPORTED_CHARACTER_IDS } from './registry.ts';
+
+export interface AllyBuildConfig {
+  characterId: string;
+  /** 0–6. */
+  eidolon?: number;
+  /** 奇緣星魂 (7th eidolon node); only available for characters whose data has it. */
+  extraEidolon?: boolean;
+  /** 角色加強 (enhanced version of the kit); only available for characters whose data has it. */
+  enhanced?: boolean;
+  skillLevels?: { basic?: number; skill?: number; ult?: number; talent?: number };
+  lightConeId?: string | null;
+  /** 1–5. */
+  superimposition?: number;
+  relics?: RelicLoadout;
+  technique?: boolean;
+  name?: string;
+}
+
+export interface EnemyConfig extends EnemyBuildOptions {
+  count?: number;
+  wave?: number;
+}
+
+export interface ScenarioConfig {
+  name?: string;
+  /** Flat DMG bonus / reduction / SPD for every ally (stage buffs). */
+  allyDmgBoost?: number;
+  allyDmgReduction?: number;
+  allySpdBonus?: number;
+  /** Multipliers and bonuses applied to every enemy. */
+  enemyHpMult?: number;
+  enemyAtkMult?: number;
+  enemyDmgBoost?: number;
+  enemyDmgReduction?: number;
+}
+
+export interface SimConfig {
+  team: AllyBuildConfig[];
+  enemies: EnemyConfig[];
+  scenario?: ScenarioConfig;
+}
+
+/**
+ * Universal rules used by the simulator: the break-damage formula verified against the
+ * community optimizer, and the per-element weakness-break effects (community-documented values;
+ * see docs/VALIDATION.md "unverified constants").
+ */
+export const SIM_RULES: Partial<Rules> = {
+  cycleAv: 10000,
+  maxSp: 5,
+  basicEnergyFew: 20,
+  basicEnergyMany: 20,
+  basicManyTargets: 3,
+  ultEnergy: 5,
+  hitEnergy: 10,
+  killEnergy: 10,
+  techniqueEnergy: 0,
+  breakDelay: 0.25,
+  nonWeaknessToughnessFactor: 0,
+  breakHitUniversal: 0.9,
+  breakElementScaling: { Physical: 2, Fire: 1, Ice: 1, Lightning: 1, Wind: 1.5, Quantum: 1, Imaginary: 1 },
+  breakEffects: {
+    Physical: { dotTurns: 2, dotMul: 1.2 },
+    Fire: { dotTurns: 2, dotMul: 1.0 },
+    Ice: { control: 'frozen', controlTurns: 1 },
+    Lightning: { dotTurns: 2, dotMul: 1.0 },
+    Wind: { dotTurns: 3, dotMul: 1.0, dotMaxStacks: 5 },
+    Quantum: { extraDelay: 0.2, dotTurns: 1, dotMul: 0.3 },
+    Imaginary: { extraDelay: 0.3, spdDebuff: 0.1, spdTurns: 1 },
+  },
+};
+
+/** Base taunt weight by Path (community-documented aggro values): Defense 150, Destruction 125, Hunt/Erudition 75. */
+const TAUNT_BY_PATH: Record<string, number> = {
+  Preservation: 1.5,
+  Destruction: 1.25,
+  Hunt: 0.75,
+  Erudition: 0.75,
+  Harmony: 1,
+  Nihility: 1,
+  Abundance: 1,
+  Remembrance: 1,
+};
+
+/** Technique categories that differ from the automatic text classification. */
+const TECHNIQUE_TYPE_OVERRIDE: Record<string, 'attack' | 'field' | 'buff'> = {
+  '1213': 'attack', // 掣空如虹 enters 蟠躍 and only triggers when DHIL himself initiates the battle
+};
+
+export function buildAllyUnit(cfg: AllyBuildConfig, index: number): UnitDef {
+  const char = getCharacter(cfg.characterId);
+  if (!char) throw new Error(`未知角色 ${cfg.characterId}`);
+  const builder = KIT_BUILDERS[char.id];
+  if (!builder) throw new Error(`角色「${char.name}」(${char.id}) 的戰鬥行為尚未建模。已支援：${SUPPORTED_CHARACTER_IDS.join(', ')}`);
+  const kit = builder(char);
+  const equipment: Stats = {};
+  const modules: Module[] = [];
+  const lc = getLightCone(cfg.lightConeId);
+  if (lc) {
+    modules.push(...lightConeModules(lc, cfg.superimposition ?? 1));
+  }
+  const relics = cfg.relics ?? {};
+  addStats(equipment, relicStats(relics));
+  modules.push(...relicModules(relics));
+  return {
+    key: `${char.id}:${index}`,
+    name: cfg.name ?? char.name,
+    side: 'ally',
+    order: index,
+    element: char.element,
+    level: 80,
+    // Base stats for percentage scaling = character base + light cone base (flat relic/trace stats are added after %).
+    base: {
+      HP: char.stats.HP + (lc?.stats.HP ?? 0),
+      ATK: char.stats.ATK + (lc?.stats.ATK ?? 0),
+      DEF: char.stats.DEF + (lc?.stats.DEF ?? 0),
+      SPD: char.stats.SPD,
+    },
+    // Every character has base 5% CRIT Rate / 50% CRIT DMG; traces and combat buffs add on top.
+    trace: {
+      ...char.traces,
+      CR: (char.traces.CR ?? 0) + char.stats['CRIT Rate'],
+      CD: (char.traces.CD ?? 0) + char.stats['CRIT DMG'],
+      AGGRO: TAUNT_BY_PATH[char.path] ?? 1,
+    },
+    equipment,
+    maxEnergy: char.maxSp,
+    kit,
+    modules,
+    technique: cfg.technique ?? true,
+    techniqueType: TECHNIQUE_TYPE_OVERRIDE[char.id] ?? char.techniqueType,
+    eidolon: cfg.eidolon ?? 0,
+    extraEidolon: cfg.extraEidolon === true && char.extraEidolon !== null,
+    enhanced: cfg.enhanced === true && char.enhanced !== null,
+    skillLevels: cfg.skillLevels,
+  };
+}
+
+/** Team-wide auras granted by having a character on the team while alive (bonus abilities). */
+function teamAuraModules(team: AllyBuildConfig[]): Module[] {
+  const ids = new Set(team.map((a) => a.characterId));
+  const enh = (id: string): boolean => team.some((a) => a.characterId === id && a.enhanced === true);
+  const out: Module[] = [];
+  const aura = (ownerKitId: string, id: string, name: string, stats: Stats): Module => ({
+    id,
+    name,
+    stats: (ctx) => {
+      for (let i = 0; i < ctx.count(); i++) {
+        if (ctx.def(i).kit.id === ownerKitId && ctx.alive(i)) return stats;
+      }
+      return undefined;
+    },
+  });
+  if (ids.has('1101')) out.push(aura('char:1101', 'aura:1101', '軍勢', { DMG_P: 0.1 }));
+  if (ids.has('1009')) out.push(aura('char:1009', 'aura:1009', '點燃', { Fire_DMG: 0.18 }));
+  if (ids.has('1106')) out.push(aura('char:1106', 'aura:1106', '秘策', { EHR: 0.1 }));
+  if (ids.has('1005')) {
+    // E2 狂想者: team DoT +25% (加強: +33%).
+    out.push(aura('char:1005', 'aura:1005', '狂想者', { DOT_BOOST: enh('1005') ? 0.33 : 0.25 }));
+    if (enh('1005')) {
+      // 加強 A2 折磨: a target with Effect Hit Rate ≥75% gets +100% ATK (applied as a base multiplier on ATK-scaled hits).
+      out.push({
+        id: 'aura:1005e',
+        name: '卡芙卡·折磨（加強）',
+        modifyHit: (ctx, self, mods, target, hit) => {
+          if (!ctx.isEnemy(target) || hit.kind === 'break' || !hit.scaling?.ATK) return;
+          let k = -1;
+          for (let i = 0; i < ctx.count(); i++) {
+            if (ctx.def(i).kit.id === 'char:1005' && ctx.def(i).enhanced && ctx.alive(i)) {
+              k = i;
+              break;
+            }
+          }
+          if (k < 0) return;
+          const s = ctx.stats(self);
+          if ((s.EHR ?? 0) < 0.75 - 1e-9) return;
+          const atk = s.ATK ?? 0;
+          if (atk <= 0) return;
+          const baseAtk = ctx.def(self).base.ATK;
+          mods.baseMult = (mods.baseMult ?? 1) * ((atk + baseAtk) / atk);
+        },
+      });
+    }
+  }
+  // --- Ruan Mei (1303): 物體呼吸中 (all allies BE +20%), talent SPD buff for teammates, E2 ATK +40% vs broken ---
+  if (ids.has('1303')) {
+    const rmChar = getCharacter('1303')!;
+    const findRm = (ctx: { count(): number; def(i: number): UnitDef; alive(i: number): boolean }): number => {
+      for (let i = 0; i < ctx.count(); i++) if (ctx.def(i).kit.id === 'char:1303' && ctx.alive(i)) return i;
+      return -1;
+    };
+    out.push({
+      id: 'aura:1303',
+      name: '阮•梅·分型的螺旋',
+      stats: (ctx, self) => {
+        const rm = findRm(ctx);
+        if (rm < 0) return undefined;
+        const res: Stats = { BE: 0.2 };
+        if (self !== rm) {
+          const def = ctx.def(rm);
+          const lvl = Math.min(15, skillLevel(rmChar, 'talent', def.skillLevels?.talent) + ((def.eidolon ?? 0) >= 3 ? 2 : 0));
+          res.SPD_P = sv(rmChar, 'talent', lvl, 0);
+        }
+        return res;
+      },
+      modifyHit: (ctx, self, mods, target, hit) => {
+        const rm = findRm(ctx);
+        if (rm < 0 || (ctx.def(rm).eidolon ?? 0) < 2) return;
+        if (!ctx.isEnemy(target) || !ctx.unit(target).broken) return;
+        if (hit.kind === 'dot' || hit.kind === 'break') return;
+        if (hit.baseOverride !== undefined || !hit.scaling?.ATK) return;
+        // +40% ATK for this hit = ATK + 0.4 × base ATK; expressed as a base multiplier.
+        const s = ctx.stats(self);
+        const atk = s.ATK ?? 0;
+        if (atk <= 0) return;
+        const baseAtk = ctx.def(self).base.ATK;
+        mods.baseMult = (mods.baseMult ?? 1) * ((atk + 0.4 * baseAtk) / atk);
+      },
+    });
+  }
+  // --- Robin (1309): 調性合頌 (all allies CD), 即興裝飾 (FUA CD +25% during Concerto) ---
+  if (ids.has('1309')) {
+    const robinChar = getCharacter('1309')!;
+    out.push({
+      id: 'aura:1309',
+      name: '知更鳥·調性合頌',
+      stats: (ctx) => {
+        let robin = -1;
+        for (let i = 0; i < ctx.count(); i++) if (ctx.def(i).kit.id === 'char:1309' && ctx.alive(i)) { robin = i; break; }
+        if (robin < 0) return undefined;
+        const def = ctx.def(robin);
+        const lvl = Math.min(15, skillLevel(robinChar, 'talent', def.skillLevels?.talent) + ((def.eidolon ?? 0) >= 5 ? 2 : 0));
+        return { CD: sv(robinChar, 'talent', lvl, 0) };
+      },
+      modifyHit: (ctx, _self, mods, _target, hit) => {
+        if (hit.kind !== 'fua') return;
+        for (let i = 0; i < ctx.count(); i++) {
+          if (ctx.def(i).kit.id === 'char:1309' && ctx.alive(i) && ctx.status(i, 'robin:concerto')) {
+            mods.critDmg += 0.25;
+            break;
+          }
+        }
+      },
+    });
+  }
+  // --- Sparkle (1306): 夜想曲 (base: all allies ATK +15%, Quantum allies +5/15/30% by Quantum count; enhanced: ATK +45%, allies with the skill CD buff get +10% RES PEN) ---
+  if (ids.has('1306')) {
+    const sparkleEnh = enh('1306');
+    out.push({
+      id: 'aura:1306',
+      name: '花火·夜想曲',
+      stats: (ctx, self) => {
+        let sparkleAlive = false;
+        let quantum = 0;
+        for (let i = 0; i < ctx.count(); i++) {
+          const d = ctx.def(i);
+          if (d.side !== 'ally' || d.summon || !ctx.alive(i)) continue;
+          if (d.kit.id === 'char:1306') sparkleAlive = true;
+          if (d.element === 'Quantum') quantum++;
+        }
+        if (!sparkleAlive) return undefined;
+        if (sparkleEnh) {
+          const res: Stats = { ATK_P: 0.45 };
+          // 加強 A6: holding the skill's CRIT DMG buff grants all-type RES PEN +10%.
+          if (ctx.status(self, 'sparkle:skill') !== undefined) res.RES_PEN = 0.1;
+          return res;
+        }
+        if (ctx.def(self).element !== 'Quantum') return { ATK_P: 0.15 };
+        const extra = quantum >= 3 ? 0.3 : quantum === 2 ? 0.15 : quantum === 1 ? 0.05 : 0;
+        return { ATK_P: 0.15 + extra };
+      },
+    });
+  }
+  // --- Fu Xuan (1208): 避厄 (all allies take 18% less DMG while she is alive) + 六壬兆堪 (one control resist per matrix) ---
+  if (ids.has('1208')) {
+    const fxChar = getCharacter('1208')!;
+    const findFx = (ctx: { count(): number; def(i: number): UnitDef; alive(i: number): boolean }): number => {
+      for (let i = 0; i < ctx.count(); i++) if (ctx.def(i).kit.id === 'char:1208' && ctx.alive(i)) return i;
+      return -1;
+    };
+    out.push({
+      id: 'aura:1208',
+      name: '符玄·避厄與六壬兆堪',
+      stats: (ctx, _self) => {
+        const fx = findFx(ctx);
+        if (fx < 0) return undefined;
+        const def = ctx.def(fx);
+        const lvl = Math.min(15, skillLevel(fxChar, 'talent', def.skillLevels?.talent) + ((def.eidolon ?? 0) >= 3 ? 2 : 0));
+        return { DMG_REDUCTION: sv(fxChar, 'talent', lvl, 0) };
+      },
+      immune: (ctx, _self, spec) => {
+        if (spec.kind !== 'control') return false;
+        const fx = findFx(ctx);
+        if (fx < 0 || ctx.status(fx, 'fx:matrix') === undefined) return false;
+        const state = modState<{ sixrenUsed: boolean; sixrenTurn: number }>(ctx, fx, 'char:1208');
+        // 行跡·六壬兆堪: the first enemy action that tries to apply control is resisted for the whole action.
+        if (state.sixrenUsed && state.sixrenTurn !== ctx.st.turnSeq) return false;
+        if (!state.sixrenUsed || state.sixrenTurn !== ctx.st.turnSeq) {
+          state.sixrenUsed = true;
+          state.sixrenTurn = ctx.st.turnSeq;
+          ctx.note('行跡·六壬兆堪：我方全體抵抗本次行動的控制類負面狀態');
+        }
+        return true;
+      },
+    });
+  }
+  // --- Huohuo (1217) E1: while 禳命 is active, all allies gain +12% SPD ---
+  if (ids.has('1217')) {
+    out.push({
+      id: 'aura:1217',
+      name: '藿藿·禳命',
+      stats: (ctx) => {
+        for (let i = 0; i < ctx.count(); i++) {
+          const d = ctx.def(i);
+          if (d.kit.id === 'char:1217' && ctx.alive(i) && (d.eidolon ?? 0) >= 1 && ctx.status(i, 'huo:renling') !== undefined) return { SPD_P: 0.12 };
+        }
+        return undefined;
+      },
+    });
+  }
+  // --- Black Swan (1307) enhanced A6 燭影朕兆: all allies deal +60% of Black Swan's EHR as DMG (max 72%) ---
+  if (ids.has('1307') && enh('1307')) {
+    out.push({
+      id: 'aura:1307e',
+      name: '黑天鵝·燭影朕兆（加強）',
+      modifyHit: (ctx, _self, mods) => {
+        for (let i = 0; i < ctx.count(); i++) {
+          const d = ctx.def(i);
+          if (d.kit.id === 'char:1307' && d.enhanced && ctx.alive(i)) {
+            const boost = Math.min(0.72, 0.6 * (ctx.stats(i).EHR ?? 0));
+            if (boost > 0) mods.dmgBoost += boost;
+            break;
+          }
+        }
+      },
+    });
+  }
+  // --- Jiaoqiu (1218) E1: allies deal +40% DMG to enemies afflicted with 燼煨 ---
+  if (team.some((a) => a.characterId === '1218' && (a.eidolon ?? 0) >= 1)) {
+    out.push({
+      id: 'aura:1218e1',
+      name: '椒丘·星魂1',
+      modifyHit: (ctx, _self, mods, target) => {
+        if (!ctx.isEnemy(target) || ctx.status(target, 'jq:embers') === undefined) return;
+        for (let i = 0; i < ctx.count(); i++) {
+          const d = ctx.def(i);
+          if (d.kit.id === 'char:1218' && ctx.alive(i) && (d.eidolon ?? 0) >= 1) {
+            mods.dmgBoost += 0.4;
+            break;
+          }
+        }
+      },
+    });
+  }
+  // --- Yukong (1207): 鳴弦號令 team ATK% (while holding stacks) + A4 遲彝 all-allies Imaginary DMG +12% ---
+  if (ids.has('1207')) {
+    const ykChar = getCharacter('1207')!;
+    out.push({
+      id: 'aura:1207',
+      name: '馭空·鳴弦號令與遲彝',
+      stats: (ctx) => {
+        let yk = -1;
+        for (let i = 0; i < ctx.count(); i++) {
+          if (ctx.def(i).kit.id === 'char:1207' && ctx.alive(i)) {
+            yk = i;
+            break;
+          }
+        }
+        if (yk < 0) return undefined;
+        const res: Stats = { Imaginary_DMG: 0.12 };
+        const state = modState<{ roar: number }>(ctx, yk, 'char:1207');
+        if ((state.roar ?? 0) > 0) {
+          const def = ctx.def(yk);
+          const lvl = Math.min(15, skillLevel(ykChar, 'skill', def.skillLevels?.skill) + ((def.eidolon ?? 0) >= 3 ? 2 : 0));
+          res.ATK_P = sv(ykChar, 'skill', lvl, 1);
+        }
+        return res;
+      },
+    });
+  }
+  // --- Lynx (1110) E2: a target holding Survival Response resists one debuff per survival application ---
+  if (team.some((a) => a.characterId === '1110' && (a.eidolon ?? 0) >= 2)) {
+    out.push({
+      id: 'aura:1110e2',
+      name: '玲可·星魂2',
+      immune: (ctx, self, spec) => {
+        if (spec.kind !== 'debuff' && spec.kind !== 'dot' && spec.kind !== 'control') return false;
+        let lynx = -1;
+        for (let i = 0; i < ctx.count(); i++) {
+          const d = ctx.def(i);
+          if (d.kit.id === 'char:1110' && ctx.alive(i) && (d.eidolon ?? 0) >= 2) {
+            lynx = i;
+            break;
+          }
+        }
+        if (lynx < 0) return false;
+        const survival = ctx.status(self, 'lynx:survival');
+        if (!survival || survival.source !== lynx) return false;
+        const state = modState<{ e2Ready?: Record<string, boolean> }>(ctx, lynx, 'char:1110');
+        const key = String(self);
+        if (!state.e2Ready || !state.e2Ready[key]) return false;
+        state.e2Ready[key] = false;
+        ctx.note(`星魂2·便攜爐具的正午：${ctx.def(self).name} 抵抗 1 次負面效果`);
+        return true;
+      },
+    });
+  }
+  // --- Gepard (1104) E4: while Gepard is on the field, all allies gain +20% Effect RES ---
+  if (team.some((a) => a.characterId === '1104' && (a.eidolon ?? 0) >= 4)) {
+    out.push({
+      id: 'aura:1104e4',
+      name: '傑帕德·星魂4',
+      stats: (ctx) => {
+        for (let i = 0; i < ctx.count(); i++) {
+          const d = ctx.def(i);
+          if (d.kit.id === 'char:1104' && ctx.alive(i) && (d.eidolon ?? 0) >= 4) return { RES: 0.2 };
+        }
+        return undefined;
+      },
+    });
+  }
+  // --- Lingsha (1222) E6: while 浮元 is active, all enemies have −20% all-type RES ---
+  if (team.some((a) => a.characterId === '1222' && (a.eidolon ?? 0) >= 6)) {
+    out.push({
+      id: 'aura:1222e6',
+      name: '靈砂·星魂6',
+      modifyHit: (ctx, _self, mods, target) => {
+        if (!ctx.isEnemy(target)) return;
+        for (let i = 0; i < ctx.count(); i++) {
+          const d = ctx.def(i);
+          if (d.kit.id === 'lingsha-fuyuan' && ctx.alive(i) && modState<{ actions: number }>(ctx, i, 'lingsha-fuyuan').actions > 0) {
+            mods.resPen += 0.2;
+            break;
+          }
+        }
+      },
+    });
+  }
+  // --- Luocha (1203) E1: while the 結界 field is active, all allies gain +20% ATK ---
+  if (ids.has('1203')) {
+    out.push({
+      id: 'aura:1203',
+      name: '羅剎·濯洗生者',
+      stats: (ctx) => {
+        for (let i = 0; i < ctx.count(); i++) {
+          const d = ctx.def(i);
+          if (d.kit.id === 'char:1203' && ctx.alive(i) && (d.eidolon ?? 0) >= 1 && ctx.status(i, 'luo:field') !== undefined) return { ATK_P: 0.2 };
+        }
+        return undefined;
+      },
+    });
+  }
+  return out;
+}
+
+/** Resolve a simulation configuration into engine unit definitions (allies, summons, enemies). */
+export function buildTeamDefs(config: SimConfig): UnitDef[] {
+  if (config.team.length === 0) throw new Error('隊伍至少需要 1 名角色');
+  if (config.enemies.length === 0) throw new Error('至少需要 1 名敵人');
+  const scenario = config.scenario ?? {};
+  const defs: UnitDef[] = [];
+  const auras = teamAuraModules(config.team);
+
+  for (let i = 0; i < config.team.length; i++) {
+    const cfg = config.team[i];
+    const def = buildAllyUnit(cfg, i);
+    // Scenario buffs
+    const buff = scenario.allyDmgBoost ?? 0;
+    const dr = scenario.allyDmgReduction ?? 0;
+    if (buff || dr) {
+      def.modules!.push({
+        id: 'scenario:ally',
+        name: '場景增益',
+        stats: () => ({ DMG_P: buff, DMG_REDUCTION: dr }),
+      });
+    }
+    if (scenario.allySpdBonus) def.equipment.SPD_F = (def.equipment.SPD_F ?? 0) + scenario.allySpdBonus;
+    // Team auras (character bonus abilities)
+    def.modules!.push(...auras);
+    // 奇緣星魂 only for characters that actually have it (景元, 黃泉, 丹恆•飲月 in the 4.8 data)
+    if (cfg.extraEidolon && getCharacter(cfg.characterId)?.extraEidolon === null) def.extraEidolon = false;
+    defs.push(def);
+  }
+
+  // Summons: Jing Yuan's Lightning-Lord and Robin's Concerto countdown are created right after all
+  // allies so their master indices are stable.
+  for (let i = 0; i < config.team.length; i++) {
+    const cfg = config.team[i];
+    if (cfg.characterId === '1204') {
+      const char = getCharacter('1204')!;
+      defs.push(lightningLordDef(i, 80, char));
+    }
+    if (cfg.characterId === '1309') {
+      const char = getCharacter('1309')!;
+      defs.push(robinCountdownDef(i, 80, char));
+    }
+    if (cfg.characterId === '1112') {
+      const char = getCharacter('1112')!;
+      defs.push(topazNumbyDef(i, 80, char));
+    }
+    if (cfg.characterId === '1310') {
+      const char = getCharacter('1310')!;
+      defs.push(fireflyCountdownDef(i, 80, char));
+    }
+    if (cfg.characterId === '1222') {
+      const char = getCharacter('1222')!;
+      defs.push(lingshaFuyuanDef(i, 80, char));
+    }
+  }
+
+  // Enemies
+  for (const enemyCfg of config.enemies) {
+    const count = Math.max(1, enemyCfg.count ?? 1);
+    for (let c = 0; c < count; c++) {
+      const order = defs.length;
+      const hpMult = (enemyCfg.hpMult ?? 1) * (scenario.enemyHpMult ?? 1);
+      const atkMult = (enemyCfg.atkMult ?? 1) * (scenario.enemyAtkMult ?? 1);
+      const dmgBoost = (enemyCfg.dmgBoost ?? 0) + (scenario.enemyDmgBoost ?? 0);
+      const dmgReduction = (enemyCfg.dmgReduction ?? 0) + (scenario.enemyDmgReduction ?? 0);
+      const def = buildEnemyUnit({ ...enemyCfg, hpMult, atkMult, dmgBoost, dmgReduction }, order);
+      def.wave = enemyCfg.wave ?? 0;
+      defs.push(def);
+    }
+  }
+  return defs;
+}
+
+/** Build a ready-to-run battle from a configuration. Uses expected-value crits by default. */
+export function createSimulation(config: SimConfig, options: BattleOptions = {}): Battle {
+  const defs = buildTeamDefs(config);
+  return createBattle(defs, { critMode: 'expectation', seed: 1, log: true, maxSteps: 4000, ...options }, SIM_RULES);
+}
+
+export { JY_TALENT_LL_ID };
+
+/** Computed panel stats of an ally configuration in isolation (out of combat, no team auras). */
+export function previewAllyStats(cfg: AllyBuildConfig): Stats | undefined {
+  const def = buildAllyUnit(cfg, 0);
+  // No enemy and no battleStart: conditional/threshold effects and enemy-count passives are not
+  // part of the character-screen panel (they are reported separately by relicThresholdChecks).
+  const b = createBattle([def], { log: false, techniques: false, battleStart: false }, SIM_RULES);
+  return b.ctx.stats(0);
+}
+
+export interface StatSourceRow {
+  label: string;
+  /** Effective contribution to the final panel, in final-stat units (percent bonuses already multiplied by base). */
+  stats: Stats;
+  note?: string;
+}
+
+const SOURCE_CORE = ['HP', 'ATK', 'DEF', 'SPD'] as const;
+const SOURCE_PCT = { HP: 'HP_P', ATK: 'ATK_P', DEF: 'DEF_P', SPD: 'SPD_P' } as const;
+const SOURCE_FLAT = { HP: ['HP_F', 'HP_C'], ATK: ['ATK_F', 'ATK_C'], DEF: ['DEF_F', 'DEF_C'], SPD: ['SPD_F', 'SPD_C'] } as const;
+
+/** Convert one source's raw stat bonuses into final-stat contributions (percent × base + flat). */
+function sourceEffective(row: Stats, base: Record<(typeof SOURCE_CORE)[number], number>): Stats {
+  const out: Stats = {};
+  const coreKeys = new Set<string>([...SOURCE_CORE, ...Object.values(SOURCE_PCT), ...Object.values(SOURCE_FLAT).flat()]);
+  for (const [key, value] of Object.entries(row)) {
+    if (!coreKeys.has(key) && value) out[key as keyof Stats] = value;
+  }
+  for (const key of SOURCE_CORE) {
+    out[key] = base[key] * (row[SOURCE_PCT[key]] ?? 0) + (row[SOURCE_FLAT[key][0]] ?? 0) + (row[SOURCE_FLAT[key][1]] ?? 0);
+  }
+  return out;
+}
+
+/**
+ * A per-source breakdown of the panel stats shown by the configuration UI. `total` is the same
+ * value as `previewAllyStats`; the rows are effective contributions in final-stat units, plus a
+ * final "other" row for battle-start/threshold effects that are not static gear bonuses.
+ */
+export function previewStatSources(cfg: AllyBuildConfig): { rows: StatSourceRow[]; total: Stats } | undefined {
+  const total = previewAllyStats(cfg);
+  const char = getCharacter(cfg.characterId);
+  if (!total || !char) return undefined;
+  const lc = getLightCone(cfg.lightConeId ?? null);
+  const base = {
+    HP: char.stats.HP + (lc?.stats.HP ?? 0),
+    ATK: char.stats.ATK + (lc?.stats.ATK ?? 0),
+    DEF: char.stats.DEF + (lc?.stats.DEF ?? 0),
+    SPD: char.stats.SPD,
+  };
+  const rows: StatSourceRow[] = [];
+  rows.push({
+    label: '基礎（角色＋光錐）',
+    stats: { ...base, CR: char.stats['CRIT Rate'], CD: char.stats['CRIT DMG'] },
+    note: lc ? `光錐基礎：生命 ${lc.stats.HP.toFixed(1)}／攻擊 ${lc.stats.ATK.toFixed(1)}／防禦 ${lc.stats.DEF.toFixed(1)}（計入百分比基礎）` : undefined,
+  });
+  rows.push({ label: '行跡', stats: sourceEffective(char.traces, base) });
+  if (lc) {
+    const passive = lightConeStaticStats(lc, cfg.superimposition ?? 1);
+    if (Object.keys(passive).length) rows.push({ label: '光錐無條件被動', stats: sourceEffective(passive, base) });
+  }
+  const relics: RelicLoadout = cfg.relics ?? {};
+  const piece = relicPieceStats(relics);
+  if (Object.keys(piece).length) rows.push({ label: '遺器主副詞條', stats: sourceEffective(piece, base) });
+  const setStats = relicSetStats(relics);
+  if (Object.keys(setStats).length) rows.push({ label: '套裝靜態效果', stats: sourceEffective(setStats, base) });
+  // Everything the panel counts that is not a static gear bonus (e.g. 301's SPD≥120 ATK, 23000's per-enemy ATK).
+  const sum: Stats = {};
+  for (const row of rows) for (const [key, value] of Object.entries(row.stats)) if (value) sum[key as keyof Stats] = (sum[key as keyof Stats] ?? 0) + value;
+  const other: Stats = {};
+  for (const key of new Set([...Object.keys(total), ...Object.keys(sum)])) {
+    const delta = (total[key as keyof Stats] ?? 0) - (sum[key as keyof Stats] ?? 0);
+    if (Math.abs(delta) > 1e-9) other[key as keyof Stats] = delta;
+  }
+  if (Object.keys(other).length) rows.push({ label: '其他（戰鬥條件／觸發效果）', stats: other });
+  return { rows, total };
+}
