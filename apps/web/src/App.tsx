@@ -7,7 +7,7 @@ import {
   type EnemyData, type RelicLoadout, type RelicPiece, type RelicSlot, type ScenarioMode,
 } from '../../../packages/data/src/index.ts';
 import {
-  SUPPORTED_CHARACTER_IDS, createSimulation, effectiveSkillLevel, previewAllyStats, previewStatSources, speedBreakpoints, turnTimes, SPEED_EFFECTS, relicThresholdChecks,
+  SUPPORTED_CHARACTER_IDS, createSimulation, effectiveSkillLevel, effectiveTechniqueType, previewAllyStats, previewStatSources, speedBreakpoints, turnTimes, SPEED_EFFECTS, relicThresholdChecks,
   type AllyBuildConfig, type SimConfig,
 } from '../../../packages/kits/src/index.ts';
 import { optimizeActions, planDriver, type OptimizeResult } from '../../../packages/optimizer/src/index.ts';
@@ -39,7 +39,7 @@ const STAT_LABEL: Partial<Record<StatKey, string>> = {
   Physical_DMG: '物理增傷', Fire_DMG: '火增傷', Ice_DMG: '冰增傷', Lightning_DMG: '雷增傷', Wind_DMG: '風增傷', Quantum_DMG: '量子增傷', Imaginary_DMG: '虛數增傷',
   VULN: '易傷', DOT_VULN: '持續傷害易傷', DOT_BOOST: '持續傷害增傷', ULT_VULN: '終結技易傷', TURN_VULN: '自身回合易傷', BREAK_VULN: '擊破易傷',
   CD_TAKEN: '暴傷易傷', FUA_VULN: '追加攻擊易傷', DEF_PEN: '防禦穿透', RES_PEN: '抗性穿透', EFFECT_RES_DOWN: '效果抵抗降低',
-  FINAL_DMG: '最終傷害', DMG_REDUCTION: '傷害減免', AGGRO: '仇恨', BREAK_EFF: '擊破效率', HEAL_RECEIVED: '受治療加成',
+  FINAL_DMG: '最終傷害', DMG_REDUCTION: '傷害減免', AGGRO: '仇恨', BREAK_EFF: '擊破效率', HEAL_RECEIVED: '受治療加成', WEAKEN: '虛弱（傷害降低）',
   Physical_RES_PEN: '物理抗性穿透', Fire_RES_PEN: '火抗性穿透', Ice_RES_PEN: '冰抗性穿透', Lightning_RES_PEN: '雷抗性穿透',
   Wind_RES_PEN: '風抗性穿透', Quantum_RES_PEN: '量子抗性穿透', Imaginary_RES_PEN: '虛數抗性穿透',
 };
@@ -59,11 +59,6 @@ const PATH_LABEL: Record<string, string> = { Destruction: '毀滅', Hunt: '巡�
 const elZh = (e: string): string => ELEMENT_LABEL[e] ?? e;
 const pathZh = (p: string): string => PATH_LABEL[p] ?? p;
 const TECH_LABEL: Record<string, string> = { attack: '攻擊開場', field: '場地', buff: '強化' };
-
-/** MoC-style cycle count: 0T covers the first 150 action value, every further 100 action value adds 1T. */
-function tOf(av: number): number {
-  return av <= 150 ? 0 : Math.ceil((av - 150) / 100);
-}
 
 // ---------------------------------------------------------------------------------------------
 // configuration drafts
@@ -136,10 +131,10 @@ const STANDARD_BUILD: Record<string, { set4: string; set2: string; mains: Partia
   '1205': { set4: '113', set2: '301', mains: { body: 'CR', feet: 'HP_P', sphere: 'Wind_DMG', rope: 'HP_P' }, lightCone: '23014' },
   '1201': { set4: '102', set2: '301', mains: { body: 'CR', feet: 'ATK_P', sphere: 'Quantum_DMG', rope: 'ATK_P' }, lightCone: '23000' },
   '1208': { set4: '106', set2: '302', mains: { body: 'HP_P', feet: 'SPD', sphere: 'HP_P', rope: 'ERR' }, lightCone: '23011' },
-  '1217': { set4: '114', set2: '302', mains: { body: 'HP_P', feet: 'SPD', sphere: 'HP_P', rope: 'ERR' }, lightCone: '23034' },
+  '1217': { set4: '114', set2: '302', mains: { body: 'HP_P', feet: 'SPD', sphere: 'HP_P', rope: 'ERR' }, lightCone: '23017' },
   '1006': { set4: '108', set2: '303', mains: { body: 'EHR', feet: 'SPD', sphere: 'Quantum_DMG', rope: 'ERR' }, lightCone: '21015' },
   '1112': { set4: '102', set2: '301', mains: { body: 'CR', feet: 'SPD', sphere: 'Fire_DMG', rope: 'ATK_P' }, lightCone: '24001' },
-  '1203': { set4: '101', set2: '302', mains: { body: 'OHB', feet: 'SPD', sphere: 'ATK_P', rope: 'ERR' }, lightCone: '23034' },
+  '1203': { set4: '101', set2: '302', mains: { body: 'OHB', feet: 'SPD', sphere: 'ATK_P', rope: 'ERR' }, lightCone: '23008' },
   '1211': { set4: '101', set2: '302', mains: { body: 'OHB', feet: 'SPD', sphere: 'HP_P', rope: 'ERR' }, lightCone: '21000' },
   '1308': { set4: '102', set2: '301', mains: { body: 'CR', feet: 'SPD', sphere: 'Lightning_DMG', rope: 'ATK_P' }, lightCone: '24003' },
   '1213': { set4: '102', set2: '301', mains: { body: 'CR', feet: 'SPD', sphere: 'Imaginary_DMG', rope: 'ATK_P' }, lightCone: '23014' },
@@ -215,6 +210,7 @@ function toRelicLoadout(d: AllyDraft): RelicLoadout {
 
 function toAllyConfig(d: AllyDraft): AllyBuildConfig {
   return {
+    name: displayCharName(d.characterId),
     characterId: d.characterId,
     eidolon: d.eidolon,
     extraEidolon: d.extraEidolon,
@@ -227,7 +223,7 @@ function toAllyConfig(d: AllyDraft): AllyBuildConfig {
   };
 }
 
-interface EnemyDraft { enemyId: string; level: number; growth: number; count: number; wave: number; hpMult: number; unitHp?: number; name?: string }
+interface EnemyDraft { enemyId: string; level: number; growth: number; count: number; wave: number; hpMult: number; unitHp?: number; name?: string; hardGroup?: number; eliteGroup?: number }
 
 const ENEMY_OPTIONS: EnemyData[] = (() => {
   const seen = new Set<string>();
@@ -296,6 +292,7 @@ interface Frame {
   avBefore: number;
   totalAv: number;
   cycle: number;
+  t: number;
   sp: number;
   techniquePoints: number;
   log: Battle['st']['log'];
@@ -349,17 +346,18 @@ function snapshot(b: Battle): UnitSnap[] {
   return out;
 }
 
-function runFrames(b: Battle, driver: Driver, maxSteps = 400): Frame[] {
+function runFrames(b: Battle, driver: Driver, maxSteps = 4000): Frame[] {
   const frames: Frame[] = [];
   for (let n = 0; n < maxSteps; n++) {
     const before = b.st.log.length;
     const avBefore = b.st.totalAv;
-    const cycle = Math.floor(avBefore / b.rules.cycleAv) + 1;
+    const t = b.st.cyclesUsed;
+    const cycle = t + 1;
     const r = advance(b, driver);
     const log = b.st.log.slice(before);
     const units = snapshot(b);
     if (r.kind === 'done') {
-      frames.push({ step: n, kind: 'done', label: `戰鬥結束：${r.reason}（${r.outcome === 'win' ? '勝利' : r.outcome === 'lose' ? '戰敗' : '未分勝負'}）`, avBefore, totalAv: b.st.totalAv, cycle, sp: b.st.sp, techniquePoints: b.st.techniquePoints, log, units, outcome: r.outcome });
+      frames.push({ step: n, kind: 'done', label: `戰鬥結束：${r.reason}（${r.outcome === 'win' ? '勝利' : r.outcome === 'lose' ? '戰敗' : '未分勝負'}）`, avBefore, totalAv: b.st.totalAv, cycle, t, sp: b.st.sp, techniquePoints: b.st.techniquePoints, log, units, outcome: r.outcome });
       break;
     }
     const def = b.defs[r.unit];
@@ -367,7 +365,7 @@ function runFrames(b: Battle, driver: Driver, maxSteps = 400): Frame[] {
     const ability = r.kind === 'skip' ? undefined : r.ability;
     const targets = r.kind === 'action' || r.kind === 'ult' ? r.targets : undefined;
     const label = r.kind === 'skip' ? `${def.name} 無法行動（${r.reason}）` : cast ? cast.text : r.kind === 'ult' ? `${def.name} 終結技【${ability}】` : `${def.name}：${ability}`;
-    frames.push({ step: n, kind: r.kind, label, actor: r.unit, ability, targets, avBefore, totalAv: b.st.totalAv, cycle, sp: b.st.sp, techniquePoints: b.st.techniquePoints, log, units });
+    frames.push({ step: n, kind: r.kind, label, actor: r.unit, ability, targets, avBefore, totalAv: b.st.totalAv, cycle, t, sp: b.st.sp, techniquePoints: b.st.techniquePoints, log, units });
   }
   return frames;
 }
@@ -385,9 +383,9 @@ interface Summary {
 function summarize(b: Battle): Summary {
   return {
     outcome: b.st.outcome ?? 'limit',
-    cycles: Math.floor(b.st.totalAv / b.rules.cycleAv) + 1,
+    cycles: b.st.cyclesUsed + 1,
     totalAv: b.st.totalAv,
-    t: tOf(b.st.totalAv),
+    t: b.st.cyclesUsed,
     steps: b.st.steps,
     techniquePointsLeft: b.st.techniquePoints,
     damage: b.defs.map((d, i) => ({ name: d.name, dmg: b.st.units[i].damageDealt })).filter((x) => x.dmg > 0).sort((a, b2) => b2.dmg - a.dmg),
@@ -580,10 +578,10 @@ function AllyEditor({
     <div className="ally-detail">
       <div className="ally-detail-head">
         <div className="detail-identity">
-          <Portrait id={draft.characterId} name={char.name} size={58} />
+          <Portrait id={draft.characterId} name={displayCharName(draft.characterId)} size={58} />
           <div>
             <div className="detail-name-row">
-              <span className="detail-name">{char.name}</span>
+              <span className="detail-name">{displayCharName(draft.characterId)}</span>
               <span className="stars">{'★'.repeat(char.rarity)}</span>
               {saved && <span className="saved-pill">已保存</span>}
             </div>
@@ -671,7 +669,7 @@ function AllyEditor({
             <label title={char.skills.technique?.desc ?? ''}>
               <input type="checkbox" checked={draft.technique} onChange={(e) => set({ technique: e.target.checked })} />
               使用秘技
-              <span className="badge timing">{TECH_LABEL[char.techniqueType] ?? '強化'}</span>
+              <span className="badge timing">{TECH_LABEL[effectiveTechniqueType(char.id, char.techniqueType)] ?? '強化'}</span>
             </label>
           </div>
 
@@ -798,6 +796,10 @@ function AllyEditor({
 function displayCharName(id: string): string {
   const c = CHARACTERS[id];
   if (!c) return id;
+  if (id === '1001') return '三月七・存護';
+  if (id === '1224') return '三月七・巡獵';
+  if (id === '1514') return '艾蓮';
+  if (id === '1515') return '耀嘉音';
   return c.name.includes('{NICKNAME}') ? `開拓者・${pathZh(c.path)}` : c.name;
 }
 
@@ -943,10 +945,10 @@ function TeamSlotCard({
       {draft && char ? (
         <>
           <span className="slot-index">{index + 1}</span>
-          <Portrait id={draft.characterId} name={char.name} size={58} />
+          <Portrait id={draft.characterId} name={displayCharName(draft.characterId)} size={58} />
           <div className="slot-meta">
             <div className="slot-name-row">
-              <span className="slot-name">{char.name}</span>
+              <span className="slot-name">{displayCharName(draft.characterId)}</span>
               {saved && <span className="saved-dot">已保存</span>}
             </div>
             <div className="slot-sub">{elZh(char.element)}・{pathZh(char.path)}・E{draft.eidolon}・{char.rarity}★</div>
@@ -982,6 +984,9 @@ function Breakdown({ data }: { data: Record<string, unknown> }) {
     ['終傷乘區', (1 + Number(data.finalDmg ?? 0)).toFixed(3)],
     ['傷害', fmt(Number(data.damage ?? 0))],
   ];
+  if (Number(data.weaken ?? 0) > 0) {
+    items.splice(8, 0, ['虛弱乘區', (1 - Number(data.weaken)).toFixed(3)]);
+  }
   return (
     <div className="bd">
       {items.map(([k, v]) => (
@@ -1248,7 +1253,7 @@ function BattleView({
           <section className="battle-stage">
             <div className="stage-glow" />
             <div className="stage-topbar">
-              <div className="stage-av-chip"><span>用時</span><b>{tOf(frame.avBefore)} T</b><small>AV {frame.avBefore.toFixed(1)}</small></div>
+              <div className="stage-av-chip"><span>用時</span><b>{frame.t} T</b><small>AV {frame.avBefore.toFixed(1)}</small></div>
               <div className="stage-banner" title={frame.label}>{frame.label}</div>
               <div className="stage-av-chip right"><span>回合</span><b>{frame.cycle}</b><small>SP {frame.sp}</small></div>
             </div>
@@ -1269,7 +1274,7 @@ function BattleView({
               </div>
               <div className="arena-center">
                 <div className="vs-orb">VS</div>
-                <div className="arena-caption">T {tOf(frame.avBefore)}・輪次 {frame.cycle}</div>
+                <div className="arena-caption">T {frame.t}・輪次 {frame.cycle}</div>
               </div>
               <div className="arena-side enemies-side">
                 {enemies.map((u) => (
@@ -1279,7 +1284,7 @@ function BattleView({
             </div>
             <div className="stage-bottom-bar">
               <span>🔎 點擊任一角色卡或「詳情」查看完整數值與 Buff / Debuff</span>
-              <span>行動值 {frame.totalAv.toFixed(1)}・T {tOf(frame.totalAv)}</span>
+              <span>行動值 {frame.totalAv.toFixed(1)}・T {frame.t}</span>
             </div>
           </section>
 
@@ -1297,7 +1302,7 @@ function BattleView({
             <div className="current-action-card">
               <span className={`step-kind ${frame.kind}`}>{kindLabel(frame.kind)}</span>
               <b>{frame.label}</b>
-              <span className="step-meta">輪次 {frame.cycle}・AV {frame.avBefore.toFixed(1)}・T {tOf(frame.avBefore)}・戰技點 {frame.sp}</span>
+              <span className="step-meta">輪次 {frame.cycle}・AV {frame.totalAv.toFixed(1)}・T {frame.t}・戰技點 {frame.sp}</span>
             </div>
           </section>
 
@@ -1325,7 +1330,7 @@ function BattleView({
                       <tr key={k} className={k === index ? 'current' : ''} onClick={() => { setPlaying(false); setIndex(k); }}>
                         <td>{k + 1}</td>
                         <td>{f.cycle}</td>
-                        <td>{tOf(f.avBefore)}T</td>
+                        <td>{f.t}T</td>
                         <td>{f.avBefore.toFixed(1)}</td>
                         <td>{f.kind === 'done' ? '—' : kindLabel(f.kind)}</td>
                         <td>{f.actor !== undefined ? f.units[f.actor]?.name ?? '—' : '—'}</td>
@@ -1475,8 +1480,8 @@ export function App() {
   }, [team, enemies]);
   const breakpointRows = useMemo(() => speedBreakpoints(3, 4), []);
 
-  const attackTechAllies = team.map((d, i) => ({ i, char: getCharacter(d.characterId) })).filter((x) => x.char?.techniqueType === 'attack' && team[x.i].technique);
-  const fieldTechAllies = team.map((d, i) => ({ i, char: getCharacter(d.characterId) })).filter((x) => x.char?.techniqueType === 'field' && team[x.i].technique);
+  const attackTechAllies = team.map((d, i) => ({ i, char: getCharacter(d.characterId) })).filter((x) => x.char && effectiveTechniqueType(x.char.id, x.char.techniqueType) === 'attack' && team[x.i].technique);
+  const fieldTechAllies = team.map((d, i) => ({ i, char: getCharacter(d.characterId) })).filter((x) => x.char && effectiveTechniqueType(x.char.id, x.char.techniqueType) === 'field' && team[x.i].technique);
   const effInitiator = attackTechAllies.find((x) => x.i === techInitiator)?.i ?? attackTechAllies[0]?.i;
 
   const scSeasons = SCENARIOS[scMode] ?? [];
@@ -1504,11 +1509,22 @@ export function App() {
     const char = CHARACTERS[id];
     if (!char) return;
     if (!SUPPORTED_CHARACTER_IDS.includes(id)) {
-      toastMsg(`${char.name} 的戰鬥腳本尚未建模（僅資料入庫，見 COVERAGE.md）`);
+      toastMsg(`${displayCharName(id)} 的戰鬥腳本尚未建模（僅資料入庫，見 COVERAGE.md）`);
       return;
     }
     const saved = savedBuilds[id];
     const draft = useSaved && saved ? CLONE_DRAFT(saved) : defaultDraft(id);
+    // March 7th (Preservation 1001 / Hunt 1224) are alternate forms of the same character.
+    const otherForm = id === '1001' ? '1224' : id === '1224' ? '1001' : null;
+    const otherIdx = otherForm ? team.findIndex((x) => x.characterId === otherForm) : -1;
+    if (otherIdx >= 0) {
+      const next = team.slice();
+      next[otherIdx] = draft;
+      setTeam(next);
+      setSelectedSlot(otherIdx);
+      toastMsg(`${displayCharName(id)} 與 ${displayCharName(otherForm!)} 為同一角色，已替換第 ${otherIdx + 1} 位隊員`);
+      return;
+    }
     const existing = team.findIndex((x) => x.characterId === id);
     if (existing >= 0) {
       if (useSaved) {
@@ -1516,24 +1532,24 @@ export function App() {
         next[existing] = draft;
         setTeam(next);
         setSelectedSlot(existing);
-        toastMsg(`已套用「${char.name}」的保存配置`);
+        toastMsg(`已套用「${displayCharName(id)}」的保存配置`);
       } else {
         setSelectedSlot(existing);
-        toastMsg(`「${char.name}」已在小隊中，已選取該位置`);
+        toastMsg(`「${displayCharName(id)}」已在小隊中，已選取該位置`);
       }
       return;
     }
     if (team.length < 4) {
       setTeam([...team, draft]);
       setSelectedSlot(team.length);
-      toastMsg(useSaved ? `已套用「${char.name}」的保存配置並加入小隊` : `已將「${char.name}」加入小隊`);
+      toastMsg(useSaved ? `已套用「${displayCharName(id)}」的保存配置並加入小隊` : `已將「${displayCharName(id)}」加入小隊`);
     } else {
       const idx = Math.max(0, Math.min(3, selectedSlot));
       const next = team.slice();
       next[idx] = draft;
       setTeam(next);
       setSelectedSlot(idx);
-      toastMsg(useSaved ? `已套用「${char.name}」的保存配置（第 ${idx + 1} 位）` : `已用「${char.name}」替換第 ${idx + 1} 位隊員`);
+      toastMsg(useSaved ? `已套用「${displayCharName(id)}」的保存配置（第 ${idx + 1} 位）` : `已用「${displayCharName(id)}」替換第 ${idx + 1} 位隊員`);
     }
   }
 
@@ -1563,7 +1579,10 @@ export function App() {
           missing.push(`${m.name}(${m.id})`);
           continue;
         }
-        list.push({ enemyId: m.id, name: m.name, level: m.level, growth: w.waveMultiplier || 1, count: m.count, wave: w.waveIndex - 1, hpMult: 1, unitHp: m.unitHp });
+        list.push({
+          enemyId: m.id, name: m.name, level: m.level, growth: w.waveMultiplier || 1, count: m.count, wave: w.waveIndex - 1, hpMult: 1, unitHp: m.unitHp,
+          hardGroup: m.hardLevelGroup, eliteGroup: m.eliteGroup,
+        });
       }
     }
     if (list.length === 0) {
@@ -1586,8 +1605,10 @@ export function App() {
         enemyId: e.enemyId, level: e.level, growth: e.growth, count: e.count, wave: e.wave, hpMult: e.hpMult,
         ...(e.unitHp !== undefined ? { unitHp: e.unitHp } : {}),
         ...(e.name && e.name !== ENEMIES[e.enemyId]?.name ? { name: e.name } : {}),
+        ...(e.hardGroup !== undefined ? { hardGroup: e.hardGroup } : {}),
+        ...(e.eliteGroup !== undefined ? { eliteGroup: e.eliteGroup } : {}),
       })),
-      scenario: { allyDmgBoost, allyDmgReduction, enemyHpMult, enemyDmgBoost },
+      scenario: { mode: scMode, allyDmgBoost, allyDmgReduction, enemyHpMult, enemyDmgBoost },
     };
   }
 
@@ -1726,7 +1747,7 @@ export function App() {
                 teamInfo={{
                   allyCount: team.length,
                   samePathAllies: team.filter((x) => x !== selectedDraft && getCharacter(x.characterId)?.path === getCharacter(selectedDraft.characterId)?.path).length,
-                  hasSummon: selectedDraft.characterId === '1204',
+                  hasSummon: ['1204', '1112', '1222'].includes(selectedDraft.characterId),
                   position: activeSlot,
                   maxEnergy: getCharacter(selectedDraft.characterId)?.maxSp ?? 0,
                 }}
@@ -1794,17 +1815,17 @@ export function App() {
                 return (
                   <div key={i} className="enemy-row">
                     <div className="enemy-row-top">
-                      <select value={e.enemyId} onChange={(ev) => set({ enemyId: ev.target.value })}>
+                      <select value={e.enemyId} onChange={(ev) => set({ enemyId: ev.target.value, unitHp: undefined, name: undefined, hardGroup: undefined, eliteGroup: undefined })}>
                         {ENEMY_OPTIONS.map((en) => (
                           <option key={en.id} value={en.id}>
                             {en.name}（{RANK_LABEL[en.rank] ?? en.rank}{en.phases && en.phases.length > 1 ? `・${en.phases.length}階段` : ''}・{en.id}）
                           </option>
                         ))}
                       </select>
-                      <label>Lv <NumInput value={e.level} min={1} max={95} width={50} onChange={(v) => set({ level: v })} /></label>
-                      <label>成長 <NumInput value={e.growth} step={0.5} min={0.5} width={52} onChange={(v) => set({ growth: v })} /></label>
+                      <label>Lv <NumInput value={e.level} min={1} max={95} width={50} onChange={(v) => set({ level: v, unitHp: undefined })} /></label>
+                      <label>成長 <NumInput value={e.growth} step={0.5} min={0.5} width={52} onChange={(v) => set({ growth: v, unitHp: undefined })} /></label>
                       <label>血量 <NumInput value={e.hpMult} step={0.1} min={0.05} width={52} onChange={(v) => set({ hpMult: v })} /></label>
-                      <label>數量 <NumInput value={e.count} min={1} max={10} width={44} onChange={(v) => set({ count: v })} /></label>
+                      <label>數量 <NumInput value={e.count} min={1} max={30} width={44} onChange={(v) => set({ count: v })} /></label>
                       <label>波次 <NumInput value={e.wave} min={0} max={3} width={42} onChange={(v) => set({ wave: v })} /></label>
                       <button className="mini-del" onClick={() => setEnemies(enemies.filter((_, k) => k !== i))} title="移除此敵人">✕</button>
                     </div>
@@ -1864,14 +1885,14 @@ export function App() {
                 <div className="row">
                   <label>攻擊開場先手
                     <select value={effInitiator ?? ''} onChange={(e) => setTechInitiator(Number(e.target.value))}>
-                      {attackTechAllies.map((x) => <option key={x.i} value={x.i}>{x.char!.name}（{x.char!.skills.technique?.name ?? '攻擊秘技'}）</option>)}
+                      {attackTechAllies.map((x) => <option key={x.i} value={x.i}>{displayCharName(x.char!.id)}（{x.char!.skills.technique?.name ?? '攻擊秘技'}）</option>)}
                     </select>
                   </label>
                   <span className="note">攻擊開場類秘技只有先手觸發並施放；其餘攻擊型秘技不施放、不扣秘技點。</span>
                 </div>
               )}
               {fieldTechAllies.length > 1 && (
-                <div className="note">場地類秘技最多存在 1 個（官方文字）：由隊伍順序最後的 {fieldTechAllies[fieldTechAllies.length - 1].char!.name} 生效，{fieldTechAllies.slice(0, -1).map((x) => x.char!.name).join('、')} 的場地秘技會被覆蓋且不施放。</div>
+                <div className="note">場地類秘技最多存在 1 個（官方文字）：由隊伍順序最後的 {displayCharName(fieldTechAllies[fieldTechAllies.length - 1].char!.id)} 生效，{fieldTechAllies.slice(0, -1).map((x) => displayCharName(x.char!.id)).join('、')} 的場地秘技會被覆蓋且不施放。</div>
               )}
               <div className="row">
                 <label>尋優 Beam 寬度 <NumInput value={beamWidth} min={4} max={128} onChange={setBeamWidth} /></label>
