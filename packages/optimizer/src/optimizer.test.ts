@@ -119,4 +119,28 @@ describe('optimizer', () => {
     while (!autoB.st.outcome && g3++ < 4000) advance(autoB, autoDriver());
     expect(autoB.st.cyclesUsed).toBe(viaDriver.st.cyclesUsed);
   });
+
+  it('never returns a depth-limited plan slower than plain auto-play', () => {
+    const config: SimConfig = {
+      team: [
+        { characterId: '1102', technique: false, relics: relics('108', '301', 'Quantum_DMG', 'ATK_P') },
+        { characterId: '1101', technique: false, relics: relics('114', '308', 'Wind_DMG', 'ERR') },
+      ],
+      enemies: [{ enemyId: '501211002', level: 85, growth: 1, hpMult: 10, atkMult: 0.05, count: 1 }],
+    };
+    const options = { startEnergyRatio: 1 };
+    const autoBattle = createSimulation(config, { ...options, log: false });
+    let g = 0;
+    while (!autoBattle.st.outcome && g++ < 4000) advance(autoBattle, autoDriver());
+    for (const maxDepth of [1, 4]) {
+      const result = optimizeActions(config, { beamWidth: 4, maxDepth, options });
+      expect(result.outcome).toBe(autoBattle.st.outcome);
+      expect(result.outcome).toBe('win');
+      expect(result.totalAv).toBeLessThanOrEqual(autoBattle.st.totalAv + 1e-6);
+      // The returned plan also replays to the same reported duration.
+      const replay = simulatePlan(config, result.plan, options);
+      expect(replay.battle.st.outcome).toBe('win');
+      expect(replay.battle.st.totalAv).toBeCloseTo(result.totalAv, 6);
+    }
+  });
 });

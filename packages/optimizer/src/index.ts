@@ -81,7 +81,7 @@ export function enemyRemainingHp(b: Battle): number {
 function evaluate(b: Battle): number {
   const st = b.st;
   const remaining = enemyRemainingHp(b);
-  if (st.outcome === 'win') return 1e15 - st.totalAv * 1e3 - st.steps * 10;
+  if (st.outcome === 'win') return 1e15 - st.totalAv * 1e3 - st.steps * 1e-6;
   if (st.outcome === 'lose') return -1e15 - remaining - st.steps;
   // Small tie-breaker for support setup: energy progress, active buffs, broken enemies and
   // toughness damage. It is tiny compared with HP, but keeps zero-damage setup skills alive
@@ -271,6 +271,33 @@ function turnContinuations(
   }
 }
 
+/** Record the regular auto policy's player decisions as a replayable plan. */
+function recordAutoPlan(config: SimConfig, options: BattleOptions = {}): PlanStep[] {
+  const battle = createSimulation(config, { ...options, log: false });
+  const auto = autoDriver();
+  const plan: PlanStep[] = [];
+  const driver: Driver = {
+    ults: (b, next) => {
+      const commands = auto.ults?.(b, next) ?? [];
+      if (!commands.length) return [];
+      const cmd = commands[0];
+      plan.push({ kind: 'ult', unit: cmd.unit, ability: cmd.ability, targets: cmd.targets, atStep: b.st.steps });
+      return [cmd];
+    },
+    action: (b, unit) => {
+      const cmd = auto.action!(b, unit);
+      const def = b.defs[unit];
+      if (def.side === 'ally' && !def.summon) {
+        plan.push({ kind: 'turn', unit, ability: cmd.ability, targets: cmd.targets, atStep: b.st.steps - 1 });
+      }
+      return cmd;
+    },
+  };
+  let guard = 0;
+  while (!battle.st.outcome && guard++ < 10000) advance(battle, driver);
+  return plan;
+}
+
 /**
  * Beam search for the action sequence with the highest evaluation.
  *
@@ -371,18 +398,43 @@ export function optimizeActions(config: SimConfig, options: OptimizeOptions = {}
     if (beam.length && beam.every((n) => n.score >= 1e15)) break; // every survivor already won
   }
 
-  const replay = simulatePlan(config, best.plan, options.options ?? {});
-  const final = replay.battle;
+  // At the search horizon, prefer candidates whose auto-tail actually finishes better
+  // (win/AV/remaining HP) instead of relying only on the heuristic leaf score.
+  let finalPlan = best.plan;
+  let finalReplay = simulatePlan(config, finalPlan, options.options ?? {});
+  let finalScore = evaluate(finalReplay.battle);
+  for (const node of beam) {
+    if (node.battle.st.outcome) continue;
+    const rep = simulatePlan(config, node.plan, options.options ?? {});
+    const score = evaluate(rep.battle);
+    if (score > finalScore) {
+      finalScore = score;
+      finalPlan = node.plan;
+      finalReplay = rep;
+    }
+  }
+  // Beam search is bounded by maxDepth, so on long battles an early greedy horizon can be
+  // slightly worse than simply auto-playing. Return the better of the two (recorded as an
+  // explicit plan so the UI can still replay it step by step).
+  const autoPlan = recordAutoPlan(config, options.options ?? {});
+  const autoReplay = simulatePlan(config, autoPlan, options.options ?? {});
+  const autoScore = evaluate(autoReplay.battle);
+  if (autoScore > finalScore) {
+    finalScore = autoScore;
+    finalPlan = autoPlan;
+    finalReplay = autoReplay;
+  }
+  const final = finalReplay.battle;
   return {
-    plan: best.plan,
+    plan: finalPlan,
     outcome: final.st.outcome ?? 'limit',
-    score: best.score,
+    score: finalScore,
     totalAv: final.st.totalAv,
     steps: final.st.steps,
     enemyRemainingHp: enemyRemainingHp(final),
     enemyStartHp,
     expanded,
-    readable: replay.perStep,
+    readable: finalReplay.perStep,
   };
 }
 
