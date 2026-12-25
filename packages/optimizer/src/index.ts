@@ -83,7 +83,43 @@ function evaluate(b: Battle): number {
   const remaining = enemyRemainingHp(b);
   if (st.outcome === 'win') return 1e15 - st.totalAv * 1e3 - st.steps * 10;
   if (st.outcome === 'lose') return -1e15 - remaining - st.steps;
-  return -remaining + Math.max(0, 30000 - st.totalAv) * 1e-3;
+  // Small tie-breaker for support setup: energy progress, active buffs, broken enemies and
+  // toughness damage. It is tiny compared with HP, but keeps zero-damage setup skills alive
+  // when several branches are nearly equal (e.g. before a slow main DPS gets a turn).
+  let setup = 0;
+  for (let i = 0; i < b.defs.length; i++) {
+    const def = b.defs[i];
+    const u = st.units[i];
+    if (!u.alive || def.summon) continue;
+    if (def.side === 'ally') {
+      if (def.maxEnergy > 0) setup += 0.35 * (u.energy / def.maxEnergy);
+      setup += 0.08 * u.statuses.filter((x) => x.kind === 'buff').length;
+    } else if (def.enemy) {
+      if (u.broken) setup += 0.25;
+      if (def.enemy.maxToughness > 0) setup += 0.15 * Math.max(0, 1 - u.toughness / def.enemy.maxToughness);
+    }
+  }
+  return -remaining + Math.max(0, 30000 - st.totalAv) * 1e-3 + setup * 1e-4;
+}
+
+/** Fingerprint of the battle state, used to collapse identical beam states reached via different orderings. */
+function stateFingerprint(b: Battle): string {
+  const st = b.st;
+  const parts: (string | number)[] = [st.wave, st.sp, st.current, st.next, st.totalAv.toFixed(2), st.outcome ?? ''];
+  for (let i = 0; i < b.defs.length; i++) {
+    const u = st.units[i];
+    parts.push(u.hp.toFixed(1), u.energy.toFixed(1), Number.isFinite(u.av) ? u.av.toFixed(1) : 'inf', u.phase, u.toughness.toFixed(1), u.broken ? 1 : 0, u.alive ? 1 : 0);
+    for (const x of u.statuses) parts.push(x.id, x.stacks, x.remaining ?? -1);
+  }
+  return parts.join('|');
+}
+
+function keepBestState(map: Map<string, Node>, node: Node): void {
+  const key = stateFingerprint(node.battle);
+  const old = map.get(key);
+  if (!old || node.plan.length < old.plan.length || (node.plan.length === old.plan.length && node.score > old.score)) {
+    map.set(key, node);
+  }
 }
 
 type Decision =
@@ -238,49 +274,78 @@ export function optimizeActions(config: SimConfig, options: OptimizeOptions = {}
   let expanded = 0;
   const finished: Node[] = [];
 
-  for (let depth = 0; depth < maxDepth && beam.length > 0; depth++) {
-    const next: Node[] = [];
-    for (const node of beam) {
-      if (node.battle.st.outcome) {
-        finished.push(node);
-        continue;
-      }
-      const decisions = decisionsAt(node.battle);
-      const atStep = node.battle.st.steps;
-      for (const decision of decisions) {
-        const child = cloneBattle(node.battle);
-        expanded++;
-        advance(child, driverFor(decision));
-        const step = stepOf(decision);
-        if (step) step.atStep = atStep;
-        const plan = step ? [...node.plan, step] : node.plan;
-        if (decision.kind === 'turn' && child.st.current >= 0 && !child.st.outcome) {
-          // The ability kept the turn open: finish the whole turn locally so the state is scored
-          // after the setup actions have had their payoff.
-          const counter = { expanded: 0 };
-          const ends: Node[] = [];
-          turnContinuations({ battle: child, plan, score: 0 }, 8, ends, counter);
-          expanded += counter.expanded;
-          for (const end of ends) {
-            next.push(end);
-            if (end.battle.st.outcome === 'win' && end.score > best.score) best = end;
-            if (end.battle.st.outcome) finished.push(end);
-          }
+  interface ExpandContext {
+    next: Node[];
+    finished: Node[];
+  }
+  const expandState = (node: Node, ctx: ExpandContext, autoBudget: number): void => {
+    if (node.battle.st.outcome) {
+      ctx.finished.push(node);
+      if (node.score > best.score) best = node;
+      return;
+    }
+    const decisions = decisionsAt(node.battle);
+    const atStep = node.battle.st.steps;
+    for (const decision of decisions) {
+      const child = cloneBattle(node.battle);
+      expanded++;
+      advance(child, driverFor(decision));
+      if (decision.kind === 'auto') {
+        // Enemy / summon turns do not consume a plan step. Follow the chain within the same
+        // expansion round, still branching on any ultimate that could cut in before them.
+        if (autoBudget <= 0) {
+          const candidate: Node = { battle: child, plan: node.plan, score: evaluate(child) };
+          ctx.next.push(candidate);
           continue;
         }
-        const score = evaluate(child);
-        const candidate: Node = { battle: child, plan, score };
-        next.push(candidate);
-        if (child.st.outcome === 'win' && score > best.score) best = candidate;
-        if (!step) {
-          // Auto turns (enemy / summon) are not plan steps; their sub-plans compete for a beam slot.
-          if (child.st.outcome) finished.push(candidate);
-        }
+        const nextNode: Node = { battle: child, plan: node.plan, score: 0 };
+        expandState(nextNode, ctx, autoBudget - 1);
+        continue;
       }
+      const step = stepOf(decision);
+      if (step) step.atStep = atStep;
+      const plan = step ? [...node.plan, step] : node.plan;
+      if (decision.kind === 'ult') {
+        // Ultimates cost no action value, so they are free interleavings within the same depth.
+        if (autoBudget <= 0) {
+          ctx.next.push({ battle: child, plan, score: evaluate(child) });
+          continue;
+        }
+        expandState({ battle: child, plan, score: evaluate(child) }, ctx, autoBudget - 1);
+        continue;
+      }
+      if (decision.kind === 'turn' && child.st.current >= 0 && !child.st.outcome) {
+        // The ability kept the turn open: finish the whole turn locally so the state is scored
+        // after the setup actions have had their payoff.
+        const counter = { expanded: 0 };
+        const ends: Node[] = [];
+        turnContinuations({ battle: child, plan, score: 0 }, 8, ends, counter);
+        expanded += counter.expanded;
+        for (const end of ends) {
+          ctx.next.push(end);
+          if (end.battle.st.outcome === 'win' && end.score > best.score) best = end;
+          if (end.battle.st.outcome) ctx.finished.push(end);
+        }
+        continue;
+      }
+      const score = evaluate(child);
+      const candidate: Node = { battle: child, plan, score };
+      ctx.next.push(candidate);
+      if (child.st.outcome === 'win' && score > best.score) best = candidate;
+      if (child.st.outcome) ctx.finished.push(candidate);
     }
-    next.sort((a, b) => b.score - a.score);
+  };
+
+  for (let depth = 0; depth < maxDepth && beam.length > 0; depth++) {
+    const ctx: ExpandContext = { next: [], finished: [] };
+    for (const node of beam) expandState(node, ctx, 40);
+    ctx.next.sort((a, b) => b.score - a.score || a.plan.length - b.plan.length);
     // De-duplicate identical states reached through different orderings of equal-value choices.
-    beam = next.slice(0, beamWidth);
+    const deduped = new Map<string, Node>();
+    for (const candidate of ctx.next) keepBestState(deduped, candidate);
+    const sorted = [...deduped.values()].sort((a, b) => b.score - a.score || a.plan.length - b.plan.length);
+    beam = sorted.slice(0, beamWidth);
+    finished.push(...ctx.finished);
     const top = beam[0];
     if (top && !top.battle.st.outcome && top.score > best.score) best = top;
     for (const f of finished) if (f.score > best.score) best = f;
@@ -342,7 +407,7 @@ export function simulatePlan(config: SimConfig, plan: PlanStep[], options: Battl
     // the freed ally act at the same cumulative value as the turn that advanced it.
     const avAfter = battle.st.totalAv;
     perStep.push({
-      cycle: Math.floor(avAfter / battle.rules.cycleAv) + 1,
+      cycle: battle.st.cyclesUsed + 1,
       av: avAfter,
       unit: battle.defs[step.unit].name,
       ability: cast ? cast.text.slice(cast.text.indexOf('【') + 1, cast.text.indexOf('】')) : step.ability,
