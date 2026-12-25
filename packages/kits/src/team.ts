@@ -105,6 +105,7 @@ export const TECHNIQUE_TYPE_OVERRIDE: Record<string, 'attack' | 'field' | 'buff'
   '1314': 'attack', // 獵手的視界：攻擊盲從敵人進戰才觸發全體傷害與當品
   '1225': 'attack', // 攻擊暈眩敵人進戰才觸發自身拉條 40% 與全體防禦降低
   '1317': 'attack', // 忍法•亂披奧義：攻擊敵人進戰才觸發削韌與擊破傷害
+  '1404': 'attack', // 折戟臣服的監牢：主動攻擊被震懾敵人進戰才觸發全體傷害、嘲諷與 50 充能
 };
 
 export function effectiveTechniqueType(charId: string, rawType: string | undefined): 'attack' | 'field' | 'buff' {
