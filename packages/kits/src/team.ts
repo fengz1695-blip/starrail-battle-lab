@@ -5,6 +5,7 @@ import { fireflyCountdownDef, lightningLordDef, lingshaFuyuanDef, robinCountdown
 import { modState, sv } from './helpers.ts';
 import { buildEnemyUnit, type EnemyBuildOptions } from './enemies.ts';
 import { lightConeModules, lightConeStaticStats, relicModules } from './equipment.ts';
+import { ahaCountdownDef } from './elation.ts';
 import { KIT_BUILDERS, SUPPORTED_CHARACTER_IDS } from './registry.ts';
 
 export interface AllyBuildConfig {
@@ -545,6 +546,11 @@ export function buildTeamDefs(config: SimConfig): UnitDef[] {
       const char = getCharacter('1222')!;
       defs.push(lingshaFuyuanDef(i, 80, char));
     }
+  }
+
+  // Aha Instant action-bar marker: present whenever the team has an Elation character.
+  if (config.team.some((cfg) => getCharacter(cfg.characterId)?.path === 'Elation')) {
+    defs.push(ahaCountdownDef(105, config.team.some((cfg) => cfg.characterId === '1511')));
   }
 
   // Enemies

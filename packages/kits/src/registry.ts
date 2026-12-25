@@ -1,11 +1,14 @@
 import type { Kit } from '../../engine/src/index.ts';
 import type { CharacterData } from '../../data/src/index.ts';
+import { trailblazerElationKit } from './elationCharacters.ts';
 import { acheronKit, arlanKit, argentiKit, astaKit, aventurineKit, bailuKit, blackswanKit, bladeKit, bronyaKit, claraKit, danhengILKit, danhengKit, fireflyKit, fuxuanKit, gallagherKit, gepardKit, guinaifenKit, hanyaKit, hertaKit, himekoKit, hookKit, huohuoKit, jadeKit, jiaoqiuKit, jingliuKit, jingyuanKit, kafkaKit, lingshaKit, luochaKit, lukaKit, lynxKit, march7thHuntKit, march7thKit, mishaKit, mozeKit, natashaKit, pelaKit, qingqueKit, ratioKit, robinKit, ruanmeiKit, sampoKit, seeleKit, servalKit, silverwolfKit, sparkleKit, sushangKit, tingyunKit, topazKit, weltKit, xueyiKit, yanqingKit, yukongKit, yunliKit } from './characters.ts';
 
 export type KitBuilder = (char: CharacterData) => Kit;
 
 /** Characters whose full kits (abilities, talent, technique, eidolons, bonus abilities) are modelled. */
 export const KIT_BUILDERS: Record<string, KitBuilder> = {
+  '8009': trailblazerElationKit,
+  '8010': trailblazerElationKit,
   '1102': seeleKit,
   '1101': bronyaKit,
   '1202': tingyunKit,
