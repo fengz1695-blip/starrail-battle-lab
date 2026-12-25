@@ -52,6 +52,8 @@ export interface UnitState {
   turns: number;
   /** Total damage this unit has dealt to the other side. */
   damageDealt: number;
+  /** True after a memosprite has been summoned at least once in this battle. */
+  summonedOnce?: boolean;
 }
 
 export type Phase = 'window' | 'done';
@@ -85,6 +87,12 @@ export interface BattleState {
   fuaQueue: { unit: number; ability: string; targets?: number[] }[];
   log: LogEntry[];
   statusSeq: number;
+  /** Current shared Elation Punchlines (笑點 / 爽點). */
+  punchlines: number;
+  /** Cumulative Elation Punchlines gained across the whole battle. */
+  totalPunchlines: number;
+  /** True while Aha Instant (阿哈時刻) is actively resolving. */
+  ahaInstantActive: boolean;
   outcome: 'win' | 'lose' | 'limit' | undefined;
   outcomeReason: string;
 }

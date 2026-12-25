@@ -69,6 +69,11 @@ export interface Module {
    */
   preventDeath?: (ctx: Ctx, self: number, target: number) => boolean;
   /**
+   * Intercepts HP loss / damage that would push `target` below 1 HP (e.g. Castorice's Netherwing
+   * backup absorbing lethal damage at 500% drain). Return the remaining unabsorbed excess loss.
+   */
+  absorbExcessHpLoss?: (ctx: Ctx, self: number, target: number, excess: number) => number;
+  /**
    * Adjusts (or suppresses, by returning 0) energy gained through the normal Energy system
    * (abilities, being hit, defeating enemies) before Energy Regeneration Rate is applied.
    * Used by characters whose ultimate is not powered by ordinary Energy (Acheron).
@@ -78,6 +83,8 @@ export interface Module {
   on?: (event: GameEvent, ctx: Ctx, self: number) => void;
   /** Adjusts modifiers when `self` is the attacker of `hit`. */
   modifyHit?: (ctx: Ctx, self: number, mods: HitMods, target: number, hit: HitSpec) => void;
+  /** Adjusts modifiers when a memosprite owned by `self` is the attacker of `hit`. */
+  modifyMemospriteHit?: (ctx: Ctx, self: number, memo: number, mods: HitMods, target: number, hit: HitSpec) => void;
   /** Adjusts modifiers when `self` is the target of `hit`. */
   modifyIncoming?: (ctx: Ctx, self: number, mods: HitMods, source: number, hit: HitSpec) => void;
   /**
@@ -112,6 +119,13 @@ export interface Kit extends Module {
   options?: (ctx: Ctx, self: number) => ActionCommand[];
   /** Lists legal ultimate usages right now; empty when the ultimate is not ready. */
   ultOptions?: (ctx: Ctx, self: number) => ActionCommand[];
+  /** Elation Skill (歡愉技) executed during Aha Instant or single-target Elation Skill triggers. */
+  elationSkill?: (
+    ctx: Ctx,
+    self: number,
+    punchlines: number,
+    info: { inAhaInstant: boolean; extraAhaTurn: boolean;ahaDamageTally?: number },
+  ) => { id?: string; name?: string; targets?: number[]; allyTargeted?: boolean } | void;
 }
 
 /**
@@ -170,6 +184,10 @@ export interface UnitDef {
   wave?: number;
   /** Summoned unit (e.g. Lightning-Lord): not targetable, not buffed by ally-wide effects. */
   summon?: boolean;
+  /** True for Remembrance Memosprites (憶靈): real HP, dynamically summoned/dismissed in battle. */
+  memosprite?: boolean;
+  /** True for action-bar countdown markers (Concerto, Combustion, Aha, Supreme Stance, Fever, Wrath). */
+  countdown?: boolean;
   /** Index of the unit that summoned this one; the summon cannot act while its master is controlled or down. */
   master?: number;
   /** Eidolon level 0–6 (allies). */
@@ -282,8 +300,24 @@ export interface Ctx {
   isBoss(i: number): boolean;
   /** Living enemies of unit `i`. */
   enemiesOf(i: number): number[];
-  /** Living allies of unit `i`, including itself. */
+  /** Living allies of unit `i`, including itself (non-summon characters). */
   alliesOf(i: number): number[];
+  /** Living allies of unit `i` PLUS active deployed memosprites on the same side. */
+  teamTargetsOf(i: number): number[];
+  /** Active deployed memosprites owned by `master` (or all active allied memosprites when `master` is omitted). */
+  memospritesOf(master?: number): number[];
+  /** Summon (or ensure deployed) a memosprite unit; returns true when newly summoned onto the field. */
+  summonMemosprite(unit: number, opts?: { hpRatio?: number; noResetAv?: boolean }): boolean;
+  /** Dismiss an active memosprite from the field; returns true if it was active. */
+  dismissMemosprite(unit: number): boolean;
+  /** Consume up to `amount` HP from `target` without reducing below 1 HP; emits `hpLoss` and returns HP lost. */
+  consumeHp(target: number, amount: number, source?: number): number;
+  /** Implant an extra weakness onto an enemy target; emits `weaknessImplant` and returns true if newly added. */
+  implantWeakness(target: number, element: Element, source?: number): boolean;
+  /** Add Punchlines (笑點 / 爽點) to the shared team pool; returns actual amount added. */
+  addPunchlines(amount: number, source?: number): number;
+  /** Emit an engine event to all modules. */
+  emit(event: GameEvent): void;
   /** True while unit `i` taunts enemy single-target attacks. */
   taunt(i: number): boolean;
   /** Deals damage instances from `src` to `target`; no attack events are emitted. */

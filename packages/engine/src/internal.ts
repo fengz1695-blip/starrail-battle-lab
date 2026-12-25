@@ -53,7 +53,7 @@ export interface Battle {
     coalesce: {
       actor: number;
       attacker: number;
-      kind: 'basic' | 'skill' | 'ult' | 'fua' | 'technique' | null;
+      kind: 'basic' | 'skill' | 'ult' | 'fua' | 'technique' | 'elation' | null;
       beforeTargets: number[];
       afterTargets: number[];
     } | null;
@@ -77,9 +77,11 @@ export function alive(b: Battle, i: number): boolean {
 
 /** Whether a control effect currently stops the unit from acting. */
 export function blocked(b: Battle, i: number): boolean {
-  const master = b.defs[i].master;
-  // A summon whose master is down or controlled cannot act at all.
-  if (master !== undefined && (!alive(b, master) || blocked(b, master))) return true;
+  const def = b.defs[i];
+  const master = def.master;
+  // Non-memosprite summons (Lightning-Lord, Numby) cannot act while their master is down or controlled;
+  // Memosprites (憶靈) have their own independent control statuses and disappear separately when master falls.
+  if (master !== undefined && !def.memosprite && !def.countdown && (!alive(b, master) || blocked(b, master))) return true;
   const statuses = b.st.units[i].statuses;
   for (let k = 0; k < statuses.length; k++) if (statuses[k].control === 'frozen' || statuses[k].control === 'stun') return true;
   return false;
@@ -101,20 +103,31 @@ export function cannotAct(b: Battle, i: number): boolean {
   return false;
 }
 
-/** Living units on the other side of `i`. */
+/** Living units on the other side of `i`. On-field memosprites are targetable by enemies. */
 export function foes(b: Battle, i: number): number[] {
   const out: number[] = [];
   const ally = b.defs[i].side === 'ally';
   for (let k = 0; k < b.defs.length; k++) {
-    if ((b.defs[k].side === 'ally') !== ally && !b.defs[k].summon && alive(b, k) && !isOffField(b, k)) out.push(k);
+    const kd = b.defs[k];
+    if ((kd.side === 'ally') !== ally && (!kd.summon || kd.memosprite) && alive(b, k) && !isOffField(b, k)) out.push(k);
   }
   return out;
 }
 
-/** Living units on the same side as `i`, including itself. */
+/** Living non-summon units on the same side as `i`, including itself. */
 export function friends(b: Battle, i: number): number[] {
   const out: number[] = [];
   for (let k = 0; k < b.defs.length; k++) if (b.defs[k].side === b.defs[i].side && !b.defs[k].summon && alive(b, k)) out.push(k);
+  return out;
+}
+
+/** Living units on the same side as `i`, including active deployed memosprites. */
+export function teamTargets(b: Battle, i: number): number[] {
+  const out: number[] = [];
+  for (let k = 0; k < b.defs.length; k++) {
+    const kd = b.defs[k];
+    if (kd.side === b.defs[i].side && (!kd.summon || kd.memosprite) && alive(b, k)) out.push(k);
+  }
   return out;
 }
 

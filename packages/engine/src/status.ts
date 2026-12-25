@@ -51,6 +51,8 @@ export interface StatusSpec {
   maxStacks?: number;
   /** Re-applying refreshes the remaining turns. Default true. */
   refresh?: boolean;
+  /** Non-stackable across different sources ("該效果無法疊加"): matches by `id` regardless of `source`. */
+  unique?: boolean;
   /**
    * Duration is managed by the kit instead of the engine's holder-turn tick (e.g. Robin's skill
    * counts down at Robin's own turn start while it sits on every ally). The engine still stores

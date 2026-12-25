@@ -1,5 +1,5 @@
 import { computeDamage, NOT_BROKEN_MULTIPLIER } from './damage.ts';
-import { alive, cannotAct, core, emit, foes, friends, push, stats, syncAll, syncSpeed, touch, type Battle } from './internal.ts';
+import { alive, cannotAct, core, emit, foes, friends, push, stats, syncAll, syncSpeed, teamTargets, touch, type Battle } from './internal.ts';
 import type { Ctx } from './kit.ts';
 import { nextRandom } from './rng.ts';
 import { combineReduction, scaleStats } from './stats.ts';
@@ -95,11 +95,12 @@ export function applyStatus(b: Battle, target: number, spec: StatusSpec, source 
     push(b, 'info', `${b.defs[target].name} 免疫控制「${spec.name ?? spec.id}」`, { target, data: { id: spec.id } });
     return toInstance({ ...spec, maxStacks: spec.maxStacks ?? 1 }, source, -1);
   }
-  let inst = u.statuses.find((s) => s.id === spec.id && s.source === source);
+  let inst = u.statuses.find((s) => s.id === spec.id && (spec.unique ? true : s.source === source));
   if (inst) {
     const maxStacks = spec.maxStacks ?? 1;
     if (maxStacks > 1) inst.stacks = Math.min(maxStacks, inst.stacks + 1);
     if (spec.refresh !== false) inst.remaining = remainingOf(spec);
+    inst.source = source;
     inst.manualTurns = spec.manualTurns === true ? true : undefined;
     inst.durationLabel = spec.durationLabel;
     if (spec.stats) inst.stats = { ...spec.stats };
@@ -239,15 +240,102 @@ function tryPreventAllyDeath(b: Battle, target: number): boolean {
   return prevented;
 }
 
+function absorbLethalLoss(b: Battle, target: number, excess: number): number {
+  if (excess <= 0 || b.defs[target].side !== 'ally') return excess;
+  let rem = excess;
+  for (let k = 0; k < b.mods.length && rem > 1e-9; k++) {
+    if (k === target || b.defs[k].side !== 'ally' || !alive(b, k)) continue;
+    const list = b.mods[k];
+    for (let m = 0; m < list.length && rem > 1e-9; m++) {
+      const hook = list[m].absorbExcessHpLoss;
+      if (hook) rem = hook(b.ctx, k, target, rem);
+    }
+  }
+  return rem;
+}
+
+export function dismissMemosprite(b: Battle, unitIdx: number): boolean {
+  const def = b.defs[unitIdx];
+  const u = b.st.units[unitIdx];
+  if (!def?.memosprite || !u || (!u.alive && !u.deployed)) return false;
+  u.hp = 0;
+  u.alive = false;
+  u.deployed = false;
+  u.statuses = [];
+  u.extraNext = false;
+  u.nextAdvance = 0;
+  u.thawing = false;
+  u.av = Number.POSITIVE_INFINITY;
+  touch(b, unitIdx);
+  for (let k = 0; k < b.defs.length; k++) if (b.defs[k].side === 'ally') touch(b, k);
+  push(b, 'info', `憶靈「${def.name}」消失`, { unit: unitIdx });
+  emit(b, { type: 'memospriteDisappear', unit: unitIdx, master: def.master ?? -1 });
+  return true;
+}
+
+export function summonMemosprite(b: Battle, unitIdx: number, opts?: { hpRatio?: number; noResetAv?: boolean }): boolean {
+  const def = b.defs[unitIdx];
+  const u = b.st.units[unitIdx];
+  if (!def?.memosprite || !u) return false;
+  if (def.master !== undefined && !alive(b, def.master)) return false;
+  const wasAlive = u.deployed && u.alive;
+  if (wasAlive) return false;
+  const first = !u.summonedOnce;
+  u.summonedOnce = true;
+  u.deployed = true;
+  u.spawned = true;
+  u.alive = true;
+  u.statuses = [];
+  u.extraNext = false;
+  u.nextAdvance = 0;
+  u.thawing = false;
+  touch(b, unitIdx);
+  const s = stats(b, unitIdx);
+  u.maxHp = Math.max(1, s.HP ?? 1);
+  const ratio = Math.min(1, Math.max(0.01, opts?.hpRatio ?? 1));
+  u.hp = Math.max(1, u.maxHp * ratio);
+  u.spd = s.SPD ?? 0;
+  if (!opts?.noResetAv) {
+    u.av = u.spd > 0 && !cannotAct(b, unitIdx) ? b.rules.cycleAv / u.spd : Number.POSITIVE_INFINITY;
+  }
+  for (let k = 0; k < b.defs.length; k++) if (b.defs[k].side === 'ally') touch(b, k);
+  push(b, 'info', `召喚憶靈「${def.name}」（HP ${Math.round(u.hp)}/${Math.round(u.maxHp)}，SPD ${u.spd.toFixed(1)}）`, { unit: def.master, target: unitIdx });
+  emit(b, { type: 'memospriteSummon', unit: unitIdx, master: def.master ?? -1, first });
+  syncAll(b);
+  return true;
+}
+
+export function consumeHp(b: Battle, target: number, amount: number, source = -1): number {
+  const u = b.st.units[target];
+  if (!u || !u.alive || amount <= 0) return 0;
+  const maxDirect = Math.max(0, u.hp - 1);
+  const direct = Math.min(maxDirect, amount);
+  const excess = amount - direct;
+  u.hp -= direct;
+  if (excess > 1e-9) absorbLethalLoss(b, target, excess);
+  if (direct > 0) {
+    touch(b, target);
+    emit(b, { type: 'hpLoss', unit: target, amount: direct, source, consumed: true });
+  }
+  return direct;
+}
+
 function damageUnit(b: Battle, target: number, amount: number, source: number, kind: DamageKind, element: Element): boolean {
   const u = b.st.units[target];
   // Shields absorb damage before HP, consumed in status order; depleted shields expire immediately.
-  const { incoming } = consumeShields(b, target, amount, true);
+  let { incoming } = consumeShields(b, target, amount, true);
+  if (incoming > u.hp - 1 && u.hp >= 1 && b.defs[target].side === 'ally') {
+    const safePart = Math.max(0, u.hp - 1);
+    const excess = incoming - safePart;
+    const remExcess = absorbLethalLoss(b, target, excess);
+    incoming = safePart + remExcess;
+  }
   const dealt = Math.min(u.hp, incoming);
   u.hp -= dealt;
   touch(b, target);
   b.st.units[source].damageDealt += dealt;
   emit(b, { type: 'damage', source, target, amount: dealt, kind, element });
+  if (dealt > 0) emit(b, { type: 'hpLoss', unit: target, amount: dealt, source, consumed: false });
   // Being hit by an attack restores energy.
   if (b.defs[target].side === 'ally' && b.defs[source].side === 'enemy' && isAttack(kind)) gainEnergy(b, target, b.rules.hitEnergy, '受到攻擊');
   if (u.hp <= 1e-9) {
@@ -272,6 +360,10 @@ function damageUnit(b: Battle, target: number, amount: number, source: number, k
       return false;
     }
   }
+  if (u.hp <= 1e-9 && b.defs[target].memosprite) {
+    dismissMemosprite(b, target);
+    return true;
+  }
   if (u.hp <= 1e-9 && tryPreventAllyDeath(b, target)) return false;
   if (u.hp > 1e-9) return false;
   u.hp = 0;
@@ -281,6 +373,14 @@ function damageUnit(b: Battle, target: number, amount: number, source: number, k
   u.thawing = false;
   push(b, 'death', `${b.defs[target].name} 倒下`, { unit: source, target });
   emit(b, { type: 'unitDown', unit: target, source });
+  // Dismiss any active memosprites owned by a fallen master.
+  if (b.defs[target].side === 'ally' && !b.defs[target].summon) {
+    for (let k = 0; k < b.defs.length; k++) {
+      if (b.defs[k].memosprite && b.defs[k].master === target && b.st.units[k].alive) {
+        dismissMemosprite(b, k);
+      }
+    }
+  }
   if (b.defs[source].side !== b.defs[target].side) gainEnergy(b, source, b.rules.killEnergy, '擊敗敵人');
   if (b.defs[target].side === 'enemy') b.refillWave?.();
   return true;
@@ -339,7 +439,7 @@ function applyBreakEffect(b: Battle, target: number, source: number, element: El
   if (effect.spdDebuff && effect.control !== 'imprison') {
     applyStatus(b, target, { id: `break:${element}:slow`, name: `${b.defs[source].name}的${element}擊破`, kind: 'debuff', stats: { SPD_P: -effect.spdDebuff }, turns: effect.spdTurns ?? 2 }, source);
   }
-  if (effect.control && !enemy.controlImmune) {
+  if (effect.control && !(effect.control === 'entangle' && effect.entangleMul) && !enemy.controlImmune) {
     const breakDamage = effect.freezeBreakMul !== undefined ? levelBase * effect.freezeBreakMul : undefined;
     const statsMod = effect.control === 'imprison' && effect.spdDebuff ? { SPD_P: -effect.spdDebuff } : undefined;
     applyStatus(
@@ -464,6 +564,7 @@ export function hit(b: Battle, src: number, target: number, spec: HitSpec): HitR
   const count = spec.hits ?? 1;
   const roll = b.options.critMode === 'roll' ? () => nextRandom(b.st.rng) : undefined;
   const isBreakLike = spec.kind === 'break' || spec.kind === 'superBreak';
+  const isElation = spec.kind === 'elation';
   const canCrit = spec.kind !== 'dot' && !isBreakLike && spec.kind !== 'additional';
   for (let n = 0; n < count; n++) {
     if (!alive(b, src) || !alive(b, target)) break;
@@ -472,8 +573,8 @@ export function hit(b: Battle, src: number, target: number, spec: HitSpec): HitR
     const sourceStats = stats(b, src);
     const targetStats = stats(b, target);
     const mods: HitMods = { dmgBoost: 0, critRate: 0, critDmg: 0, defIgnore: 0, resPen: 0, vuln: 0, finalDmg: 0 };
-    // Additional damage uses only the all-type zone; break & super-break damage use neither.
-    const boost = spec.boost ?? (spec.kind === 'additional' ? 'dmgOnly' : isBreakLike ? 'none' : 'all');
+    // Additional damage uses only the all-type zone; break, super-break, and elation damage use neither.
+    const boost = spec.boost ?? (spec.kind === 'additional' ? 'dmgOnly' : isBreakLike || isElation ? 'none' : 'all');
     if (boost !== 'none') {
       mods.dmgBoost += sourceStats.DMG_P ?? 0;
       if (boost === 'all') mods.dmgBoost += sourceStats[ELEMENTAL_DMG[spec.element]] ?? 0;
@@ -483,6 +584,8 @@ export function hit(b: Battle, src: number, target: number, spec: HitSpec): HitR
       if (boost !== 'none') mods.dmgBoost += sourceStats.DOT_BOOST ?? 0;
       mods.vuln += targetStats.DOT_VULN ?? 0;
     }
+    if (spec.kind === 'basic') mods.vuln += targetStats.BASIC_VULN ?? 0;
+    if (isElation) mods.vuln += targetStats.ELATION_VULN ?? 0;
     // Follow-up attack vulnerability (e.g. Topaz's 負債證明, Moze's 獵物) belongs to the Vulnerability zone.
     if (spec.kind === 'fua' || spec.tags?.includes('fua')) mods.vuln += targetStats.FUA_VULN ?? 0;
     if (canCrit) {
@@ -506,6 +609,17 @@ export function hit(b: Battle, src: number, target: number, spec: HitSpec): HitR
 
     const sourceModules = b.mods[src];
     for (let k = 0; k < sourceModules.length; k++) sourceModules[k].modifyHit?.(b.ctx, src, mods, target, spec);
+    const masterIdx = b.defs[src].master;
+    if (b.defs[src].memosprite && masterIdx !== undefined && alive(b, masterIdx)) {
+      const masterModules = b.mods[masterIdx];
+      for (let k = 0; k < masterModules.length; k++) masterModules[k].modifyMemospriteHit?.(b.ctx, masterIdx, src, mods, target, spec);
+    }
+    if (boost === 'none') mods.dmgBoost = 0;
+    if (!canCrit) {
+      mods.critRate = 0;
+      mods.critDmg = 0;
+      mods.forcedCrit = undefined;
+    }
     const enemy = b.defs[target].enemy;
     let totalDmgReduction = combineReduction(targetStats.DMG_REDUCTION ?? 0, enemy?.dmgReduction ?? 0);
     const targetModules = b.mods[target];
@@ -516,7 +630,24 @@ export function hit(b: Battle, src: number, target: number, spec: HitSpec): HitR
       if (deltaDr > 0) totalDmgReduction = combineReduction(totalDmgReduction, deltaDr);
     }
 
-    let base = spec.baseOverride ?? scaleStats(spec.scaling, core(sourceStats)) + (spec.flat ?? 0);
+    const scalingStats = spec.scalingUnit !== undefined ? stats(b, spec.scalingUnit) : sourceStats;
+    let base: number;
+    if (spec.baseOverride !== undefined) {
+      base = spec.baseOverride;
+    } else if (isElation && spec.elationScaling !== undefined) {
+      // Official 4.x Elation DMG: 2 × breakBase(level) × elationScaling × (1 + Elation) × (1 + Merrymake) × (1 + 5P / (P + 240)).
+      const elationBase = 2 * b.rules.breakBase(b.defs[src].level);
+      const elationVal = Math.max(sourceStats.ELATION ?? 0, spec.minElation ?? 0);
+      const merrymakeVal = sourceStats.MERRYMAKE ?? 0;
+      const pl = Math.max(0, spec.punchlines ?? 0);
+      const plMulti = 1 + (5 * pl) / (pl + 240);
+      base = elationBase * spec.elationScaling * (1 + elationVal) * (1 + merrymakeVal) * plMulti + (spec.flat ?? 0);
+    } else {
+      base = scaleStats(spec.scaling, core(scalingStats)) + (spec.flat ?? 0);
+    }
+    if (isBreakLike && (sourceStats.BREAK_DMG_BOOST ?? 0) !== 0) {
+      base *= 1 + (sourceStats.BREAK_DMG_BOOST ?? 0);
+    }
     if (mods.baseMult !== undefined) base *= mods.baseMult;
     // True damage deals the base value directly, bypassing every damage zone.
     const bd: Breakdown = spec.trueDamage
@@ -595,7 +726,7 @@ export function onAttackCompleted(b: Battle, src: number, targets: number[]): vo
 export function attack(b: Battle, src: number, targets: number | number[], specs: HitSpec | HitSpec[], kind: DamageKind, name?: string): HitResult[] {
   const list = (Array.isArray(targets) ? targets : [targets]).filter((t) => alive(b, t));
   if (!list.length) return [];
-  const attackKind = kind as 'basic' | 'skill' | 'ult' | 'fua' | 'technique';
+  const attackKind = kind as 'basic' | 'skill' | 'ult' | 'fua' | 'technique' | 'elation';
   const frame = b.trace.coalesce;
   const coalesced = frame !== null && !b.trace.inEmit && (src === frame.actor || b.defs[frame.actor]?.master === src);
   if (coalesced) {
@@ -691,6 +822,42 @@ export function createContext(b: Battle): Ctx {
     isBoss: (i) => b.defs[i].enemy?.rank === 'boss',
     enemiesOf: (i) => foes(b, i),
     alliesOf: (i) => friends(b, i),
+    teamTargetsOf: (i) => teamTargets(b, i),
+    memospritesOf: (master) => {
+      const out: number[] = [];
+      for (let k = 0; k < b.defs.length; k++) {
+        const kd = b.defs[k];
+        if (kd.memosprite && alive(b, k) && (master === undefined ? kd.side === 'ally' : kd.master === master)) out.push(k);
+      }
+      return out;
+    },
+    summonMemosprite: (unitIdx, opts) => summonMemosprite(b, unitIdx, opts),
+    dismissMemosprite: (unitIdx) => dismissMemosprite(b, unitIdx),
+    consumeHp: (target, amount, source = -1) => consumeHp(b, target, amount, source),
+    implantWeakness: (target, element, source = -1) => {
+      const u = b.st.units[target];
+      const enemy = b.defs[target]?.enemy;
+      if (!u || !enemy || !u.alive) return false;
+      const alreadyNative = enemy.weaknesses.includes(element);
+      const alreadyExtra = u.extraWeaknesses.includes(element);
+      if (!alreadyNative && !alreadyExtra) {
+        u.extraWeaknesses.push(element);
+        touch(b, target);
+      }
+      emit(b, { type: 'weaknessImplant', target, source, element });
+      return !alreadyNative && !alreadyExtra;
+    },
+    addPunchlines: (amount, source = -1) => {
+      const added = Math.max(0, Math.floor(amount));
+      if (added <= 0) return 0;
+      b.st.punchlines += added;
+      b.st.totalPunchlines += added;
+      for (let k = 0; k < b.defs.length; k++) if (b.defs[k].side === 'ally') touch(b, k);
+      push(b, 'info', `獲得笑點 +${added} → ${b.st.punchlines}`, { unit: source >= 0 ? source : undefined, data: { added, punchlines: b.st.punchlines, totalPunchlines: b.st.totalPunchlines } });
+      emit(b, { type: 'punchlineGain', amount: added, total: b.st.punchlines, source });
+      return added;
+    },
+    emit: (event) => emit(b, event),
     taunt: (i) => {
       const mods = b.mods[i];
       for (let k = 0; k < mods.length; k++) if (mods[k].taunt?.(b.ctx, i)) return true;

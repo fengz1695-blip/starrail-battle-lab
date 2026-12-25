@@ -11,11 +11,11 @@ export type Json = null | boolean | number | string | Json[] | { [key: string]: 
 /** Abilities a unit can choose on its turn, plus the attacks it can make outside its turn. */
 export type AbilityKind = 'basic' | 'skill' | 'ult' | 'technique' | 'fua';
 /** What kind of attack a damage instance belongs to; drives trigger categories ("after attack", "after ult"...). */
-export type DamageKind = 'basic' | 'skill' | 'ult' | 'fua' | 'technique' | 'dot' | 'break' | 'superBreak' | 'additional';
+export type DamageKind = 'basic' | 'skill' | 'ult' | 'fua' | 'technique' | 'dot' | 'break' | 'superBreak' | 'additional' | 'elation';
 
 /** True when the kind counts as an "attack" for talents that listen for attacks. */
 export function isAttack(kind: DamageKind): boolean {
-  return kind === 'basic' || kind === 'skill' || kind === 'ult' || kind === 'fua' || kind === 'technique';
+  return kind === 'basic' || kind === 'skill' || kind === 'ult' || kind === 'fua' || kind === 'technique' || kind === 'elation';
 }
 
 export function isUlt(kind: DamageKind): boolean {
@@ -110,6 +110,16 @@ export type StatKey =
   | 'EFFECT_RES_DOWN'
   // increases toughness damage dealt (distinct from Break Effect, which raises break damage)
   | 'BREAK_EFF'
+  /** Increases Break and Super Break DMG dealt (e.g. Fugue E4, LC 21056, LC 23050). */
+  | 'BREAK_DMG_BOOST'
+  /** Target takes increased Basic ATK DMG (e.g. Ellen's 咬痕). */
+  | 'BASIC_VULN'
+  /** Elation stat (歡愉度) scaling Elation DMG: × (1 + ELATION). */
+  | 'ELATION'
+  /** Target takes increased Elation DMG (受到的歡愉傷害提高). */
+  | 'ELATION_VULN'
+  /** Dedicated multiplicative Merrymake zone (增笑) on Elation DMG: × (1 + MERRYMAKE). */
+  | 'MERRYMAKE'
   /** Increases the amount of shields granted by this unit (e.g. Guard of Wuthering Snow / Longevous Disciple). */
   | 'SHIELD_BOOST';
 
@@ -156,6 +166,14 @@ export interface HitSpec {
   kind: DamageKind;
   /** Multipliers of the attacker's stats. */
   scaling?: Scaling;
+  /** Optional unit index whose core stats are used for `scaling` instead of `src` (e.g. Castorice/Dan Heng PT cross-scaling). */
+  scalingUnit?: number;
+  /** Elation DMG ability multiplier (`kind: 'elation'`): scales `2 × breakBase(level)`. */
+  elationScaling?: number;
+  /** Punchlines / Certified Banger stacks counted for `kind: 'elation'` (`1 + 5P / (P + 240)`). */
+  punchlines?: number;
+  /** Minimum Elation stat override for `kind: 'elation'` (uses `max(attacker ELATION, minElation)`). */
+  minElation?: number;
   /** Flat base damage added after scaling. */
   flat?: number;
   /** Number of damage instances; each is crit separately. Default 1. */

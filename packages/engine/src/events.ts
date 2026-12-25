@@ -15,8 +15,8 @@ export type GameEvent =
   /** The unit finished using an ability on its turn. */
   | { type: 'afterAction'; unit: number; kind: 'basic' | 'skill' | 'ult' | 'fua' }
   | { type: 'beforeAttack'; unit: number; targets: number[]; kind?: import('./types.ts').DamageKind }
-  /** After an attack resolved (basic, skill, ult, follow-up, technique). */
-  | { type: 'afterAttack'; unit: number; kind: 'basic' | 'skill' | 'ult' | 'fua' | 'technique'; targets: number[] }
+  /** After an attack resolved (basic, skill, ult, follow-up, technique, elation). */
+  | { type: 'afterAttack'; unit: number; kind: 'basic' | 'skill' | 'ult' | 'fua' | 'technique' | 'elation'; targets: number[] }
   | { type: 'beforeHit'; source: number; target: number; kind: import('./types.ts').DamageKind }
   | {
       type: 'afterHit';
@@ -49,4 +49,24 @@ export type GameEvent =
   | { type: 'shieldApplied'; target: number; source: number; amount: number }
   | { type: 'energy'; unit: number; amount: number; reason: string }
   /** Skill points changed; `unit` is the character whose action spent/generated them when known. */
-  | { type: 'sp'; delta: number; unit?: number };
+  | { type: 'sp'; delta: number; unit?: number }
+  /** A unit lost HP from damage or HP consumption (`consumed: true` when self/ally ability consumed HP). */
+  | { type: 'hpLoss'; unit: number; amount: number; source: number; consumed: boolean }
+  /** A Remembrance memosprite was summoned onto the field (`first: true` on its first summon in battle). */
+  | { type: 'memospriteSummon'; unit: number; master: number; first: boolean }
+  /** A Remembrance memosprite resolved a memosprite skill. */
+  | { type: 'memospriteSkill'; unit: number; master: number; targets: number[]; allyTargeted: boolean }
+  /** A Remembrance memosprite disappeared from the field. */
+  | { type: 'memospriteDisappear'; unit: number; master: number }
+  /** Team gained Punchlines (笑點 / 爽點). */
+  | { type: 'punchlineGain'; amount: number; total: number; source: number }
+  /** Aha Instant (阿哈時刻) began (`extra: true` when triggered as an extra turn such as Yao Guang Ult). */
+  | { type: 'ahaInstantStart'; punchlines: number; extra: boolean }
+  /** Aha Instant (阿哈時刻) ended. */
+  | { type: 'ahaInstantEnd'; punchlines: number; extra: boolean }
+  /** An Elation character cast their Elation Skill (歡愉技). */
+  | { type: 'elationSkill'; unit: number; ability: string; punchlines: number; targets: number[]; allyTargeted: boolean }
+  /** An extra elemental weakness was implanted onto an enemy. */
+  | { type: 'weaknessImplant'; target: number; source: number; element: import('./types.ts').Element }
+  /** An Assist Skill (助戰技, e.g. Himeko • Nova's 拓星者) was used by `unit`. */
+  | { type: 'assistSkill'; unit: number; owner: number; targets: number[] };

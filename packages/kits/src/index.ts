@@ -1,4 +1,5 @@
 export * from './characters.ts';
+export * from './elation.ts';
 export * from './enemies.ts';
 export * from './equipment.ts';
 export * from './helpers.ts';
