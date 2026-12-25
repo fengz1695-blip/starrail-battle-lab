@@ -198,8 +198,17 @@ function ultStillLegal(b: Battle, step: PlanStep): boolean {
 /** Replay a plan step by step: a driver that consumes `plan` in order (auto-playing other units). */
 export function planDriver(plan: PlanStep[]): Driver {
   let cursor = 0;
+  const fallback = autoDriver();
   return {
-    ults: (b) => {
+    ults: (b, next) => {
+      // Drop steps whose decision index already passed (e.g. an ultimate that became illegal at replay).
+      const cur = b.st.steps;
+      while (cursor < plan.length) {
+        const s = plan[cursor];
+        if (s.atStep !== undefined && s.atStep < cur) cursor++;
+        else break;
+      }
+      if (cursor >= plan.length) return fallback.ults?.(b, next) ?? [];
       const step = plan[cursor];
       if (step && step.kind === 'ult' && (step.atStep === undefined || b.st.steps === step.atStep) && ultStillLegal(b, step)) {
         cursor++;
@@ -208,11 +217,21 @@ export function planDriver(plan: PlanStep[]): Driver {
       return [];
     },
     action: (b, unit) => {
+      const cur = b.st.steps - 1;
+      while (cursor < plan.length) {
+        const s = plan[cursor];
+        if (s.atStep === undefined) break;
+        if (s.atStep < cur || (s.atStep === cur && s.kind === 'ult')) cursor++;
+        else break;
+      }
       const step = plan[cursor];
       if (step && step.kind === 'turn' && step.unit === unit && (step.atStep === undefined || b.st.steps - 1 === step.atStep)) {
         cursor++;
         return { ability: step.ability, targets: step.targets };
       }
+      // Once the recorded plan ends (e.g. maxDepth reached before victory), hand the rest of the
+      // battle back to the regular auto policy — including auto ultimate usage.
+      if (cursor >= plan.length) return fallback.action?.(b, unit) ?? autoStep(b, unit);
       return autoStep(b, unit);
     },
   };

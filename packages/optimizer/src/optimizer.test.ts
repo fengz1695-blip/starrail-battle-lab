@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { optimizeActions, simulatePlan } from './index.ts';
+import { optimizeActions, planDriver, simulatePlan } from './index.ts';
+import { advance, autoDriver } from '../../engine/src/index.ts';
+import { createSimulation } from '../../kits/src/index.ts';
 import type { SimConfig } from '../../kits/src/index.ts';
 import type { RelicPiece } from '../../data/src/index.ts';
 import type { StatKey } from '../../engine/src/index.ts';
@@ -76,5 +78,45 @@ describe('optimizer', () => {
     expect(() => simulatePlan(config, result.plan)).not.toThrow();
     const replay = simulatePlan(config, result.plan);
     expect(replay.battle.st.outcome).toBe('win');
+  });
+
+  it('planDriver follows the auto policy (including ultimates) after an unfinished plan and matches simulatePlan', () => {
+    const config: SimConfig = {
+      team: [
+        { characterId: '1102', technique: false, relics: relics('108', '301', 'Quantum_DMG', 'ATK_P') },
+        { characterId: '1101', technique: false, relics: relics('114', '308', 'Wind_DMG', 'ERR') },
+      ],
+      enemies: [{ enemyId: '501211002', level: 85, growth: 1, hpMult: 20, atkMult: 0.05, count: 1 }],
+    };
+    const options = { startEnergyRatio: 1 };
+    const optimized = optimizeActions(config, { beamWidth: 4, maxDepth: 4, options });
+    expect(optimized.plan.length).toBeGreaterThan(0);
+    const replay = simulatePlan(config, optimized.plan, options);
+    const direct = createSimulation(config, { ...options, log: false });
+    const driver = planDriver(optimized.plan);
+    let guard = 0;
+    while (!direct.st.outcome && guard++ < 4000) advance(direct, driver);
+    expect(direct.st.outcome).toBe(replay.battle.st.outcome);
+    expect(direct.st.cyclesUsed).toBe(replay.battle.st.cyclesUsed);
+    expect(direct.st.totalAv).toBeCloseTo(replay.battle.st.totalAv, 6);
+
+    // Empty plan: planDriver must not silently disable auto ultimates.
+    const solo: SimConfig = {
+      team: [{ characterId: '1202', technique: false }],
+      enemies: [{ enemyId: '501211002', level: 85, growth: 1, hpMult: 2, atkMult: 0.05, count: 1 }],
+    };
+    const auto = simulatePlan(solo, [], { startEnergyRatio: 1 });
+    const viaDriver = createSimulation(solo, { startEnergyRatio: 1, log: true });
+    const emptyDriver = planDriver([]);
+    let g2 = 0;
+    while (!viaDriver.st.outcome && g2++ < 4000) advance(viaDriver, emptyDriver);
+    expect(viaDriver.st.outcome).toBe(auto.battle.st.outcome);
+    expect(viaDriver.st.totalAv).toBeCloseTo(auto.battle.st.totalAv, 6);
+    expect(viaDriver.st.log.some((l) => l.text.includes('慶雲光覆儀禱'))).toBe(true);
+    // Keep autoDriver import used for parity sanity.
+    const autoB = createSimulation(solo, { startEnergyRatio: 1, log: false });
+    let g3 = 0;
+    while (!autoB.st.outcome && g3++ < 4000) advance(autoB, autoDriver());
+    expect(autoB.st.cyclesUsed).toBe(viaDriver.st.cyclesUsed);
   });
 });
