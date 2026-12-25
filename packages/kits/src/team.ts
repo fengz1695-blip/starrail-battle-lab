@@ -506,6 +506,21 @@ function teamAuraModules(team: AllyBuildConfig[]): Module[] {
       },
     });
   }
+  // --- Trailblazer • Harmony (8005/8006) E4 袒護白鴿的冠冕: other allies gain +15% of the Trailblazer's Break Effect ---
+  const hmcE4 = team.findIndex((a) => (a.characterId === '8005' || a.characterId === '8006') && (a.eidolon ?? 0) >= 4);
+  if (hmcE4 >= 0) {
+    out.push({
+      id: 'aura:8005e4',
+      name: '開拓者•同諧·袒護白鴿的冠冕',
+      stats: (ctx, self) => {
+        if (self === hmcE4 || !ctx.alive(self) || !ctx.alive(hmcE4)) return undefined;
+        const d = ctx.def(self);
+        if (d.side !== 'ally' || d.summon) return undefined;
+        const be = ctx.stats(hmcE4).BE ?? 0;
+        return be > 0 ? { BE: 0.15 * be } : undefined;
+      },
+    });
+  }
   // --- 128 自匿星芒的隱士 4pc: allies holding a shield provided by a 128 wearer gain CRIT DMG +15% ---
   const set128Wearers = team
     .map((m, idx) => (m.relics && (relicSetCounts(m.relics).cavern['128'] ?? 0) >= 4 ? idx : -1))

@@ -10,6 +10,7 @@ import { boothillKit } from './boothill.ts';
 import { feixiaoKit } from './feixiao.ts';
 import { rappaKit } from './rappa.ts';
 import { theHertaKit } from './theHerta.ts';
+import { trailblazerDestructionKit, trailblazerHarmonyKit, trailblazerPreservationKit } from './trailblazer.ts';
 import { acheronKit, arlanKit, argentiKit, astaKit, aventurineKit, bailuKit, blackswanKit, bladeKit, bronyaKit, claraKit, danhengILKit, danhengKit, fireflyKit, fuxuanKit, gallagherKit, gepardKit, guinaifenKit, hanyaKit, hertaKit, himekoKit, hookKit, huohuoKit, jadeKit, jiaoqiuKit, jingliuKit, jingyuanKit, kafkaKit, lingshaKit, luochaKit, lukaKit, lynxKit, march7thHuntKit, march7thKit, mishaKit, mozeKit, natashaKit, pelaKit, qingqueKit, ratioKit, robinKit, ruanmeiKit, sampoKit, seeleKit, servalKit, silverwolfKit, sparkleKit, sushangKit, tingyunKit, topazKit, weltKit, xueyiKit, yanqingKit, yukongKit, yunliKit } from './characters.ts';
 
 export type KitBuilder = (char: CharacterData) => Kit;
@@ -27,6 +28,12 @@ export const KIT_BUILDERS: Record<string, KitBuilder> = {
   '1313': sundayKit,
   '8009': trailblazerElationKit,
   '8010': trailblazerElationKit,
+  '8001': trailblazerDestructionKit,
+  '8002': trailblazerDestructionKit,
+  '8003': trailblazerPreservationKit,
+  '8004': trailblazerPreservationKit,
+  '8005': trailblazerHarmonyKit,
+  '8006': trailblazerHarmonyKit,
   '1102': seeleKit,
   '1101': bronyaKit,
   '1202': tingyunKit,
@@ -102,6 +109,12 @@ export const EIDOLON_SKILL_LEVEL_BONUS: Record<string, { e3: Partial<Record<Leve
   '1315': { e3: { ult: 2, basic: 1 }, e5: { skill: 2, talent: 2 } },
   '1317': { e3: { skill: 2, talent: 2 }, e5: { ult: 2, basic: 1 } },
   '1401': { e3: { skill: 2, talent: 2 }, e5: { ult: 2, basic: 1 } },
+  '8001': { e3: { skill: 2, talent: 2 }, e5: { ult: 2, basic: 1 } },
+  '8002': { e3: { skill: 2, talent: 2 }, e5: { ult: 2, basic: 1 } },
+  '8003': { e3: { skill: 2, talent: 2 }, e5: { ult: 2, basic: 1 } },
+  '8004': { e3: { skill: 2, talent: 2 }, e5: { ult: 2, basic: 1 } },
+  '8005': { e3: { skill: 2, talent: 2 }, e5: { ult: 2, basic: 1 } },
+  '8006': { e3: { skill: 2, talent: 2 }, e5: { ult: 2, basic: 1 } },
   '8009': { e3: { skill: 2, talent: 2 }, e5: { ult: 2, basic: 1 } },
   '8010': { e3: { skill: 2, talent: 2 }, e5: { ult: 2, basic: 1 } },
   '1101': { e3: { ult: 2, talent: 2 }, e5: { skill: 2, basic: 1 } },
