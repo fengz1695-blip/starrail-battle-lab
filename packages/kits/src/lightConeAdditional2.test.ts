@@ -11,7 +11,7 @@ const baseSim = (charId: string, lcId: string, teammates: SimConfig['team'] = []
   sim([{ characterId: charId, technique: false, lightConeId: lcId }, ...teammates]);
 
 /** Minimal ally battle carrying just a light cone's modules (for paths without a modelled kit). */
-function coneOnlyBattle(charId: string, lcId: string, allyCount = 1): Battle {
+function coneOnlyBattle(lcId: string, allyCount = 1): Battle {
   const lc = getLightCone(lcId)!;
   const simple = (i: number) => ({
     key: `ally:${i}`,
@@ -119,7 +119,7 @@ describe('additional light cone passives (batch 2)', () => {
   });
 
   it('23063 你將起身歌唱: battle start grants 新聲 (all allies SPD +20%) and the Ultimate restores 1 SP', () => {
-    const b = coneOnlyBattle('8007', '23063', 2);
+    const b = coneOnlyBattle('23063', 2);
     expect(b.ctx.status(0, 'lc:23063:new')?.stats?.SPD_P).toBeCloseTo(0.2, 9);
     expect(b.ctx.status(1, 'lc:23063:new')?.stats?.SPD_P).toBeCloseTo(0.2, 9);
     b.st.sp = 2;
@@ -164,7 +164,7 @@ describe('additional light cone passives (batch 2)', () => {
     const dr = b.ctx.unit(0).statuses.length;
     void dr;
     // Compare incoming damage with and without the cone: disabled while shield present is checked via the status itself.
-    expect(b.ctx.status(0, 'lc:24002:shield')?.turns ?? 2).toBeGreaterThanOrEqual(1);
+    expect(b.ctx.status(0, 'lc:24002:shield')?.remaining ?? 0).toBeGreaterThanOrEqual(1);
   });
 
   it('24004 不息的演算: ATK +4% per enemy hit (max 5 stacks) and SPD +8% when hitting 3+ enemies', () => {
@@ -180,7 +180,7 @@ describe('additional light cone passives (batch 2)', () => {
   });
 
   it('24005 記憶永不落幕 / 24006 歡愉滿溢祝福: Skill buffs team DMG; Skill/Ult on ally targets grants ELATION', () => {
-    const b = coneOnlyBattle('1413', '24005', 2);
+    const b = coneOnlyBattle('24005', 2);
     b.ctx.emit({ type: 'skill', unit: 0, targets: [] });
     expect(b.ctx.status(0, 'lc:24005:dmg')?.stats?.DMG_P).toBeCloseTo(0.08, 9);
     expect(b.ctx.status(1, 'lc:24005:dmg')?.stats?.DMG_P).toBeCloseTo(0.08, 9);
