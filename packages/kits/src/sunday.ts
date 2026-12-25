@@ -102,7 +102,7 @@ export function sundayKit(char: CharacterData): Kit {
         ctx.apply(target, { id: 'sunday:e1', name: '千紀沉寂之末', kind: 'buff', stats: { DEF_PEN: 0.16 }, turns: 2 }, self);
         if (summon >= 0) ctx.apply(summon, { id: 'sunday:e1', name: '千紀沉寂之末', kind: 'buff', stats: { DEF_PEN: 0.4 }, turns: 2 }, self);
       }
-      if (eid(ctx, self) >= 6) cleanseOne(ctx, target);
+      cleanseOne(ctx, target);
       if (ctx.status(target, 'sunday:blessed')) ctx.changeSp(1, self);
       if (st.tech) {
         st.tech = false;
@@ -123,7 +123,7 @@ export function sundayKit(char: CharacterData): Kit {
       const l = lv(ctx, self, 'ult');
       const st = stateOf(ctx, self);
       // A2 主日渴慕: restore at least 40 Energy.
-      const amount = Math.max(eid(ctx, self) >= 2 ? 40 : 0, ctx.def(target).maxEnergy * sv(char, 'ult', l, 0));
+      const amount = Math.max(40, ctx.def(target).maxEnergy * sv(char, 'ult', l, 0));
       ctx.restoreEnergy(target, amount, '終結技·輕與傷痕的讚頌');
       removeBlessed(ctx, self);
       if (target !== self) {
@@ -170,7 +170,7 @@ export function sundayKit(char: CharacterData): Kit {
     },
     on: (event, ctx, self) => {
       const st = stateOf(ctx, self);
-      if (event.type === 'battleStart' && eid(ctx, self) >= 4) ctx.restoreEnergy(self, 25, '崇高拂塵');
+      if (event.type === 'battleStart') ctx.restoreEnergy(self, 25, '崇高拂塵');
       if (event.type === 'turnStart' && event.unit === self) {
         if (eid(ctx, self) >= 4) ctx.restoreEnergy(self, 8, '雕塑的卷首語');
         if (st.blessedLeft > 0) {
