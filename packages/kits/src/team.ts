@@ -3,6 +3,7 @@ import { addStats, createBattle } from '../../engine/src/index.ts';
 import { getCharacter, getLightCone, relicPieceStats, relicSetCounts, relicSetStats, relicStats, skillLevel, type RelicLoadout } from '../../data/src/index.ts';
 import { fireflyCountdownDef, lightningLordDef, lingshaFuyuanDef, robinCountdownDef, topazNumbyDef, JY_TALENT_LL_ID } from './characters.ts';
 import { danhengPermansorSpiritDef } from './danhengPermansor.ts';
+import { qianyeCountdownDef } from './qianye.ts';
 import { modState, sv } from './helpers.ts';
 import { buildEnemyUnit, type EnemyBuildOptions } from './enemies.ts';
 import { lightConeModules, lightConeStaticStats, relicModules } from './equipment.ts';
@@ -106,6 +107,7 @@ export const TECHNIQUE_TYPE_OVERRIDE: Record<string, 'attack' | 'field' | 'buff'
   '1225': 'attack', // 攻擊暈眩敵人進戰才觸發自身拉條 40% 與全體防禦降低
   '1317': 'attack', // 忍法•亂披奧義：攻擊敵人進戰才觸發削韌與擊破傷害
   '1404': 'attack', // 折戟臣服的監牢：主動攻擊被震懾敵人進戰才觸發全體傷害、嘲諷與 50 充能
+  '1507': 'attack', // 十方無赦：主動攻擊進戰才觸發全體嘲諷與減傷
 };
 
 export function effectiveTechniqueType(charId: string, rawType: string | undefined): 'attack' | 'field' | 'buff' {
@@ -689,6 +691,10 @@ export function buildTeamDefs(config: SimConfig): UnitDef[] {
     if (cfg.characterId === '1414') {
       const char = getCharacter('1414')!;
       defs.push(danhengPermansorSpiritDef(i, 80, char));
+    }
+    if (cfg.characterId === '1507') {
+      const char = getCharacter('1507')!;
+      defs.push(qianyeCountdownDef(i, 80, char));
     }
   }
 
