@@ -508,6 +508,36 @@ function teamAuraModules(team: AllyBuildConfig[]): Module[] {
       },
     });
   }
+  // --- Rin Tohsaka (1508): A2 秉持優雅 shares ATK +150% / Quantum RES PEN +15% with Archer (1015); E2 位面的旅行者 makes all allies' Skill DMG 130% (final ×1.3) while Rin is on the field ---
+  if (ids.has('1508') && ids.has('1015')) {
+    out.push({
+      id: 'aura:1508a2archer',
+      name: '遠坂凜·秉持優雅',
+      stats: (ctx, self) => {
+        if (ctx.def(self).kit.id !== 'char:1015' || !ctx.alive(self)) return undefined;
+        for (let i = 0; i < ctx.count(); i++) {
+          if (ctx.def(i).kit.id === 'char:1508' && ctx.alive(i)) return { ATK_P: 1.5, Quantum_RES_PEN: 0.15 };
+        }
+        return undefined;
+      },
+    });
+  }
+  if (team.some((a) => a.characterId === '1508' && (a.eidolon ?? 0) >= 2)) {
+    out.push({
+      id: 'aura:1508e2',
+      name: '遠坂凜·位面的旅行者',
+      modifyHit: (ctx, _self, mods, _target, hit) => {
+        if (hit.kind !== 'skill') return;
+        for (let i = 0; i < ctx.count(); i++) {
+          const d = ctx.def(i);
+          if (d.kit.id === 'char:1508' && ctx.alive(i) && (d.eidolon ?? 0) >= 2) {
+            mods.finalDmg += 0.3;
+            return;
+          }
+        }
+      },
+    });
+  }
   // --- Busitu (1504) A6 頭狼: while alive, OTHER allies' CRIT DMG +40%, and their follow-up attacks' CRIT DMG +80% more ---
   if (ids.has('1504')) {
     out.push({
