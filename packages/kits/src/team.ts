@@ -4,6 +4,7 @@ import { getCharacter, getLightCone, relicPieceStats, relicSetCounts, relicSetSt
 import { fireflyCountdownDef, lightningLordDef, lingshaFuyuanDef, robinCountdownDef, topazNumbyDef, JY_TALENT_LL_ID } from './characters.ts';
 import { danhengPermansorSpiritDef } from './danhengPermansor.ts';
 import { qianyeCountdownDef } from './qianye.ts';
+import { mimiMemospriteDef } from './trailblazerRemembrance.ts';
 import { hasAnyShield, modState, sv } from './helpers.ts';
 import { buildEnemyUnit, type EnemyBuildOptions } from './enemies.ts';
 import { lightConeModules, lightConeStaticStats, relicModules } from './equipment.ts';
@@ -772,6 +773,10 @@ export function buildTeamDefs(config: SimConfig): UnitDef[] {
     if (cfg.characterId === '1507') {
       const char = getCharacter('1507')!;
       defs.push(qianyeCountdownDef(i, 80, char));
+    }
+    // Trailblazer • Remembrance: the memosprite 迷迷 is defined up front and summoned mid-battle.
+    if (cfg.characterId === '8007' || cfg.characterId === '8008') {
+      defs.push(mimiMemospriteDef(i, 80, getCharacter(cfg.characterId)!));
     }
   }
 
