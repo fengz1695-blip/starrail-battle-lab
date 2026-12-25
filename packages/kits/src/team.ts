@@ -547,6 +547,18 @@ function teamAuraModules(team: AllyBuildConfig[]): Module[] {
       },
     });
   }
+  const lc48 = team.find((a) => a.lightConeId === '23048');
+  if (lc48) {
+    // 23048 金血銘刻的時代: a Skill on an ally marks it; the target's Skill DMG +sp(3) while the mark lasts.
+    const value = scalingParam(getLightCone('23048')?.skill?.params, 3, lc48.superimposition ?? 1);
+    out.push({
+      id: 'aura:lc23048',
+      name: '金血銘刻的時代',
+      modifyHit: (ctx, self, mods, _target, hit) => {
+        if (hit.kind === 'skill' && value > 0 && lcWearerAlive(ctx, 'lc:23048') && ctx.status(self, 'lc:23048:skill')) mods.dmgBoost += value;
+      },
+    });
+  }
   const lc53 = team.find((a) => a.lightConeId === '21053');
   if (lc53) {
     // 21053 願旅途永遠坦然: while a wearer is alive, allies holding a shield deal +sp(1) DMG.
