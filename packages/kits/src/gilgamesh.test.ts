@@ -332,4 +332,22 @@ describe('Gilgamesh (1509)', () => {
     expect(b.ctx.status(1, 'gilgamesh:e6')).toBeUndefined();
     expect(b.ctx.stats(1).RES_PEN ?? 0).toBe(0);
   });
+
+  it('joint talent 「本王允許你進攻」 with Saber (1014): 8 combined attacks launch AoE Lightning + Wind FUA, +3 興致, Saber +120 Energy and next Ult ×200%', () => {
+    const b = make([{ characterId: '1509', technique: false }, { characterId: '1014', technique: false }]);
+    const e = foeOf(b);
+    b.st.units[1].energy = 100;
+    for (let k = 0; k < 8; k++) {
+      const actor = k % 2;
+      b.st.units[actor].av = 0;
+      for (let i = 0; i < b.defs.length; i++) if (i !== actor) b.st.units[i].av = 999;
+      advance(b, { ults: () => [], action: () => ({ ability: 'basic', targets: [e] }) });
+    }
+    expect(hitByName(b, '「本王允許你進攻」·吉爾伽美什')).toHaveLength(1);
+    expect(hitByName(b, '「本王允許你進攻」·Saber')).toHaveLength(1);
+    // Saber gained 4 Basics × 20 + 120 joint FUA = 300 total energy (100 + 200).
+    expect(b.st.units[1].energy).toBeCloseTo(300, 6);
+    // Lv10 Talent: Saber's next Ultimate deals 200% of original damage (+1.0 FINAL_DMG).
+    expect(b.ctx.status(1, 'gilgamesh:jointSaberUlt')?.stats?.FINAL_DMG).toBeCloseTo(1.0, 6);
+  });
 });

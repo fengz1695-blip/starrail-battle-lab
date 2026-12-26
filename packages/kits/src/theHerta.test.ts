@@ -72,13 +72,13 @@ describe('The Herta (1401)', () => {
     expect(b.st.units[0].extraNext).toBe(true);
     const hit = b.st.log.slice(mark).find((l) => l.kind === 'hit' && (l.data as { kind?: string }).kind === 'ult');
     expect(hit).toBeDefined();
-    // 謎底 10 stacks raises this Ultimate's damage multiplier by +10% (Lv10 base 200% of ATK × 1.1).
-    expect((hit!.data as { base: number }).base).toBeCloseTo((b.ctx.stats(0).ATK ?? 0) * 2.0 * 1.1, 4);
+    // 謎底 10 stacks raises this Ultimate's damage multiplier by +10 percentage points (Lv10 base 200% + 10% = 210% of ATK).
+    expect((hit!.data as { base: number }).base).toBeCloseTo((b.ctx.stats(0).ATK ?? 0) * 2.1, 4);
     // Lv10 Ultimate: ATK +80% for 3 turns.
     expect(b.ctx.status(0, 'therta:ult')?.stats?.ATK_P).toBeCloseTo(0.8, 9);
   });
 
-  it('Enhanced Skill scales with 解讀, consumes 靈感 and resets the primary target to 1 stack', () => {
+  it('Enhanced Skill scales ATK multiplier with 解讀, lands the 4th final AoE hit, consumes 靈感 and resets the primary target to 1 stack', () => {
     const b = make([herta(), { characterId: '1102', technique: false }], {}, 1);
     const e = b.defs.findIndex((d) => d.side === 'enemy');
     stateOf(b).inspiration = 2;
@@ -86,11 +86,19 @@ describe('The Herta (1401)', () => {
     const mark = b.st.log.length;
     focus(b, 0);
     act(b, 'enhancedSkill', [e]);
-    const hit = b.st.log.slice(mark).find((l) => l.kind === 'hit' && (l.data as { name?: string }).name === '我有一個大膽的想法');
-    // 10 stacks × 8% (talent Lv10 main) = +80% DMG boost, plus her 22.4% Ice DMG trace.
-    expect((hit!.data as { dmgBoost?: number }).dmgBoost ?? 0).toBeCloseTo(0.8 + 0.224, 6);
+    const atk = b.ctx.stats(0).ATK ?? 0;
+    const waveHit = b.st.log.slice(mark).find((l) => l.kind === 'hit' && (l.data as { name?: string }).name === '我有一個大膽的想法');
+    const finalHit = b.st.log.slice(mark).find((l) => l.kind === 'hit' && (l.data as { name?: string }).name === '我有一個大膽的想法·終擊');
+    // 10 stacks × 8% (talent Lv10 main) = +80% ATK multiplier on top of 140109's 80% wave / 40% final AoE; dmgBoost stays her 22.4% Ice DMG trace.
+    expect((waveHit!.data as { base?: number }).base ?? 0).toBeCloseTo(atk * (0.8 + 0.8), 4);
+    expect((finalHit!.data as { base?: number }).base ?? 0).toBeCloseTo(atk * (0.4 + 0.8), 4);
+    expect((waveHit!.data as { dmgBoost?: number }).dmgBoost ?? 0).toBeCloseTo(0.224, 6);
     expect(stateOf(b).inspiration).toBe(1);
     // Reset to 1, then the attack's own A2 (+1) and A4 (+1 +2) apply.
     expect(stateOf(b).insight[String(e)]).toBe(5);
+
+    // Technique 看看好看的 grants +60% ATK for 2 turns at battle start.
+    const tb = make([herta({ technique: true })], { techniques: true }, 1);
+    expect(tb.ctx.status(0, 'therta:tech')?.stats?.ATK_P).toBeCloseTo(0.6, 9);
   });
 });

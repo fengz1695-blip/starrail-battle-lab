@@ -49,7 +49,20 @@ interface GilgameshState {
   lastUltCost: number;
   /** The technique was used: battle start deals its damage and grants 3 興致. */
   tech: boolean;
+  /** 150905 「本王允許你進攻」: combined Gilgamesh + Saber attack count (triggers joint FUA at 8). */
+  jointCount?: number;
+  /** Re-entrancy guard while resolving the joint follow-up attack. */
+  inJointFua?: boolean;
 }
+
+/** Raw 150905 「本王允許你進攻」 (Lv 1–15): [Gilgamesh AoE, Saber AoE, +3 興致, Saber +120 Energy, 8 attacks, Saber next Ult ×mult]. */
+const JOINT_150905: number[][] = [
+  [2, 3, 3, 120, 8, 1.2], [2.2, 3.3, 3, 120, 8, 1.28], [2.4, 3.6, 3, 120, 8, 1.36],
+  [2.6, 3.9, 3, 120, 8, 1.44], [2.8, 4.2, 3, 120, 8, 1.52], [3, 4.5, 3, 120, 8, 1.6],
+  [3.25, 4.875, 3, 120, 8, 1.7], [3.5, 5.25, 3, 120, 8, 1.8], [3.75, 5.625, 3, 120, 8, 1.9],
+  [4, 6, 3, 120, 8, 2], [4.2, 6.3, 3, 120, 8, 2.08], [4.4, 6.6, 3, 120, 8, 2.16],
+  [4.6, 6.9, 3, 120, 8, 2.24], [4.8, 7.2, 3, 120, 8, 2.32], [5, 7.5, 3, 120, 8, 2.4],
+];
 
 /** 王來承認 on Gilgamesh (self). */
 const WANG_ACK = 'gilgamesh:wangLaiChengRen';
@@ -224,6 +237,48 @@ export function gilgameshKit(char: CharacterData): Kit {
     },
   };
 
+  /** 150905 「本王允許你進攻」: joint follow-up attack when Gilgamesh and Saber are both alive and reach 8 combined attacks. */
+  const jointFua: Ability = {
+    id: 'jointFua',
+    kind: 'fua',
+    name: '「本王允許你進攻」',
+    energy: 0,
+    sp: 0,
+    use: (ctx, self) => {
+      const saber = ctx.alliesOf(self).find((a) => ctx.def(a).kit.id === 'char:1014' && ctx.alive(a));
+      if (saber === undefined || !ctx.alive(self)) return;
+      const enemies = ctx.enemiesOf(self);
+      if (!enemies.length) return;
+      const st = stateOf(ctx, self);
+      const tl = lv(ctx, self, 'talent');
+      const row = JOINT_150905[Math.max(0, Math.min(JOINT_150905.length - 1, tl - 1))];
+      st.inJointFua = true;
+      try {
+        ctx.attack(self, enemies, atkHit(el, 'fua', row[0], 20, { name: '「本王允許你進攻」·吉爾伽美什' }), 'fua', '「本王允許你進攻」');
+        const aliveEnemies = ctx.enemiesOf(saber);
+        if (aliveEnemies.length) {
+          ctx.attack(saber, aliveEnemies, atkHit('Wind', 'fua', row[1], 20, { name: '「本王允許你進攻」·Saber' }), 'fua', '「本王允許你進攻」');
+        }
+      } finally {
+        st.inJointFua = false;
+      }
+      gainZeal(ctx, self, row[2]);
+      ctx.restoreEnergy(saber, row[3], '「本王允許你進攻」');
+      // Saber's next Ultimate deals row[5]× (120%–240%) of original damage (`finalDmg = row[5] - 1`).
+      ctx.apply(
+        saber,
+        {
+          id: 'gilgamesh:jointSaberUlt',
+          name: '「本王允許你進攻」',
+          kind: 'buff',
+          stats: { FINAL_DMG: row[5] - 1 },
+          durationLabel: '下次終結技生效',
+        },
+        self,
+      );
+    },
+  };
+
   const technique: Ability = {
     id: 'technique',
     kind: 'technique',
@@ -247,8 +302,10 @@ export function gilgameshKit(char: CharacterData): Kit {
       ultCritDmg: 0,
       lastUltCost: 0,
       tech: false,
+      jointCount: 0,
+      inJointFua: false,
     }),
-    abilities: { basic, skill, ult, technique },
+    abilities: { basic, skill, ult, jointFua, technique },
     stats: (ctx, self) => {
       const st = stateOf(ctx, self);
       const out: Stats = {};
@@ -369,6 +426,23 @@ export function gilgameshKit(char: CharacterData): Kit {
           // markers are not targets; Ultimates never reach `afterAction` (handled in `ult`).
           if (d.side !== 'ally' || d.countdown) return;
           gainZeal(ctx, self, 1);
+          return;
+        }
+        case 'afterAttack': {
+          if (!ctx.alive(self) || st.inJointFua || event.kind === 'technique') return;
+          const saber = ctx.alliesOf(self).find((a) => ctx.def(a).kit.id === 'char:1014' && ctx.alive(a));
+          if (saber === undefined) return;
+          if (event.unit === self || event.unit === saber) {
+            st.jointCount = (st.jointCount ?? 0) + 1;
+            ctx.touch(self);
+          }
+          const tl = lv(ctx, self, 'talent');
+          const need = JOINT_150905[Math.max(0, Math.min(JOINT_150905.length - 1, tl - 1))][4];
+          if ((st.jointCount ?? 0) >= need) {
+            st.jointCount = 0;
+            ctx.touch(self);
+            ctx.queueFua(self, 'jointFua');
+          }
           return;
         }
         case 'unitDown': {

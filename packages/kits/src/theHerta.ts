@@ -3,6 +3,12 @@ import { getCharacter, type CharacterData } from '../../data/src/index.ts';
 import { adjacentFoes, atkHit, eid, modState, randomFoe, skLevel, sv, type SkillKind } from './helpers.ts';
 
 const INSIGHT = 'therta:insight';
+/** Raw 140109 我有一個大膽的想法 (Lv 1–15): [wave ATK mult, +1 解讀, final AoE ATK mult]. */
+const ENHANCED_SKILL_140109: number[][] = [
+  [0.4, 1, 0.2], [0.44, 1, 0.22], [0.48, 1, 0.24], [0.52, 1, 0.26], [0.56, 1, 0.28],
+  [0.6, 1, 0.3], [0.65, 1, 0.325], [0.7, 1, 0.35], [0.75, 1, 0.375], [0.8, 1, 0.4],
+  [0.84, 1, 0.42], [0.88, 1, 0.44], [0.92, 1, 0.46], [0.96, 1, 0.48], [1, 1, 0.5],
+];
 
 interface TheHertaState {
   /** 靈感 stacks (max 4); while held, the Skill is enhanced. */
@@ -11,6 +17,8 @@ interface TheHertaState {
   riddles: number;
   /** 解讀 stacks per enemy index (mirrored onto the `therta:insight` debuff). */
   insight: Record<string, number>;
+  /** Technique 看看好看的 pending: ATK +60% for 2 turns at battle start. */
+  tech?: boolean;
 }
 
 /**
@@ -154,21 +162,39 @@ export function theHertaKit(char: CharacterData): Kit {
       if (t === undefined) return;
       const st = stateOf(ctx, self);
       const l = lv(ctx, self, 'skill');
-      const mult = sv(char, 'skill', l, 0);
+      const row = ENHANCED_SKILL_140109[Math.max(0, Math.min(ENHANCED_SKILL_140109.length - 1, l - 1))];
+      const waveMult = row[0];
+      const finalMult = row[2];
+      // 140109: first hit also applies +1 解讀 to the primary target (building 謎底), while Talent's
+      // multiplier bonus reads the primary target's 解讀 stacks held on cast.
       let stacks = insightOf(ctx, self, t);
-      // E1: also count 50% of the highest 解讀 among the primary target's adjacent enemies.
+      // E1: also count 50% of the highest 解讀 among the primary target and its adjacent enemies.
       if (eid(ctx, self) >= 1) {
-        let best = 0;
+        let best = insightOf(ctx, self, t);
         for (const a of adjacentFoes(ctx, self, t)) best = Math.max(best, insightOf(ctx, self, a));
         stacks += 0.5 * best;
       }
       const erudition2 = eruditionCount(ctx) >= 2;
       const factor = erudition2 ? 2 : 1;
-      const mainBoost = stacks > 0 ? skillMultCell(ctx, self, 0) * stacks * factor : 0;
-      const otherBoost = stacks > 0 ? skillMultCell(ctx, self, 1) * stacks * factor : 0;
-      // A2 冷漠的誠實: at 42 解讀 on the primary target the enhanced Skill deals +50% DMG.
-      const capBoost = stacks >= maxInsight(ctx, self) - 1e-9 ? 0.5 : 0;
-      hitThreeWaves(ctx, self, t, (primary) => ({ scaling: { ATK: mult }, dmgBoost: (primary ? mainBoost : otherBoost) + capBoost }), '我有一個大膽的想法');
+      // Talent 140104: increases the enhanced Skill's ATK DMG multiplier (傷害倍率提高).
+      const mainMultBonus = stacks > 0 ? skillMultCell(ctx, self, 0) * stacks * factor : 0;
+      const otherMultBonus = stacks > 0 ? skillMultCell(ctx, self, 1) * stacks * factor : 0;
+      // A2 冷漠的誠實: at 42 解讀 on the primary target, DMG dealt +50%.
+      const capBoost = insightOf(ctx, self, t) >= maxInsight(ctx, self) - 1e-9 ? 0.5 : 0;
+      addInsight(ctx, self, t, Math.round(row[1]));
+      hitThreeWaves(
+        ctx,
+        self,
+        t,
+        (primary) => ({ scaling: { ATK: waveMult + (primary ? mainMultBonus : otherMultBonus) }, ...(capBoost > 0 ? { dmgBoost: capBoost } : {}) }),
+        '我有一個大膽的想法',
+      );
+      // Final 4th hit on all enemies (#3: 20%→40% ATK + Talent multiplier bonus).
+      for (const foe of ctx.enemiesOf(self)) {
+        if (!ctx.alive(foe)) continue;
+        const mult = finalMult + (foe === t ? mainMultBonus : otherMultBonus);
+        ctx.attack(self, foe, atkHit(el, 'skill', mult, 5, { ...(capBoost > 0 ? { dmgBoost: capBoost } : {}), name: '我有一個大膽的想法·終擊' }), 'skill', '我有一個大膽的想法·終擊');
+      }
       // Reset the primary target's 解讀 (E1: to 15 stacks instead of 1).
       if (ctx.alive(t)) setInsight(ctx, self, t, eid(ctx, self) >= 1 ? 15 : 1);
       st.inspiration = Math.max(0, st.inspiration - 1);
@@ -194,11 +220,12 @@ export function theHertaKit(char: CharacterData): Kit {
       const stacksList = order.map((t) => insightOf(ctx, self, t)).sort((a, b) => b - a);
       order.forEach((t, i) => setInsight(ctx, self, t, stacksList[i]));
       const base = sv(char, 'ult', l, 0);
+      // A6 飢餓的地景 (+1% per 謎底) and E6 (+140% / +250% / +400%) are additive to Ultimate ATK multiplier.
       const bonus = 0.01 * st.riddles + (eid(ctx, self) >= 6 ? (enemies.length >= 3 ? 1.4 : enemies.length === 2 ? 2.5 : 4) : 0);
       const atkBuff = sv(char, 'ult', l, 3);
       const buffTurns = Math.round(sv(char, 'ult', l, 4));
       ctx.apply(self, { id: 'therta:ult', name: '早就說了是魔法吧', kind: 'buff', stats: { ATK_P: atkBuff }, turns: buffTurns }, self);
-      ctx.attack(self, enemies, atkHit(el, 'ult', base * (1 + bonus), char.skills.ult?.toughness ?? 20, { name: char.skills.ult?.name }), 'ult', char.skills.ult?.name);
+      ctx.attack(self, enemies, atkHit(el, 'ult', base + bonus, char.skills.ult?.toughness ?? 20, { name: char.skills.ult?.name }), 'ult', char.skills.ult?.name);
       st.riddles = 0;
       gainInspiration(ctx, self, 1 + (eid(ctx, self) >= 2 ? 1 : 0));
       // 終結技發動後立即行動.
@@ -209,13 +236,11 @@ export function theHertaKit(char: CharacterData): Kit {
   const technique: Ability = {
     id: 'technique',
     kind: 'technique',
-    name: char.skills.technique?.name,
+    name: '看看好看的',
     use: (ctx, self) => {
-      // Buff-type technique: entering battle applies extra 解讀 to the enemy with the highest current stacks
-      // (the technique's exact text is the generic attack placeholder in the data, so the standard
-      // 1 解讀 on entering battle is the modelled part).
-      const enemies = prioritised(ctx, ctx.enemiesOf(self));
-      if (enemies.length) addInsight(ctx, self, enemies[0], 1);
+      // 140107 看看好看的: next battle start The Herta's ATK +60% for 2 turns.
+      stateOf(ctx, self).tech = true;
+      ctx.note('秘技·看看好看的：進入戰鬥時大黑塔攻擊力 +60%（2 回合）');
     },
   };
 
@@ -253,6 +278,10 @@ export function theHertaKit(char: CharacterData): Kit {
     on: (event, ctx, self) => {
       const st = stateOf(ctx, self);
       if (event.type === 'battleStart') {
+        if (st.tech) {
+          st.tech = false;
+          ctx.apply(self, { id: 'therta:tech', name: '看看好看的', kind: 'buff', stats: { ATK_P: 0.6 }, turns: 2 }, self);
+        }
         // Talent: every enemy enters battle with 1 解讀; E2 grants 1 extra 靈感 at battle start.
         for (const t of ctx.enemiesOf(self)) addInsight(ctx, self, t, 1);
         if (eid(ctx, self) >= 2) gainInspiration(ctx, self, 1);
