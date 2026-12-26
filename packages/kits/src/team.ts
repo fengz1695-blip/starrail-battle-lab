@@ -8,6 +8,7 @@ import { mimiMemospriteDef } from './trailblazerRemembrance.ts';
 import { aglaeaCountdownDef, aglaeaGarmentDef } from './aglaea.ts';
 import { NEWBUD_CAP, castoriceNetherwingDef } from './castorice.ts';
 import { hyacineIcaDef } from './hyacine.ts';
+import { evernightAllyAura, evernightMemospriteAura, evernightNightDef } from './evernight.ts';
 import { hasAnyShield, modState, sv } from './helpers.ts';
 import { buildEnemyUnit, type EnemyBuildOptions } from './enemies.ts';
 import { lightConeModules, lightConeStaticStats, relicModules } from './equipment.ts';
@@ -770,6 +771,8 @@ function teamAuraModules(team: AllyBuildConfig[]): Module[] {
       },
     });
   }
+  // --- Evernight (1413) E6: while she is on the field, all allies gain +20% all-type RES PEN ---
+  if (team.some((a) => a.characterId === '1413' && (a.eidolon ?? 0) >= 6)) out.push(evernightAllyAura());
   // --- Luocha (1203) E1: while the 結界 field is active, all allies gain +20% ATK ---
   if (ids.has('1203')) {
     out.push({
@@ -866,6 +869,10 @@ export function buildTeamDefs(config: SimConfig): UnitDef[] {
     if (cfg.characterId === '1409') {
       defs.push(hyacineIcaDef(i, 80, getCharacter('1409')!));
     }
+    // Evernight: the memosprite 「長夜」 is summoned at battle start by her talent.
+    if (cfg.characterId === '1413') {
+      defs.push(evernightNightDef(i, 80, getCharacter('1413')!));
+    }
   }
   const sundayE6Aura = auras.find((m) => m.id === 'aura:1313e6');
   if (sundayE6Aura) {
@@ -873,6 +880,12 @@ export function buildTeamDefs(config: SimConfig): UnitDef[] {
       if (d.side === 'ally' && d.summon && !d.countdown) {
         d.modules = [...(d.modules ?? []), sundayE6Aura];
       }
+    }
+  }
+  // Evernight's E1 / E4 apply to every allied memosprite: attach the aura to all of them.
+  if (config.team.some((cfg) => cfg.characterId === '1413')) {
+    for (const d of defs) {
+      if (d.side === 'ally' && d.memosprite) d.modules = [...(d.modules ?? []), evernightMemospriteAura()];
     }
   }
 
