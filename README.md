@@ -4,7 +4,8 @@
 
 > 誠實聲明先講在前面：本專案**沒有**在遊戲內做過逐場對標，官方也不提供可讀取戰鬥日誌的 API。所謂「99% 準確」在本環境無法證明。
 > 哪些已對標（公式、官方數值、測試）、哪些是社群數值或近似、還缺什麼，全部列在 [docs/VALIDATION.md](docs/VALIDATION.md)；
-> 已建模與未建模範圍列在 [docs/COVERAGE.md](docs/COVERAGE.md)。
+> 已建模與未建模範圍列在 [docs/COVERAGE.md](docs/COVERAGE.md)；
+> 敵方行動、終局環境與其他機制的詳細缺口盤點與補完順序見 [docs/GAPS.md](docs/GAPS.md)。
 
 ## 快速開始
 
