@@ -136,6 +136,7 @@ export function addCertifiedBanger(
   if (turns === undefined) inst.remaining = undefined;
   else if (opts?.refreshTurns !== false) inst.remaining = turns + (ctx.st.current === target ? 1 : 0);
   ctx.touch(target);
+  if (gained > 0) ctx.emit({ type: 'bangerGain', unit: target, amount: gained, source });
 
   // Evanescia (1505) Talent & A2 hooks when Certified Banger is gained:
   if (gained > 0) {

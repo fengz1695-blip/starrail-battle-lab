@@ -129,6 +129,7 @@ export const TECHNIQUE_TYPE_OVERRIDE: Record<string, 'attack' | 'field' | 'buff'
   '1507': 'attack', // 十方無赦：主動攻擊進戰才觸發全體嘲諷與減傷
   '1510': 'attack', // 拓星巡航：主動攻擊進戰才生效，每個波次開始時立即施放 1 次戰技
   '1408': 'attack', // 終結之始：主動攻擊進戰才觸發全體傷害與全隊增益
+  '1505': 'attack', // 落英•散者皆憶：主動攻擊進戰才觸發全體物理傷害與 20 好活當賞
 };
 
 

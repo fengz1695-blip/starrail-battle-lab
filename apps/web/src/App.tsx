@@ -182,6 +182,7 @@ const STANDARD_BUILD: Record<string, { set4: string; set2: string; mains: Partia
   '1511': { set4: '129', set2: '325', mains: { body: 'CD', feet: 'SPD', sphere: 'Quantum_DMG', rope: 'ATK_P' } },
   '1502': { set4: '129', set2: '325', mains: { body: 'CD', feet: 'SPD', sphere: 'Physical_DMG', rope: 'ERR' } },
   '1503': { set4: '129', set2: '325', mains: { body: 'DEF_P', feet: 'SPD', sphere: 'DEF_P', rope: 'ERR' } },
+  '1505': { set4: '129', set2: '325', mains: { body: 'CR', feet: 'SPD', sphere: 'Physical_DMG', rope: 'ATK_P' } },
   '1014': { set4: '122', set2: '301', mains: { body: 'CD', feet: 'SPD', sphere: 'Wind_DMG', rope: 'ERR' } },
   '1015': { set4: '115', set2: '326', mains: { body: 'CD', feet: 'SPD', sphere: 'Quantum_DMG', rope: 'ATK_P' } },
   '1220': { set4: '120', set2: '306', mains: { body: 'CR', feet: 'SPD', sphere: 'Wind_DMG', rope: 'ATK_P' }, lightCone: '23031' },

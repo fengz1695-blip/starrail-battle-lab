@@ -74,6 +74,8 @@ export type GameEvent =
   | { type: 'ahaInstantStart'; punchlines: number; extra: boolean }
   /** Aha Instant (阿哈時刻) ended. */
   | { type: 'ahaInstantEnd'; punchlines: number; extra: boolean }
+  /** A unit gained Certified Banger (好活當賞 / 絕活共賞) points; `amount` is the points actually gained. */
+  | { type: 'bangerGain'; unit: number; amount: number; source: number }
   /** An Elation character cast their Elation Skill (歡愉技). */
   | { type: 'elationSkill'; unit: number; ability: string; punchlines: number; targets: number[]; allyTargeted: boolean }
   /** An extra elemental weakness was implanted onto an enemy. */
