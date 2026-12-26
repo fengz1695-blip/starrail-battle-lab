@@ -14,6 +14,7 @@ import { ROBIN_SUMMER_MEMO_KINDS, robinSummerettoCountdownDef, robinSummerettoMe
 import { yaoguangE1Aura } from './yaoguang.ts';
 import { pearlTeamAura } from './zhenzhu.ts';
 import { yinlangFirewallAura } from './yinlang.ts';
+import { shajinTeamAura } from './shajin.ts';
 import { hasAnyShield, modState, sv } from './helpers.ts';
 import { buildEnemyUnit, type EnemyBuildOptions } from './enemies.ts';
 import { lightConeModules, lightConeStaticStats, relicModules } from './equipment.ts';
@@ -131,6 +132,7 @@ export const TECHNIQUE_TYPE_OVERRIDE: Record<string, 'attack' | 'field' | 'buff'
   '1510': 'attack', // 拓星巡航：主動攻擊進戰才生效，每個波次開始時立即施放 1 次戰技
   '1408': 'attack', // 終結之始：主動攻擊進戰才觸發全體傷害與全隊增益
   '1505': 'attack', // 落英•散者皆憶：主動攻擊進戰才觸發全體物理傷害與 20 好活當賞
+  '1513': 'attack', // 於靜水掀起風浪：主動攻擊敵人進戰才觸發全體量子傷害、2 熱意與 20 好活當賞
 };
 
 
@@ -785,6 +787,8 @@ function teamAuraModules(team: AllyBuildConfig[]): Module[] {
   if (ids.has('1503')) out.push(pearlTeamAura());
   // --- Silver Wolf LV.999 (1506) 999安全卫士: allies with 【防火牆】 are immune to control debuffs ---
   if (ids.has('1506')) out.push(yinlangFirewallAura());
+  // --- Aventurine • Waveflair (1513): 縱享驚濤 team 歡愉度 / ascension team SPD, E4 allies' DEF ignore ---
+  if (ids.has('1513')) out.push(shajinTeamAura());
   // --- Cyrene (1415): talent DMG% for all allies and A3 (+20% DMG while her SPD is ≥ 180) ---
   if (ids.has('1415')) out.push(cyreneTeamDmgAura());
   // --- Evernight (1413) E6: while she is on the field, all allies gain +20% all-type RES PEN ---

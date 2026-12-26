@@ -37,6 +37,7 @@ import { yaoguangKit } from './yaoguang.ts';
 import { zhenzhuKit } from './zhenzhu.ts';
 import { feiyingKit } from './feiying.ts';
 import { yinlangKit } from './yinlang.ts';
+import { shajinKit } from './shajin.ts';
 import { acheronKit, arlanKit, argentiKit, astaKit, aventurineKit, bailuKit, blackswanKit, bladeKit, bronyaKit, claraKit, danhengILKit, danhengKit, fireflyKit, fuxuanKit, gallagherKit, gepardKit, guinaifenKit, hanyaKit, hertaKit, himekoKit, hookKit, huohuoKit, jadeKit, jiaoqiuKit, jingliuKit, jingyuanKit, kafkaKit, lingshaKit, luochaKit, lukaKit, lynxKit, march7thHuntKit, march7thKit, mishaKit, mozeKit, natashaKit, pelaKit, qingqueKit, ratioKit, robinKit, ruanmeiKit, sampoKit, seeleKit, servalKit, silverwolfKit, sparkleKit, sushangKit, tingyunKit, topazKit, weltKit, xueyiKit, yanqingKit, yukongKit, yunliKit } from './characters.ts';
 
 export type KitBuilder = (char: CharacterData) => Kit;
@@ -54,6 +55,7 @@ export const KIT_BUILDERS: Record<string, KitBuilder> = {
   '1503': zhenzhuKit,
   '1505': feiyingKit,
   '1506': yinlangKit,
+  '1513': shajinKit,
   '1014': saberKit,
   '1015': archerKit,
   '1225': fugueKit,
@@ -187,6 +189,7 @@ export const EIDOLON_SKILL_LEVEL_BONUS: Record<string, { e3: Partial<Record<Leve
   '1503': { e3: { ult: 2, basic: 1 }, e5: { skill: 2, talent: 2 } },
   '1505': { e3: { ult: 2, basic: 1 }, e5: { skill: 2, talent: 2 } },
   '1506': { e3: { skill: 2, basic: 1 }, e5: { ult: 2, talent: 2 } },
+  '1513': { e3: { skill: 2, talent: 2 }, e5: { ult: 2, basic: 1 } },
   '8007': { e3: { skill: 2, talent: 2 }, e5: { ult: 2, basic: 1 } },
   '8008': { e3: { skill: 2, talent: 2 }, e5: { ult: 2, basic: 1 } },
   '8001': { e3: { skill: 2, talent: 2 }, e5: { ult: 2, basic: 1 } },
