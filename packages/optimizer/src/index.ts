@@ -65,6 +65,7 @@ export function enemyRemainingHp(b: Battle): number {
     const def = b.defs[i];
     if (def.side !== 'enemy') continue;
     const u = b.st.units[i];
+    if (def.enemySummon && !u.spawned) continue;
     const phases = def.enemy?.phases;
     const totalPhaseHp = phases ? phases.reduce((sum, value) => sum + value, 0) : (def.base.HP ?? 0);
     if (!u.deployed) {
@@ -222,47 +223,6 @@ function ultStillLegal(b: Battle, step: PlanStep): boolean {
   return u.energy >= cost - 1e-9;
 }
 
-/** Replay a plan step by step: a driver that consumes `plan` in order (auto-playing other units). */
-export function planDriver(plan: PlanStep[]): Driver {
-  let cursor = 0;
-  const fallback = autoDriver();
-  return {
-    ults: (b, next) => {
-      // Drop steps whose decision index already passed (e.g. an ultimate that became illegal at replay).
-      const cur = b.st.steps;
-      while (cursor < plan.length) {
-        const s = plan[cursor];
-        if (s.atStep !== undefined && s.atStep < cur) cursor++;
-        else break;
-      }
-      if (cursor >= plan.length) return fallback.ults?.(b, next) ?? [];
-      const step = plan[cursor];
-      if (step && step.kind === 'ult' && (step.atStep === undefined || b.st.steps === step.atStep) && ultStillLegal(b, step)) {
-        cursor++;
-        return [{ ability: step.ability, targets: step.targets, unit: step.unit }];
-      }
-      return [];
-    },
-    action: (b, unit) => {
-      const cur = b.st.steps - 1;
-      while (cursor < plan.length) {
-        const s = plan[cursor];
-        if (s.atStep === undefined) break;
-        if (s.atStep < cur || (s.atStep === cur && s.kind === 'ult')) cursor++;
-        else break;
-      }
-      const step = plan[cursor];
-      if (step && step.kind === 'turn' && step.unit === unit && (step.atStep === undefined || b.st.steps - 1 === step.atStep)) {
-        cursor++;
-        return { ability: step.ability, targets: step.targets };
-      }
-      // Once the recorded plan ends (e.g. maxDepth reached before victory), hand the rest of the
-      // battle back to the regular auto policy — including auto ultimate usage.
-      if (cursor >= plan.length) return fallback.action?.(b, unit) ?? autoStep(b, unit);
-      return autoStep(b, unit);
-    },
-  };
-}
 
 /**
  * A turn ability flagged `keepTurn` (Blade's 地獄變, Qingque's 海底撈月, DHIL's 龍力自在) leaves the
@@ -519,3 +479,5 @@ export function simulatePlan(config: SimConfig, plan: PlanStep[], options: Battl
   }
   return { battle, perStep };
 }
+
+export { planDriver } from './plan-driver.ts';

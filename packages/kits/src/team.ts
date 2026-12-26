@@ -1,25 +1,22 @@
-import type { Battle, BattleOptions, Module, Rules, Stats, UnitDef } from '../../engine/src/index.ts';
+import type { Battle, BattleOptions, Kit, Module, Rules, Stats, UnitDef } from '../../engine/src/index.ts';
 import { addStats, createBattle } from '../../engine/src/index.ts';
-import { getCharacter, getLightCone, relicPieceStats, relicSetCounts, relicSetStats, relicStats, scalingParam, skillLevel, type RelicLoadout } from '../../data/src/index.ts';
-import { fireflyCountdownDef, lightningLordDef, lingshaFuyuanDef, robinCountdownDef, topazNumbyDef, JY_TALENT_LL_ID } from './characters.ts';
-import { danhengPermansorSpiritDef } from './danhengPermansor.ts';
-import { qianyeCountdownDef } from './qianye.ts';
-import { mimiMemospriteDef } from './trailblazerRemembrance.ts';
-import { aglaeaCountdownDef, aglaeaGarmentDef } from './aglaea.ts';
-import { NEWBUD_CAP, castoriceNetherwingDef } from './castorice.ts';
-import { hyacineIcaDef } from './hyacine.ts';
-import { evernightAllyAura, evernightMemospriteAura, evernightNightDef } from './evernight.ts';
-import { cyreneDemiurgeDef, cyreneTeamDmgAura } from './cyrene.ts';
-import { ROBIN_SUMMER_MEMO_KINDS, robinSummerettoCountdownDef, robinSummerettoMemoDef } from './robinSummeretto.ts';
-import { yaoguangE1Aura } from './yaoguang.ts';
-import { pearlTeamAura } from './zhenzhu.ts';
-import { yinlangFirewallAura } from './yinlang.ts';
-import { shajinTeamAura } from './shajin.ts';
+import { getCharacter, getEnemy, getEnemySkillSet, getLightCone, relicPieceStats, relicSetCounts, relicSetStats, relicStats, scalingParam, skillLevel, type CharacterData, type RelicLoadout } from '../../data/src/index.ts';
+import { TEAM_FEATURE_MODULES, TEAM_SUMMON_BUILDERS } from './registry.ts';
+
+export const JY_TALENT_LL_ID = 'jingyuan-ll';
+
+function teamFeature<T>(characterId: string, exportName: string): T {
+  const value = TEAM_FEATURE_MODULES[characterId]?.[exportName];
+  if (value === undefined) throw new Error(`角色 ${characterId} 的队伍扩展 ${exportName} 尚未加载；请先调用 loadCharacterKits()`);
+  return value as T;
+}
+
+const ROBIN_SUMMER_MEMO_KINDS = ['bessie', 'jumi', 'paddy'] as const;
+const CASTORICE_NEWBUD_CAP = 34000;
 import { hasAnyShield, modState, sv } from './helpers.ts';
 import { buildEnemyUnit, type EnemyBuildOptions } from './enemies.ts';
 import { lightConeModules, lightConeStaticStats, relicModules } from './equipment.ts';
 import { ahaCountdownDef, ELATION_TRACE_BONUS, getAhaAscension } from './elation.ts';
-import { decimationSkillCd } from './himekoNova.ts';
 import { applyScenarioEnvironment, type ScenarioEffectEntry } from './scenarioEffects.ts';
 import { KIT_BUILDERS, SUPPORTED_CHARACTER_IDS } from './registry.ts';
 
@@ -185,7 +182,7 @@ export function buildAllyUnit(cfg: AllyBuildConfig, index: number): UnitDef {
     // Castorice's 新蕊 cap is not in the generated data (maxSp holds a placeholder 120).
     // Cyrene's 追憶 caps at 27 (24 for the Ultimate, 12 in 往昔的漣漪); the generated maxSp holds 24.
     // 星神★阿哈: 願力 cap 10 (Ultimate at 8); the generated maxSp holds 8.
-    maxEnergy: char.id === '1407' ? NEWBUD_CAP : char.id === '1415' ? 27 : char.id === '1511' ? 10 : char.id === '1506' ? 300 : char.maxSp,
+    maxEnergy: char.id === '1407' ? CASTORICE_NEWBUD_CAP : char.id === '1415' ? 27 : char.id === '1511' ? 10 : char.id === '1506' ? 300 : char.maxSp,
     kit,
     modules,
     technique: cfg.technique ?? true,
@@ -591,7 +588,7 @@ function teamAuraModules(team: AllyBuildConfig[]): Module[] {
           if (d.kit.id === 'char:1510' && ctx.alive(i)) {
             const st = modState<{ decimation?: boolean }>(ctx, i, 'char:1510');
             if (st.decimation) {
-              mods.critDmg += decimationSkillCd(skillLevel(novaChar, 'talent', d.skillLevels?.talent) + ((d.eidolon ?? 0) >= 5 ? 2 : 0));
+              mods.critDmg += teamFeature<(level: number) => number>('1510', 'decimationSkillCd')(skillLevel(novaChar, 'talent', d.skillLevels?.talent) + ((d.eidolon ?? 0) >= 5 ? 2 : 0));
             }
             break;
           }
@@ -804,17 +801,17 @@ function teamAuraModules(team: AllyBuildConfig[]): Module[] {
     });
   }
   // --- Yao Guang (1502) E1: all allies' Elation DMG ignores 20% DEF ---
-  if (team.some((a) => a.characterId === '1502' && (a.eidolon ?? 0) >= 1)) out.push(yaoguangE1Aura());
+  if (team.some((a) => a.characterId === '1502' && (a.eidolon ?? 0) >= 1)) out.push(teamFeature<() => Module>('1502', 'yaoguangE1Aura')());
   // --- Pearl (1503): Talent 抵禦值 / low-HP damage reduction, A2 RES, E1 歡愉度 + lethal prevention, E2 MERRYMAKE, E6 RES PEN ---
-  if (ids.has('1503')) out.push(pearlTeamAura());
+  if (ids.has('1503')) out.push(teamFeature<() => Module>('1503', 'pearlTeamAura')());
   // --- Silver Wolf LV.999 (1506) 999安全卫士: allies with 【防火牆】 are immune to control debuffs ---
-  if (ids.has('1506')) out.push(yinlangFirewallAura());
+  if (ids.has('1506')) out.push(teamFeature<() => Module>('1506', 'yinlangFirewallAura')());
   // --- Aventurine • Waveflair (1513): 縱享驚濤 team 歡愉度 / ascension team SPD, E4 allies' DEF ignore ---
-  if (ids.has('1513')) out.push(shajinTeamAura());
+  if (ids.has('1513')) out.push(teamFeature<() => Module>('1513', 'shajinTeamAura')());
   // --- Cyrene (1415): talent DMG% for all allies and A3 (+20% DMG while her SPD is ≥ 180) ---
-  if (ids.has('1415')) out.push(cyreneTeamDmgAura());
+  if (ids.has('1415')) out.push(teamFeature<() => Module>('1415', 'cyreneTeamDmgAura')());
   // --- Evernight (1413) E6: while she is on the field, all allies gain +20% all-type RES PEN ---
-  if (team.some((a) => a.characterId === '1413' && (a.eidolon ?? 0) >= 6)) out.push(evernightAllyAura());
+  if (team.some((a) => a.characterId === '1413' && (a.eidolon ?? 0) >= 6)) out.push(teamFeature<() => Module>('1413', 'evernightAllyAura')());
   // --- Luocha (1203) E1: while the 結界 field is active, all allies gain +20% ATK ---
   if (ids.has('1203')) {
     out.push({
@@ -833,6 +830,116 @@ function teamAuraModules(team: AllyBuildConfig[]): Module[] {
 }
 
 /** Resolve a simulation configuration into engine unit definitions (allies, summons, enemies). */
+function hoolayMoonRageCountdownDef(ownerKey: string, order: number): UnitDef {
+  const countdownKit: Kit = {
+    id: `enemy:hoolay:moon-rage-countdown:${ownerKey}`,
+    name: '月狂倒计时',
+    abilities: {
+      countdown: {
+        id: 'countdown',
+        name: '月狂倒计时',
+        kind: 'skill',
+        sp: 0,
+        energy: 0,
+        use: (ctx, self) => {
+          ctx.note('「月狂」倒计时行动：呼雷及场上狼卒解除月狂状态。');
+          ctx.dismissEnemySummonUnit(self);
+        },
+      },
+    },
+    decide: () => ({ ability: 'countdown', targets: [] }),
+  };
+  return {
+    key: `enemy:hoolay:moon-rage-countdown:${order}`,
+    name: '月狂倒计时',
+    side: 'enemy',
+    order,
+    element: 'Physical',
+    level: 80,
+    base: { HP: 1, ATK: 1, DEF: 1, SPD: 100 },
+    trace: {},
+    equipment: {},
+    maxEnergy: 0,
+    enemy: { maxToughness: 0, weaknesses: [], rank: 'normal' },
+    kit: countdownKit,
+    enemySummon: true,
+    enemySummonKind: 'moon-rage-countdown',
+    enemySummonOwnerKey: ownerKey,
+    initiallyDormant: true,
+    summon: true,
+    countdown: true,
+  };
+}
+
+function hoolayWolfQueueDef(ownerKey: string, order: number, intervalRatio: number): UnitDef {
+  const queueKit: Kit = {
+    id: `enemy:hoolay:wolf-queue:${ownerKey}`,
+    name: '召集狼群',
+    createState: () => ({ cursor: 0 }),
+    abilities: {
+      queue: {
+        id: 'queue',
+        name: '召集狼群',
+        kind: 'skill',
+        sp: 0,
+        energy: 0,
+        use: (ctx, self) => {
+          const parentKey = ctx.def(self).enemySummonOwnerKey;
+          const owner = Array.from({ length: ctx.count() }, (_unused, index) => index)
+            .find((index) => ctx.def(index).key === parentKey);
+          if (owner === undefined || !ctx.alive(owner)) {
+            ctx.dismissEnemySummonUnit(self);
+            return;
+          }
+          const wolves = Array.from({ length: ctx.count() }, (_unused, index) => index)
+            .filter((index) => ctx.def(index).enemySummonKind === 'wolf' && ctx.def(index).enemySummonOwnerKey === parentKey);
+          const living = wolves.filter((index) => ctx.alive(index));
+          if (living.length < 2 && wolves.length > 0) {
+            const state = ctx.unit(self).mods[0] as { cursor: number } | null;
+            const cursor = state?.cursor ?? 0;
+            let chosen = -1;
+            for (let offset = 0; offset < wolves.length; offset++) {
+              const candidate = wolves[(cursor + offset) % wolves.length];
+              if (!ctx.alive(candidate)) { chosen = candidate; break; }
+            }
+            if (chosen >= 0 && ctx.summonEnemyUnit(chosen, self)) {
+              if (state) state.cursor = (wolves.indexOf(chosen) + 1) % wolves.length;
+              const wolfName = ctx.def(chosen).name;
+              ctx.note(`「召集狼群」：呼雷召唤 ${wolfName}。狼卒已加入敌方行动轴，可被选为攻击目标。`);
+            }
+          } else {
+            ctx.note('「召集狼群」行动：当前狼群已满员，本次不追加召唤。');
+          }
+          // The raw P03 parameters expose queue timing candidates. They are used as a
+          // deterministic AV approximation until the separate timeline task schema is decoded.
+          ctx.scheduleExtraTurn(self, Math.max(1, ctx.rules.cycleAv * intervalRatio));
+        },
+      },
+    },
+    decide: () => ({ ability: 'queue', targets: [] }),
+  };
+  return {
+    key: `enemy:hoolay:queue:${order}`,
+    name: '召集狼群（行动序列）',
+    side: 'enemy',
+    order,
+    element: 'Physical',
+    level: 80,
+    base: { HP: 1, ATK: 1, DEF: 1, SPD: 100 },
+    trace: {},
+    equipment: {},
+    maxEnergy: 0,
+    enemy: { maxToughness: 0, weaknesses: [], rank: 'normal' },
+    kit: queueKit,
+    enemySummon: true,
+    enemySummonKind: 'queue',
+    enemySummonOwnerKey: ownerKey,
+    initiallyDormant: true,
+    summon: true,
+    countdown: true,
+  };
+}
+
 export function buildTeamDefs(config: SimConfig): UnitDef[] {
   if (config.team.length === 0) throw new Error('隊伍至少需要 1 名角色');
   if (config.enemies.length === 0) throw new Error('至少需要 1 名敵人');
@@ -861,69 +968,53 @@ export function buildTeamDefs(config: SimConfig): UnitDef[] {
     defs.push(def);
   }
 
-  // Summons: Jing Yuan's Lightning-Lord and Robin's Concerto countdown are created right after all
-  // allies so their master indices are stable.
+  // Summons are registered by the lazy character loader. This keeps the large legacy
+  // character-kits module out of the initial application graph while preserving the
+  // synchronous buildTeamDefs() API after loadCharacterKits() resolves.
   for (let i = 0; i < config.team.length; i++) {
     const cfg = config.team[i];
-    if (cfg.characterId === '1204') {
-      const char = getCharacter('1204')!;
-      defs.push(lightningLordDef(i, 80, char));
-    }
-    if (cfg.characterId === '1309') {
-      const char = getCharacter('1309')!;
-      defs.push(robinCountdownDef(i, 80, char));
-    }
-    if (cfg.characterId === '1112') {
-      const char = getCharacter('1112')!;
-      defs.push(topazNumbyDef(i, 80, char));
-    }
-    if (cfg.characterId === '1310') {
-      const char = getCharacter('1310')!;
-      defs.push(fireflyCountdownDef(i, 80, char));
-    }
-    if (cfg.characterId === '1222') {
-      const char = getCharacter('1222')!;
-      defs.push(lingshaFuyuanDef(i, 80, char));
-    }
+    const summonBuilder = TEAM_SUMMON_BUILDERS[cfg.characterId];
+    const char = getCharacter(cfg.characterId);
+    if (summonBuilder && char) defs.push(summonBuilder(i, 80, char));
     if (cfg.characterId === '1414') {
       const char = getCharacter('1414')!;
-      defs.push(danhengPermansorSpiritDef(i, 80, char));
+      defs.push(teamFeature<(master: number, level: number, char: CharacterData) => UnitDef>('1414', 'danhengPermansorSpiritDef')(i, 80, char));
     }
     if (cfg.characterId === '1507') {
       const char = getCharacter('1507')!;
-      defs.push(qianyeCountdownDef(i, 80, char));
+      defs.push(teamFeature<(master: number, level: number, char: CharacterData) => UnitDef>('1507', 'qianyeCountdownDef')(i, 80, char));
     }
     // Trailblazer • Remembrance: the memosprite 迷迷 is defined up front and summoned mid-battle.
     if (cfg.characterId === '8007' || cfg.characterId === '8008') {
-      defs.push(mimiMemospriteDef(i, 80, getCharacter(cfg.characterId)!));
+      defs.push(teamFeature<(master: number, level: number, char: CharacterData) => UnitDef>(cfg.characterId, 'mimiMemospriteDef')(i, 80, getCharacter(cfg.characterId)!));
     }
     // Aglaea: 衣匠 is summoned mid-battle; its self-destruct countdown follows right after it.
     if (cfg.characterId === '1402') {
       const char = getCharacter('1402')!;
-      defs.push(aglaeaGarmentDef(i, 80, char));
-      defs.push(aglaeaCountdownDef(i, 80, char));
+      defs.push(teamFeature<(master: number, level: number, char: CharacterData) => UnitDef>('1402', 'aglaeaGarmentDef')(i, 80, char));
+      defs.push(teamFeature<(master: number, level: number, char: CharacterData) => UnitDef>('1402', 'aglaeaCountdownDef')(i, 80, char));
     }
     // Castorice: the memosprite 死龍 is summoned by her Ultimate / technique.
     if (cfg.characterId === '1407') {
-      defs.push(castoriceNetherwingDef(i, 80, getCharacter('1407')!));
+      defs.push(teamFeature<(master: number, level: number, char: CharacterData) => UnitDef>('1407', 'castoriceNetherwingDef')(i, 80, getCharacter('1407')!));
     }
     // Hyacine: the memosprite 小伊卡 is summoned by her Skill / Ultimate / technique.
     if (cfg.characterId === '1409') {
-      defs.push(hyacineIcaDef(i, 80, getCharacter('1409')!));
+      defs.push(teamFeature<(master: number, level: number, char: CharacterData) => UnitDef>('1409', 'hyacineIcaDef')(i, 80, getCharacter('1409')!));
     }
     // Evernight: the memosprite 「長夜」 is summoned at battle start by her talent.
     if (cfg.characterId === '1413') {
-      defs.push(evernightNightDef(i, 80, getCharacter('1413')!));
+      defs.push(teamFeature<(master: number, level: number, char: CharacterData) => UnitDef>('1413', 'evernightNightDef')(i, 80, getCharacter('1413')!));
     }
     // Cyrene: the memosprite 德謬歌 is summoned by her Ultimate.
     if (cfg.characterId === '1415') {
-      defs.push(cyreneDemiurgeDef(i, 80, getCharacter('1415')!));
+      defs.push(teamFeature<(master: number, level: number, char: CharacterData) => UnitDef>('1415', 'cyreneDemiurgeDef')(i, 80, getCharacter('1415')!));
     }
     // Robin • Summeretto: three 晴空樂手 memosprites and the Fever countdown.
     if (cfg.characterId === '1512') {
       const char = getCharacter('1512')!;
-      for (const k of ROBIN_SUMMER_MEMO_KINDS) defs.push(robinSummerettoMemoDef(i, 80, char, k));
-      defs.push(robinSummerettoCountdownDef(i, 80, char));
+      for (const k of ROBIN_SUMMER_MEMO_KINDS) defs.push(teamFeature<(master: number, level: number, char: CharacterData, kind: typeof ROBIN_SUMMER_MEMO_KINDS[number]) => UnitDef>('1512', 'robinSummerettoMemoDef')(i, 80, char, k));
+      defs.push(teamFeature<(master: number, level: number, char: CharacterData) => UnitDef>('1512', 'robinSummerettoCountdownDef')(i, 80, char));
     }
   }
   const sundayE6Aura = auras.find((m) => m.id === 'aura:1313e6');
@@ -937,7 +1028,7 @@ export function buildTeamDefs(config: SimConfig): UnitDef[] {
   // Evernight's E1 / E4 apply to every allied memosprite: attach the aura to all of them.
   if (config.team.some((cfg) => cfg.characterId === '1413')) {
     for (const d of defs) {
-      if (d.side === 'ally' && d.memosprite) d.modules = [...(d.modules ?? []), evernightMemospriteAura()];
+      if (d.side === 'ally' && d.memosprite) d.modules = [...(d.modules ?? []), teamFeature<() => Module>('1413', 'evernightMemospriteAura')()];
     }
   }
 
@@ -958,6 +1049,79 @@ export function buildTeamDefs(config: SimConfig): UnitDef[] {
       const def = buildEnemyUnit({ ...enemyCfg, hpMult, atkMult, dmgBoost, dmgReduction }, order);
       def.wave = enemyCfg.wave ?? 0;
       defs.push(def);
+
+      const enemySkillSet = getEnemySkillSet(enemyCfg.enemyId);
+      const hoolayP01 = enemySkillSet?.skills.find((skill) => skill.triggerKey === 'SkillP01');
+      const hoolayP02 = enemySkillSet?.skills.find((skill) => skill.triggerKey === 'SkillP02');
+      // Distinguish the classic 月狂 / 啸月之狼 Hoolay from other 203401x Lycan King encounters.
+      const isClassicHoolay = Boolean(hoolayP01 && /战首月狂|月狂/.test(hoolayP01.name) && hoolayP02 && /啸月之狼/.test(hoolayP02.name));
+      if (isClassicHoolay) {
+        // Resolve actual summon IDs from the crawled game table. Different Hoolay variants use
+        // different wolf IDs, so never hardcode just the first pair.
+        const summonIds = (enemySkillSet?.summonIds ?? ['203201003', '203202004'])
+          .filter((id) => /玄爪狼卒|蚀月狼卒|狼卒/.test(getEnemy(id)?.name ?? ''));
+        for (const summonId of [...new Set(summonIds.length ? summonIds : ['203201003', '203202004'])]) {
+          const wolf = buildEnemyUnit({ enemyId: summonId, level: enemyCfg.level ?? 85, growth: enemyCfg.growth ?? 1, hpMult: 0.65, atkMult: enemyCfg.atkMult ?? 1, dmgBoost: enemyCfg.dmgBoost ?? 0, dmgReduction: enemyCfg.dmgReduction ?? 0 }, defs.length);
+          wolf.key = `${def.key}:wolf:${summonId}`;
+          wolf.enemySummon = true;
+          wolf.enemySummonKind = 'wolf';
+          wolf.enemySummonOwnerKey = def.key;
+          wolf.initiallyDormant = true;
+          wolf.wave = -1;
+          defs.push(wolf);
+        }
+        const isFullHoolay = Boolean(enemySkillSet?.skills.some((skill) => skill.triggerKey === 'SkillP04') && (getEnemy(enemyCfg.enemyId)?.phases?.length ?? 0) >= 3);
+        const p03 = enemySkillSet?.skills.find((skill) => skill.triggerKey === 'SkillP03')?.paramList ?? [];
+        // Base Hoolay exposes a verified-looking 0.33 queue interval; the full variant's
+        // 0.6/1.2/1.8 fields are preserved but not interpreted until their unit is confirmed.
+        const queueInterval = !isFullHoolay ? (p03[2] ?? 0.33) : 0.33;
+        const queue = hoolayWolfQueueDef(def.key, defs.length, queueInterval);
+        defs.push(queue);
+        // Moon Rage's native countdown is a real action-order marker, not a count of arbitrary
+        // enemy turns. The owner schedules this marker using the raw 6/8 action-duration value.
+        defs.push(hoolayMoonRageCountdownDef(def.key, defs.length));
+      }
+
+      // Aventurine's game AI summons the targetable "All or Nothing" die for a gamble.
+      // Predeclare it dormant so the boss kit can deploy it at Skill04/05/08 without mutating defs.
+      const isAventurine = Boolean(
+        enemySkillSet?.aiPath?.includes('Monster_W3_Aventurine_00_AI')
+        && enemySkillSet.skills.some((skill) => skill.triggerKey === 'Skill04')
+        && enemySkillSet.skills.some((skill) => skill.triggerKey === 'Skill06'),
+      );
+      if (isAventurine) {
+        for (const summonId of [...new Set(enemySkillSet?.summonIds ?? [])]) {
+          const dice = buildEnemyUnit({ enemyId: summonId, level: enemyCfg.level ?? 85, growth: enemyCfg.growth ?? 1, hpMult: 1, atkMult: enemyCfg.atkMult ?? 1, dmgBoost: enemyCfg.dmgBoost ?? 0, dmgReduction: enemyCfg.dmgReduction ?? 0 }, defs.length);
+          dice.key = `${def.key}:dice:${summonId}`;
+          dice.enemySummon = true;
+          dice.enemySummonKind = 'other';
+          dice.enemySummonOwnerKey = def.key;
+          dice.initiallyDormant = true;
+          dice.wave = -1;
+          defs.push(dice);
+        }
+      }
+
+      // Cocolia P2's AI calls two real Ice Spear summon entities from Skill02. Keep them dormant
+      // until her native phase-one counter reaches that action.
+      const isCocoliaP2 = Boolean(
+        enemySkillSet?.aiPath?.includes('Monster_W1_CocoliaP2_00_AI.json')
+        && enemySkillSet.aiProfileStatus === 'matched'
+        && enemySkillSet.skills.some((skill) => skill.triggerKey === 'Skill10')
+        && enemySkillSet.skills.some((skill) => skill.triggerKey === 'Skill09'),
+      );
+      if (isCocoliaP2) {
+        for (const summonId of [...new Set(enemySkillSet?.summonIds ?? [])]) {
+          const spear = buildEnemyUnit({ enemyId: summonId, level: enemyCfg.level ?? 85, growth: enemyCfg.growth ?? 1, atkMult: enemyCfg.atkMult ?? 1, dmgBoost: enemyCfg.dmgBoost ?? 0, dmgReduction: enemyCfg.dmgReduction ?? 0 }, defs.length);
+          spear.key = `${def.key}:summon:${summonId}`;
+          spear.enemySummon = true;
+          spear.enemySummonKind = 'other';
+          spear.enemySummonOwnerKey = def.key;
+          spear.initiallyDormant = true;
+          spear.wave = -1;
+          defs.push(spear);
+        }
+      }
     }
   }
   // Environment rules are attached after all summons/enemies exist so team-wide effects can
@@ -973,7 +1137,6 @@ export function createSimulation(config: SimConfig, options: BattleOptions = {})
   return createBattle(defs, { critMode: 'expectation', seed: 1, log: true, maxSteps: 4000, ...options }, rules);
 }
 
-export { JY_TALENT_LL_ID };
 
 /** Computed panel stats of an ally configuration in isolation (out of combat, no team auras). */
 export function previewAllyStats(cfg: AllyBuildConfig): Stats | undefined {

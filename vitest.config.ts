@@ -4,5 +4,6 @@ export default defineConfig({
   test: {
     include: ['packages/**/*.test.ts', 'tools/**/*.test.ts'],
     environment: 'node',
+    setupFiles: ['./packages/data/src/test-setup.ts'],
   },
 });

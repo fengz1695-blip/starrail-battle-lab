@@ -121,7 +121,7 @@ function createState(defs: UnitDef[], seed: number, firstCycleAv: number): Battl
       broken: false,
       extraWeaknesses: [],
       phase: 0,
-      alive: def.memosprite ? false : true,
+      alive: def.memosprite || def.initiallyDormant ? false : true,
       deployed: def.side !== 'enemy' && !def.memosprite,
       spawned: def.side !== 'enemy' && !def.memosprite,
       summonedOnce: false,
@@ -331,7 +331,7 @@ function spawnWaveEnemies(b: Battle, wave: number, isRefill: boolean): number {
   for (let i = 0; i < b.defs.length; i++) {
     if (b.defs[i].side !== 'enemy') continue;
     if (alive(b, i)) onField++;
-    if ((b.defs[i].wave ?? 0) === wave && !b.st.units[i].spawned) unspawnedInWave++;
+    if (!b.defs[i].enemySummon && (b.defs[i].wave ?? 0) === wave && !b.st.units[i].spawned) unspawnedInWave++;
   }
   if (unspawnedInWave === 0) return 0;
   if (isRefill && onField < cap) {
@@ -343,7 +343,7 @@ function spawnWaveEnemies(b: Battle, wave: number, isRefill: boolean): number {
   const spawned: number[] = [];
   for (let i = 0; i < b.defs.length && onField < cap; i++) {
     const def = b.defs[i];
-    if (def.side !== 'enemy' || (def.wave ?? 0) !== wave) continue;
+    if (def.side !== 'enemy' || def.enemySummon || (def.wave ?? 0) !== wave) continue;
     const u = b.st.units[i];
     if (u.spawned) continue;
     u.spawned = true;

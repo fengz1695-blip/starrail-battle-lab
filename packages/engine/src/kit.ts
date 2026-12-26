@@ -204,6 +204,14 @@ export interface UnitDef {
   techniqueType?: 'attack' | 'field' | 'buff';
   /** Enemies deployed in later waves start off the field. Default 0 (present from the start). */
   wave?: number;
+  /** Predeclared enemy-side summon that only enters the battle when its owner's kit calls it. */
+  enemySummon?: boolean;
+  /** Starts dead/off-field until summonEnemyUnit() deploys it. */
+  initiallyDormant?: boolean;
+  /** Stable key of the owning enemy, used for event/data association without master-control coupling. */
+  enemySummonOwnerKey?: string;
+  /** Distinguishes a real summoned enemy from an un-targetable action-queue marker. */
+  enemySummonKind?: 'wolf' | 'queue' | 'moon-rage-countdown' | 'other';
   /** Summoned unit (e.g. Lightning-Lord): not targetable, not buffed by ally-wide effects. */
   summon?: boolean;
   /** True for Remembrance Memosprites (憶靈): real HP, dynamically summoned/dismissed in battle. */
@@ -336,6 +344,10 @@ export interface Ctx {
   summonMemosprite(unit: number, opts?: { hpRatio?: number; noResetAv?: boolean }): boolean;
   /** Dismiss an active memosprite from the field; returns true if it was active. */
   dismissMemosprite(unit: number): boolean;
+  /** Deploy a predeclared enemy-side summon; it becomes targetable and receives its own action bar. */
+  summonEnemyUnit(unit: number, source: number, opts?: { actionDelayAv?: number }): boolean;
+  /** Remove a predeclared enemy summon (typically an action-queue marker). */
+  dismissEnemySummonUnit(unit: number): boolean;
   /** Consume up to `amount` HP from `target` without reducing below 1 HP; emits `hpLoss` and returns HP lost. */
   consumeHp(target: number, amount: number, source?: number): number;
   /** Implant an extra weakness onto an enemy target; emits `weaknessImplant` and returns true if newly added. */

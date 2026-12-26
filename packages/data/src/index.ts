@@ -3,12 +3,14 @@ import charactersJson from './generated/characters.json' with { type: 'json' };
 import lightConesJson from './generated/lightCones.json' with { type: 'json' };
 import relicSetsJson from './generated/relicSets.json' with { type: 'json' };
 import enemiesJson from './generated/enemies.json' with { type: 'json' };
-import enemyWikiJson from './generated/enemyWiki.json' with { type: 'json' };
+import { getEnemyWikiIndex } from './enemyWiki-loader.ts';
+export { loadEnemyWikiData } from './enemyWiki-loader.ts';
 import enemyTablesJson from './generated/enemyTables.json' with { type: 'json' };
-import enemySkillsJson from './generated/enemySkills.json' with { type: 'json' };
+import enemySkillsMetaJson from './generated/enemySkills.meta.json' with { type: 'json' };
+import { getLoadedEnemySkillSet } from './enemySkills-loader.ts';
+export { loadEnemySkillDataForIds } from './enemySkills-loader.ts';
 import modesJson from './generated/modes.json' with { type: 'json' };
 import provenanceJson from './generated/provenance.json' with { type: 'json' };
-import scenariosJson from './generated/scenarios.json' with { type: 'json' };
 
 export const DATA_VERSION: string = provenanceJson.version;
 export const PROVENANCE = provenanceJson;
@@ -211,9 +213,9 @@ export const MAIN_AT15 = relicSetsJson.mainAt15 as unknown as Record<string, num
 export const RELIC_SLOTS = relicSetsJson.slots as unknown as Record<'head' | 'hands' | 'body' | 'feet' | 'sphere' | 'rope', StatKey[]>;
 export const SUB_ROLLS = relicSetsJson.subRolls as unknown as Record<string, number[]>;
 export const ENEMIES = enemiesJson.enemies as unknown as Record<string, EnemyData>;
-export const ENEMY_WIKI = enemyWikiJson.enemyWiki as unknown as Record<string, EnemyWikiData>;
-export const ENEMY_SKILLS_VERSION: string = enemySkillsJson.version;
-export const ENEMY_SKILLS_COVERAGE = (enemySkillsJson.coverage ?? null) as null | {
+export const ENEMY_WIKI = getEnemyWikiIndex();
+export const ENEMY_SKILLS_VERSION: string = enemySkillsMetaJson.version;
+export const ENEMY_SKILLS_COVERAGE = (enemySkillsMetaJson.coverage ?? null) as null | {
   enemyCount: number;
   aiProfileCount: number;
   skillRecordCount: number;
@@ -224,8 +226,6 @@ export const ENEMY_SKILLS_COVERAGE = (enemySkillsJson.coverage ?? null) as null 
   identityWarningCount: number;
   aiSkillCycleCount: number;
 };
-export const ENEMY_SKILLS = enemySkillsJson.enemies as unknown as Record<string, EnemySkillSetData>;
-export const ENEMY_SKILL_AI_PROFILES = (enemySkillsJson.aiProfiles ?? {}) as Record<string, unknown>;
 export const MAIN_STATS_5 = {
   head: ['HP'] as StatKey[],
   hands: ['ATK'] as StatKey[],
@@ -247,7 +247,15 @@ export interface ScenarioSeason { id: string; label: string; ver: string; isStar
 export const SCENARIO_MODES = ['moc', 'fiction', 'doom', 'peak'] as const;
 export type ScenarioMode = (typeof SCENARIO_MODES)[number];
 export const SCENARIO_MODE_LABEL: Record<ScenarioMode, string> = { moc: '混沌回憶', fiction: '虛構敘事', doom: '末日幻影', peak: '異相仲裁' };
-export const SCENARIOS = scenariosJson.modes as unknown as Record<ScenarioMode, ScenarioSeason[]>;
+/** Load the large scenario catalog on demand; sync-only fixtures live in scenarios-static.ts. */
+let scenarioCatalogPromise: Promise<Record<ScenarioMode, ScenarioSeason[]>> | null = null;
+export function loadScenarioCatalog(): Promise<Record<ScenarioMode, ScenarioSeason[]>> {
+  if (!scenarioCatalogPromise) {
+    scenarioCatalogPromise = import('./generated/scenarios.json', { with: { type: 'json' } })
+      .then((module) => module.default.modes as unknown as Record<ScenarioMode, ScenarioSeason[]>);
+  }
+  return scenarioCatalogPromise;
+}
 
 export function getCharacter(id: string): CharacterData | undefined {
   return CHARACTERS[id];
@@ -265,7 +273,7 @@ export function getEnemyWiki(name: string): EnemyWikiData | undefined {
   return ENEMY_WIKI[name];
 }
 export function getEnemySkillSet(enemyId: string): EnemySkillSetData | undefined {
-  return ENEMY_SKILLS[enemyId];
+  return getLoadedEnemySkillSet(enemyId);
 }
 
 /**

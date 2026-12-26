@@ -6,6 +6,8 @@ export type GameEvent =
   | { type: 'waveStart'; wave: number }
   /** A reserve enemy entered the battlefield mid-wave to fill an open slot. */
   | { type: 'enemyEnter'; unit: number }
+  /** A predeclared enemy-side summon entered the field. */
+  | { type: 'enemySummon'; unit: number; source: number }
   /** Start of a unit's turn, after its DoTs have ticked. `extra` marks a granted extra turn. */
   | { type: 'turnStart'; unit: number; extra: boolean }
   /** End of a unit's turn, before its turn-based statuses tick down. */

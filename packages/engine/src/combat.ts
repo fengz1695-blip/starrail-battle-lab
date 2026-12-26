@@ -329,6 +329,55 @@ export function summonMemosprite(b: Battle, unitIdx: number, opts?: { hpRatio?: 
   return true;
 }
 
+export function summonEnemyUnit(
+  b: Battle,
+  unitIdx: number,
+  source: number,
+  opts?: { actionDelayAv?: number },
+): boolean {
+  const def = b.defs[unitIdx];
+  const u = b.st.units[unitIdx];
+  if (!def?.enemySummon || def.side !== 'enemy' || !u) return false;
+  if (u.deployed && u.alive) return false;
+  u.deployed = true;
+  u.spawned = true;
+  u.alive = true;
+  u.statuses = [];
+  u.extraNext = false;
+  u.scheduledExtraAv = undefined;
+  u.nextAdvance = 0;
+  u.thawing = false;
+  u.phase = 0;
+  u.broken = false;
+  u.toughness = def.enemy?.maxToughness ?? 0;
+  touch(b, unitIdx);
+  const panel = stats(b, unitIdx);
+  u.maxHp = Math.max(1, panel.HP ?? 1);
+  u.hp = u.maxHp;
+  u.spd = Math.max(0, panel.SPD ?? 0);
+  const naturalAv = u.spd > 0 ? b.rules.cycleAv / u.spd : Number.POSITIVE_INFINITY;
+  u.av = Math.max(0, opts?.actionDelayAv ?? naturalAv);
+  push(b, 'info', `${def.name} 受到召喚，進入戰場（HP ${Math.round(u.hp)}，SPD ${u.spd.toFixed(1)}）`, { unit: source, target: unitIdx });
+  emit(b, { type: 'enemySummon', unit: unitIdx, source });
+  syncAll(b);
+  return true;
+}
+
+export function dismissEnemySummonUnit(b: Battle, unitIdx: number): boolean {
+  const def = b.defs[unitIdx];
+  const u = b.st.units[unitIdx];
+  if (!def?.enemySummon || !u || !u.deployed) return false;
+  u.alive = false;
+  u.deployed = false;
+  u.av = Number.POSITIVE_INFINITY;
+  u.extraNext = false;
+  u.scheduledExtraAv = undefined;
+  touch(b, unitIdx);
+  push(b, 'info', `${def.name} 行動序列已移除`, { unit: unitIdx });
+  syncAll(b);
+  return true;
+}
+
 export function consumeHp(b: Battle, target: number, amount: number, source = -1): number {
   const u = b.st.units[target];
   if (!u || !u.alive || amount <= 0) return 0;
@@ -952,6 +1001,8 @@ export function createContext(b: Battle): Ctx {
     },
     summonMemosprite: (unitIdx, opts) => summonMemosprite(b, unitIdx, opts),
     dismissMemosprite: (unitIdx) => dismissMemosprite(b, unitIdx),
+    summonEnemyUnit: (unitIdx, source, opts) => summonEnemyUnit(b, unitIdx, source, opts),
+    dismissEnemySummonUnit: (unitIdx) => dismissEnemySummonUnit(b, unitIdx),
     consumeHp: (target, amount, source = -1) => consumeHp(b, target, amount, source),
     implantWeakness: (target, element, source = -1) => {
       const u = b.st.units[target];

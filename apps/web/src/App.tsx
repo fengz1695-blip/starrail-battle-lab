@@ -2,15 +2,15 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { advance, autoDriver, type Battle, type Driver, type StatKey } from '../../../packages/engine/src/index.ts';
 import {
   CHARACTERS, CAVERN_SLOTS, ENEMIES, LIGHT_CONES, MAIN_STATS_5, MODES, RELIC_SETS,
-  SCENARIOS, SCENARIO_MODES, SCENARIO_MODE_LABEL,
-  getCharacter, getLightCone, getEnemySkillSet, relicMainValue, relicSetCounts, computeEnemyStats, DATA_VERSION, ENEMY_SKILLS_VERSION, ENEMY_SKILLS_COVERAGE,
+  SCENARIO_MODES, SCENARIO_MODE_LABEL, loadScenarioCatalog,
+  getCharacter, getLightCone, getEnemySkillSet, relicMainValue, relicSetCounts, computeEnemyStats, DATA_VERSION, ENEMY_SKILLS_VERSION, ENEMY_SKILLS_COVERAGE, loadEnemySkillDataForIds, loadEnemyWikiData,
   type EnemyData, type RelicLoadout, type RelicPiece, type RelicSlot, type ScenarioMode,
 } from '../../../packages/data/src/index.ts';
 import {
-  SUPPORTED_CHARACTER_IDS, createSimulation, effectiveSkillLevel, effectiveTechniqueType, getScenarioEffectSupport, isTrailblazeFellowship, previewAllyStats, previewStatSources, speedBreakpoints, turnTimes, SPEED_EFFECTS, relicThresholdChecks,
+  SUPPORTED_CHARACTER_IDS, loadCharacterKits, createSimulation, effectiveSkillLevel, effectiveTechniqueType, getScenarioEffectSupport, isTrailblazeFellowship, previewAllyStats, previewStatSources, speedBreakpoints, turnTimes, SPEED_EFFECTS, relicThresholdChecks,
   type AllyBuildConfig, type SimConfig,
 } from '../../../packages/kits/src/index.ts';
-import { planDriver, type OptimizeResult } from '../../../packages/optimizer/src/index.ts';
+import type { OptimizeResult } from '../../../packages/optimizer/src/index.ts';
 
 // ---------------------------------------------------------------------------------------------
 // small helpers
@@ -1498,6 +1498,7 @@ function loadTeam(): AllyDraft[] {
 export function App() {
   const [view, setView] = useState<'builder' | 'battle'>('builder');
   const [team, setTeam] = useState<AllyDraft[]>(() => loadTeam());
+  const [kitLoadEpoch, setKitLoadEpoch] = useState(0);
   const [selectedSlot, setSelectedSlot] = useState(0);
   const [savedBuilds, setSavedBuilds] = useState<Record<string, AllyDraft>>(() => loadSavedBuilds());
   const [rosterQuery, setRosterQuery] = useState('');
@@ -1528,9 +1529,44 @@ export function App() {
   const [detailUnit, setDetailUnit] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [scenarioCatalog, setScenarioCatalog] = useState<Record<string, import('../../../packages/data/src/index.ts').ScenarioSeason[]>>({
+    moc: [], fiction: [], doom: [], peak: [],
+  });
+  const [scenarioCatalogLoaded, setScenarioCatalogLoaded] = useState(false);
   const optimizerWorkerRef = useRef<Worker | null>(null);
   const optimizeRequestIdRef = useRef(0);
 
+  useEffect(() => {
+    let active = true;
+    void loadScenarioCatalog().then((catalog) => {
+      if (active) {
+        setScenarioCatalog(catalog);
+        setScenarioCatalogLoaded(true);
+      }
+    }).catch((cause) => {
+      if (active) setError(cause instanceof Error ? `載入終局場景資料失敗：${cause.message}` : String(cause));
+    });
+    return () => { active = false; };
+  }, []);
+
+  const enemySkillIdsKey = useMemo(() => [...new Set(enemies.map((enemy) => enemy.enemyId))].sort().join(','), [enemies]);
+  useEffect(() => {
+    if (!enemySkillIdsKey) return;
+    void loadEnemySkillDataForIds(enemySkillIdsKey.split(',')).catch((cause) => {
+      setError(cause instanceof Error ? `載入敵人技能資料失敗：${cause.message}` : String(cause));
+    });
+  }, [enemySkillIdsKey]);
+  const teamCharacterIdsKey = useMemo(() => [...new Set(team.map((member) => member.characterId))].sort().join(','), [team]);
+  useEffect(() => {
+    if (!teamCharacterIdsKey) return;
+    let active = true;
+    void loadCharacterKits(teamCharacterIdsKey.split(',')).then(() => {
+      if (active) setKitLoadEpoch((value) => value + 1);
+    }).catch((cause) => {
+      if (active) setError(cause instanceof Error ? `載入角色戰鬥腳本失敗：${cause.message}` : String(cause));
+    });
+    return () => { active = false; };
+  }, [teamCharacterIdsKey]);
   useEffect(() => { try { localStorage.setItem(TEAM_KEY, JSON.stringify(team)); } catch { /* ignore quota */ } }, [team]);
   useEffect(() => () => { optimizerWorkerRef.current?.terminate(); optimizerWorkerRef.current = null; }, []);
   useEffect(() => { window.scrollTo({ top: 0, behavior: 'auto' }); }, [view]);
@@ -1562,14 +1598,14 @@ export function App() {
       rows.push({ name: `${info.name}${e.count > 1 ? `×${e.count}` : ''}`, spd, av: spd > 0 ? 10000 / spd : Number.POSITIVE_INFINITY, times: turnTimes(spd, 450), side: 'enemy' });
     }
     return rows.sort((a, b) => a.av - b.av);
-  }, [team, enemies]);
+  }, [team, enemies, kitLoadEpoch]);
   const breakpointRows = useMemo(() => speedBreakpoints(3, 4), []);
 
   const attackTechAllies = team.map((d, i) => ({ i, char: getCharacter(d.characterId) })).filter((x) => x.char && effectiveTechniqueType(x.char.id, x.char.techniqueType) === 'attack' && team[x.i].technique);
   const fieldTechAllies = team.map((d, i) => ({ i, char: getCharacter(d.characterId) })).filter((x) => x.char && effectiveTechniqueType(x.char.id, x.char.techniqueType) === 'field' && team[x.i].technique);
   const effInitiator = attackTechAllies.find((x) => x.i === techInitiator)?.i ?? attackTechAllies[0]?.i;
 
-  const scSeasons = SCENARIOS[scMode] ?? [];
+  const scSeasons = scenarioCatalog[scMode] ?? [];
   const scSeason = scSeasons.find((s) => s.id === scSeasonId) ?? scSeasons[0];
   const scStages = scSeason?.stages ?? [];
   const scStage = scStages.find((st) => st.key === scStageKey) ?? scStages[0];
@@ -1706,10 +1742,15 @@ export function App() {
     return { critMode, seed, startEnergyRatio, startSp, techniquePoints, techniques: true, techniqueInitiator: effInitiator };
   }
 
-  function handleRun() {
+  async function handleRun() {
     setError(null);
     try {
       const cfg = buildConfig();
+      await Promise.all([
+        loadCharacterKits(cfg.team.map((member) => member.characterId)),
+        loadEnemySkillDataForIds(cfg.enemies.map((enemy) => enemy.enemyId)),
+        loadEnemyWikiData(),
+      ]);
       const b = createSimulation(cfg, { ...battleOptions(), log: true });
       const fs = runFrames(b, autoDriver());
       setFrames(fs);
@@ -1724,11 +1765,13 @@ export function App() {
     }
   }
 
-  function handleOptimize() {
+  async function handleOptimize() {
     setError(null);
     optimizerWorkerRef.current?.terminate();
     try {
       const cfg = buildConfig();
+      await loadCharacterKits(cfg.team.map((member) => member.characterId));
+      await loadEnemySkillDataForIds(cfg.enemies.map((enemy) => enemy.enemyId));
       const simOptions = battleOptions();
       const requestId = ++optimizeRequestIdRef.current;
       const worker = new Worker(new URL('./optimizer.worker.ts', import.meta.url), { type: 'module' });
@@ -1744,21 +1787,25 @@ export function App() {
           setError(event.data.error ?? '尋優工作執行失敗');
           return;
         }
-        try {
-          const res = event.data.result;
-          const b = createSimulation(cfg, { ...simOptions, log: true });
-          const fs = runFrames(b, planDriver(res.plan));
-          const s = summarize(b);
-          setPlan(res);
-          setFrames(fs);
-          setFrameIdx(0);
-          setSummary({ ...s, outcome: `${s.outcome}（最優方案）` });
-          setResultMode('optimal');
-          setDetailUnit(null);
-          setView('battle');
-        } catch (e) {
-          setError(e instanceof Error ? e.message : String(e));
-        }
+        void (async () => {
+          try {
+            const { planDriver } = await import('../../../packages/optimizer/src/plan-driver.ts');
+            await loadEnemyWikiData();
+            const res = event.data.result!;
+            const b = createSimulation(cfg, { ...simOptions, log: true });
+            const fs = runFrames(b, planDriver(res.plan));
+            const s = summarize(b);
+            setPlan(res);
+            setFrames(fs);
+            setFrameIdx(0);
+            setSummary({ ...s, outcome: `${s.outcome}（最優方案）` });
+            setResultMode('optimal');
+            setDetailUnit(null);
+            setView('battle');
+          } catch (e) {
+            setError(e instanceof Error ? e.message : String(e));
+          }
+        })();
       };
       worker.onerror = (event) => {
         worker.terminate();
@@ -1826,7 +1873,7 @@ export function App() {
             >
               <span className="mode-icon">{m === 'moc' ? '🌌' : m === 'fiction' ? '📖' : m === 'doom' ? '☄' : '⚔'}</span>
               <span>{SCENARIO_MODE_LABEL[m]}</span>
-              <small>{SCENARIOS[m].length} 期</small>
+              <small>{scenarioCatalogLoaded ? `${scenarioCatalog[m]?.length ?? 0} 期` : '載入中…'}</small>
             </button>
           ))}
         </nav>
@@ -1925,7 +1972,7 @@ export function App() {
                     {scGroups.map((g) => <option key={g.key} value={g.key}>{g.name}（{g.waves.length} 波・HP {fmt(g.sideHp)}）</option>)}
                   </select>
                 </label>
-                <button className="hsr-btn gold" onClick={loadScenario}>載入此節點為場景</button>
+                <button className="hsr-btn gold" onClick={loadScenario} disabled={!scenarioCatalogLoaded || !scGroup}>載入此節點為場景</button>
               </div>
               {scenarioNote && <div className="loaded-note">✓ 已載入：{scenarioNote}</div>}
               {scSeason && scSeason.effects.length > 0 && (
@@ -1938,7 +1985,7 @@ export function App() {
                 </details>
               )}
               {scGroup?.invasion && <div className="note info-box">節點污染：{scGroup.invasion.name} Lv.{scGroup.invasion.level}（比例 {Math.round(scGroup.invasion.ratio * 100)}%，共 {scGroup.invasion.totalCount} 隻）— 機制未建模，HP 以場景表為準。</div>}
-              <div className="note">場景資料：hsr-trend.cduyzh.top 各期頁面，共 {SCENARIOS.moc.length + SCENARIOS.fiction.length + SCENARIOS.doom.length + SCENARIOS.peak.length} 期（混沌回憶 {SCENARIOS.moc.length}／虛構敘事 {SCENARIOS.fiction.length}／末日幻影 {SCENARIOS.doom.length}／異相仲裁 {SCENARIOS.peak.length}），逐波敵人、等級、數量與單體 HP 原樣匯入。</div>
+              <div className="note">場景資料：hsr-trend.cduyzh.top 各期頁面，共 {scenarioCatalog.moc.length + scenarioCatalog.fiction.length + scenarioCatalog.doom.length + scenarioCatalog.peak.length} 期（混沌回憶 {scenarioCatalog.moc.length}／虛構敘事 {scenarioCatalog.fiction.length}／末日幻影 {scenarioCatalog.doom.length}／異相仲裁 {scenarioCatalog.peak.length}），逐波敵人、等級、數量與單體 HP 原樣匯入。</div>
             </div>
 
             <div className="enemy-editor-head">

@@ -1,4 +1,4 @@
-import type { Ability, Ctx, Element, Kit, UnitDef } from '../../engine/src/index.ts';
+import type { Ability, Ctx, Element, Kit, UnitDef, HitMods } from '../../engine/src/index.ts';
 import { computeEnemyStats, getEnemy, getEnemyWiki, getEnemySkillSet, type EnemyData, type EnemyWikiData, type EnemySkillRecordData } from '../../data/src/index.ts';
 import { atkHit, tryDebuff } from './helpers.ts';
 
@@ -147,18 +147,128 @@ function pickAlly(ctx: Ctx, self: number): number {
 }
 
 
-interface HoolayRuntimeState { phaseTurns: number }
+interface HoolayRuntimeState {
+  phaseTurns: number;
+  forceFinisher: boolean;
+  skipNextIrateEvent: boolean;
+}
 
 function hoolayRuntimeState(ctx: Ctx, self: number): HoolayRuntimeState {
-  const current = ctx.unit(self).mods[0] as HoolayRuntimeState | null | undefined;
-  if (current && typeof current === 'object') return current;
-  const created = { phaseTurns: 0 };
+  const current = ctx.unit(self).mods[0] as Partial<HoolayRuntimeState> | null | undefined;
+  if (current && typeof current === 'object') {
+    current.phaseTurns ??= 0;
+    current.forceFinisher ??= false;
+    current.skipNextIrateEvent ??= false;
+    return current as HoolayRuntimeState;
+  }
+  const created: HoolayRuntimeState = { phaseTurns: 0, forceFinisher: false, skipNextIrateEvent: false };
   ctx.unit(self).mods[0] = created;
   return created;
 }
 
+const HOOLAY_BLOODLUST = 'enemy:hoolay:bloodlust';
+const HOOLAY_MOON_RAGE = 'enemy:hoolay:moon-rage';
+const HOOLAY_IRATE = 'enemy:hoolay:irate';
+const HOOLAY_FEAR_LINGERING = 'enemy:hoolay:fear-lingering';
+const HOOLAY_FEAR = 'enemy:hoolay:fear';
+
+function hoolayOwnedUnits(ctx: Ctx, self: number, kind?: 'wolf' | 'queue' | 'moon-rage-countdown'): number[] {
+  const ownerKey = ctx.def(self).key;
+  const units: number[] = kind === undefined ? [self] : [];
+  for (let index = 0; index < ctx.count(); index++) {
+    const def = ctx.def(index);
+    if (def.enemySummonOwnerKey !== ownerKey) continue;
+    if (kind && def.enemySummonKind !== kind) continue;
+    if (!kind && (def.enemySummonKind === 'queue' || def.enemySummonKind === 'moon-rage-countdown')) continue;
+    units.push(index);
+  }
+  return units;
+}
+
+function setHoolayStacks(ctx: Ctx, target: number, id: string, name: string, stacks: number, source: number, maxStacks: number): void {
+  ctx.removeStatus(target, id);
+  const count = Math.max(0, Math.min(maxStacks, Math.floor(stacks)));
+  for (let index = 0; index < count; index++) {
+    ctx.apply(target, { id, name, kind: 'buff', maxStacks }, source);
+  }
+}
+
+function hoolayRawSkill(skillSet: ReturnType<typeof getEnemySkillSet>, triggerKey: string): EnemySkillRecordData | undefined {
+  return skillSet?.skills.find((skill) => skill.triggerKey === triggerKey);
+}
+
 function isHoolayFamily(enemy: EnemyData): boolean {
-  return enemy.id.startsWith('203401');
+  // The 2034014-series encounter is a different Lycan King variant (血鸣狂噬 / 噬月),
+  // not the classic Moon Rage / 啸月之狼 Hoolay model. Identify by mechanics, not ID prefix.
+  const skillSet = getEnemySkillSet(enemy.id);
+  const p01 = skillSet?.skills.find((skill) => skill.triggerKey === 'SkillP01');
+  const p02 = skillSet?.skills.find((skill) => skill.triggerKey === 'SkillP02');
+  return Boolean(p01 && /战首月狂|月狂/.test(p01.name) && p02 && /啸月之狼/.test(p02.name));
+}
+
+function isHoolayWolfEnemy(enemy: EnemyData | undefined): boolean {
+  return Boolean(enemy && /^20320/.test(enemy.id) && /玄爪狼卒|蚀月狼卒|狼卒/.test(enemy.name));
+}
+
+function isCocoliaP2Enemy(enemy: EnemyData, skillSet: ReturnType<typeof getEnemySkillSet>): boolean {
+  return Boolean(
+    skillSet?.aiPath?.includes('Monster_W1_CocoliaP2_00_AI.json')
+    && skillSet.aiProfileStatus === 'matched'
+    && skillSet.skills.some((skill) => skill.triggerKey === 'Skill10')
+    && skillSet.skills.some((skill) => skill.triggerKey === 'Skill09')
+    && (enemy.phases?.length ?? enemy.maxPhase) >= 2,
+  );
+}
+
+interface AventurineGambleState {
+  aiCounter: number;
+  gambleMode: 'single' | 'all' | null;
+  gambleTargets: Array<{ key: string; points: number }>;
+  bossPoints: number;
+  pointMultiplier: number;
+  pendingSingleLoss: string | null;
+  pendingTeamResolve: boolean;
+  pendingTeamLosses: string[];
+}
+
+function aventurineRuntimeState(ctx: Ctx, self: number): AventurineGambleState {
+  const current = ctx.unit(self).mods[0] as Partial<AventurineGambleState> | null | undefined;
+  if (current && typeof current === 'object') {
+    current.aiCounter ??= 1;
+    current.gambleMode ??= null;
+    current.gambleTargets ??= [];
+    current.bossPoints ??= 0;
+    current.pointMultiplier ??= 1;
+    current.pendingSingleLoss ??= null;
+    current.pendingTeamResolve ??= false;
+    current.pendingTeamLosses ??= [];
+    return current as AventurineGambleState;
+  }
+  const created: AventurineGambleState = {
+    aiCounter: 1, gambleMode: null, gambleTargets: [], bossPoints: 0, pointMultiplier: 1,
+    pendingSingleLoss: null, pendingTeamResolve: false, pendingTeamLosses: [],
+  };
+  ctx.unit(self).mods[0] = created;
+  return created;
+}
+
+const AVENTURINE_GAMBLE = 'enemy:aventurine:gamble';
+
+interface CocoliaRuntimeState {
+  aiCounter: number;
+  lockedTargetKey: string | null;
+}
+
+function cocoliaRuntimeState(ctx: Ctx, self: number): CocoliaRuntimeState {
+  const current = ctx.unit(self).mods[0] as Partial<CocoliaRuntimeState> | null | undefined;
+  if (current && typeof current === 'object') {
+    current.aiCounter ??= 1;
+    current.lockedTargetKey ??= null;
+    return current as CocoliaRuntimeState;
+  }
+  const created: CocoliaRuntimeState = { aiCounter: 1, lockedTargetKey: null };
+  ctx.unit(self).mods[0] = created;
+  return created;
 }
 
 /**
@@ -173,7 +283,16 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
   const sequenceSkillIds = skillSet?.sequenceSkillIds ?? [];
   const usesNativeSkillSequence = Boolean(skillSet?.aiDecisions?.length === 1 && skillSet.aiDecisions[0].sequenceBased && sequenceSkillIds.length > 0);
   const isHoolay = isHoolayFamily(enemy);
-  const isFullHoolay = isHoolay && (skillSet?.skills ?? []).some((skill) => skill.triggerKey === 'SkillP04' && /三阶段.*月狂|进入三阶段.*月狂/.test(skill.desc));
+  const isHoolayWolf = isHoolayWolfEnemy(enemy);
+  const isFullHoolay = isHoolay && (skillSet?.skills ?? []).some((skill) => skill.triggerKey === 'SkillP04') && (enemy.phases?.length ?? enemy.maxPhase) >= 3;
+  const isCocolia = isCocoliaP2Enemy(enemy, skillSet);
+  const isAventurineDice = /所有或一无所有/.test(enemy.name);
+  const isAventurine = Boolean(
+    skillSet?.aiPath?.includes('Monster_W3_Aventurine_00_AI')
+    && skillSet.skills.some((skill) => skill.triggerKey === 'Skill04')
+    && skillSet.skills.some((skill) => skill.triggerKey === 'Skill06'),
+  );
+  
   const hoolayCycles = isHoolay && skillSet?.aiSkillLinkStatus === 'complete'
     && (skillSet.aiPath ?? '').includes('LycanKing')
     ? skillSet.aiSkillCycles ?? []
@@ -205,22 +324,279 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
     use: (ctx, self) => {
       const allies = ctx.enemiesOf(self);
       if (allies.length === 0) return;
+
+      // Dice are targetable but passive encounter objects; they do not spend action value.
+      if (isAventurineDice) {
+        ctx.note('「所有或一无所有」等待赌局参与者攻击；骰子本身不执行普通攻击。');
+        return;
+      }
+
+      // Aventurine's ConfigAI is conditional and weighted. Reproduce the confirmed phase
+      // sequence and the explicitly described gamble resolution, while keeping unknown AI
+      // predicate weights out of the simulation rather than inventing hidden conditions.
+      if (isAventurine) {
+        const state = aventurineRuntimeState(ctx, self);
+        const phase = ctx.unit(self).phase;
+        const rawSkill = (key: string) => hoolayRawSkill(skillSet, key);
+        const diceUnits = () => Array.from({ length: ctx.count() }, (_unused, index) => index)
+          .filter((index) => ctx.def(index).enemySummonOwnerKey === ctx.def(self).key && /所有或一无所有/.test(ctx.def(index).name));
+        const summonDice = () => {
+          const diceList = diceUnits();
+          const active = diceList.find((index) => ctx.alive(index));
+          if (active !== undefined) return active;
+          const dice = diceList[0];
+          if (dice !== undefined) ctx.summonEnemyUnit(dice, self);
+          return dice;
+        };
+        const dismissDice = () => {
+          for (const dice of diceUnits()) if (ctx.alive(dice)) ctx.dismissEnemySummonUnit(dice);
+        };
+        const findTargetByKey = (key: string) => allies.find((index) => ctx.alive(index) && ctx.def(index).key === key) ?? -1;
+        const applyGamble = (targets: number[], mode: 'single' | 'all', multiplier = 1) => {
+          state.gambleMode = mode;
+          state.gambleTargets = targets.filter((index) => ctx.alive(index)).map((index) => ({ key: ctx.def(index).key, points: 0 }));
+          state.bossPoints = 1 + Math.floor(ctx.random() * 6);
+          state.pointMultiplier = multiplier;
+          state.pendingTeamResolve = mode === 'all';
+          state.pendingTeamLosses = [];
+          state.pendingSingleLoss = null;
+          for (const target of targets) {
+            if (!ctx.alive(target)) continue;
+            ctx.apply(target, { id: AVENTURINE_GAMBLE, name: '赌局', kind: 'debuff', turns: 2 }, self);
+          }
+          const dice = summonDice();
+          ctx.note(`诡弈砂金开启${mode === 'single' ? '单人' : '全队'}赌局：对手点数 ${state.bossPoints}，骰子${dice === undefined ? '已在场' : '加入战场'}；参与者攻击骰子时获得随机 1–6 点。`);
+        };
+        const resolveTargets = (targets: string[]) => {
+          const losers: string[] = [];
+          for (const key of targets) {
+            const entry = state.gambleTargets.find((item) => item.key === key);
+            const target = findTargetByKey(key);
+            if (!entry || target < 0) continue;
+            ctx.removeStatus(target, AVENTURINE_GAMBLE);
+            if (entry.points < state.bossPoints) {
+              losers.push(key);
+              ctx.apply(target, { id: 'enemy:aventurine:bad-luck', name: '时运不济', kind: 'debuff', turns: 2 }, self);
+              ctx.note(`${ctx.def(target).name} 点数 ${entry.points} 低于砂金 ${state.bossPoints}：赌局失败。`);
+            } else if (entry.points > state.bossPoints) {
+              ctx.restoreEnergy(target, ctx.def(target).maxEnergy ?? 0, '赌局获胜：终结技激活');
+              ctx.apply(target, { id: 'enemy:aventurine:good-luck', name: '鸿运当头', kind: 'buff', turns: 2 }, self);
+              ctx.note(`${ctx.def(target).name} 点数 ${entry.points} 高于砂金 ${state.bossPoints}：赌局获胜，终结技激活。`);
+            } else {
+              ctx.note(`${ctx.def(target).name} 与砂金点数相同（${entry.points}）：平局，不按胜负效果处理。`);
+            }
+          }
+          return losers;
+        };
+        const useDamageSkill = (triggerKey: string, targets: number[]) => {
+          const raw = rawSkill(triggerKey);
+          if (!raw || targets.length === 0) return;
+          const name = raw.name || triggerKey;
+          const element = damageElement(raw.damageType, 'Imaginary');
+          const multiplier = raw.directMultiplierCandidate ?? raw.paramList[0] ?? fallbackHeavyMult;
+          for (const target of targets) {
+            if (!ctx.alive(target)) continue;
+            ctx.attack(self, target, atkHit(element, 'skill', multiplier, raw.spHitBase ?? 0, { name }), 'skill', name);
+            if ((triggerKey === 'Skill06' || triggerKey === 'Skill07') && /禁锢/.test(raw.desc)) {
+              const chance = raw.paramList[2] ?? 0.3;
+              tryDebuff(ctx, self, target, { id: 'enemy:aventurine:imprison', name: '禁锢', kind: 'control', control: 'imprison', turns: 1 }, chance);
+            }
+          }
+        };
+
+        // A single-target bet resolves at that character's turn end; loss schedules Skill06.
+        if (state.pendingSingleLoss) {
+          const target = findTargetByKey(state.pendingSingleLoss);
+          state.pendingSingleLoss = null;
+          state.gambleMode = null;
+          state.gambleTargets = [];
+          if (target >= 0) useDamageSkill('Skill06', [target]);
+          return;
+        }
+        // A whole-team bet resolves on Aventurine's next action and uses Skill07 only on losers.
+        if (state.pendingTeamResolve) {
+          const targetKeys = state.gambleTargets.map((item) => item.key);
+          const losers = resolveTargets(targetKeys);
+          state.pendingTeamLosses = [];
+          state.pendingTeamResolve = false;
+          state.gambleMode = null;
+          state.gambleTargets = [];
+          state.pointMultiplier = 1;
+          dismissDice();
+          if (losers.length > 0) useDamageSkill('Skill07', losers.map(findTargetByKey).filter((index) => index >= 0));
+          else useDamageSkill('Skill01', [pickAlly(ctx, self)].filter((index) => index >= 0));
+          state.aiCounter = 6;
+          return;
+        }
+
+        // This follows the AIFlag transitions in the base and full ConfigAI files.
+        // The source has a conditional OneMore modifier at flag 4; the engine does not yet
+        // reproduce the upstream source of that modifier, so we take the non-OneMore branch.
+        let triggerKey: string;
+        if (phase === 0) {
+          if (state.aiCounter === 1) { triggerKey = 'Skill01'; state.aiCounter = 2; }
+          else if (state.aiCounter === 2) { triggerKey = 'Skill03'; state.aiCounter = 3; }
+          else if (state.aiCounter === 3) { triggerKey = 'Skill02'; state.aiCounter = 4; }
+          else { triggerKey = 'Skill04'; state.aiCounter = 1; }
+        } else {
+          if (state.aiCounter === 1) { triggerKey = 'Skill02'; state.aiCounter = 2; }
+          else if (state.aiCounter === 2) { triggerKey = 'Skill01'; state.aiCounter = 3; }
+          else if (state.aiCounter === 3) { triggerKey = 'Skill03'; state.aiCounter = 4; }
+          else if (state.aiCounter === 4) {
+            triggerKey = phase >= 2 ? 'Skill08' : 'Skill05';
+            state.aiCounter = 5;
+          } else if (state.aiCounter === 6) {
+            triggerKey = 'Skill02'; state.aiCounter = 3;
+          } else if (state.aiCounter === 7) {
+            triggerKey = 'Skill02'; state.aiCounter = 2;
+          } else {
+            // Flag 5 is normally consumed by pendingTeamResolve above. If a snapshot is
+            // resumed between the AI decision and the gamble settlement, resolve safely here.
+            triggerKey = 'Skill01'; state.aiCounter = 6;
+          }
+        }
+        const raw = rawSkill(triggerKey);
+        if (!raw) {
+          ctx.note(`诡弈砂金 AI 选择 ${triggerKey}，但当前敌人变体没有该技能，跳过未知动作。`);
+          return;
+        }
+        const name = raw.name || triggerKey;
+        if (triggerKey === 'Skill04') {
+          const target = pickAlly(ctx, self);
+          if (target >= 0) applyGamble([target], 'single');
+          return;
+        }
+        if (triggerKey === 'Skill05' || triggerKey === 'Skill08') {
+          applyGamble(allies, 'all', triggerKey === 'Skill08' ? 2 : 1);
+          if (triggerKey === 'Skill08') ctx.note('「狂热深渊」已按双倍点数累计参与者得分；完整变体的赌局赔率成长与「芬戈的礼物／诅咒」层数仍未模拟。');
+          return;
+        }
+        if (triggerKey === 'Skill02') {
+          const count = Math.max(1, Math.min(8, Math.round(raw.paramList[1] ?? 5)));
+          const perHit = raw.paramList[0] ?? 1.1;
+          for (let hit = 0; hit < count; hit++) {
+            const target = pickAlly(ctx, self);
+            if (target >= 0) ctx.attack(self, target, atkHit('Imaginary', 'skill', perHit, raw.spHitBase ?? 0, { name }), 'skill', `${name} ${hit + 1}/${count}`);
+          }
+          return;
+        }
+        if (triggerKey === 'Skill03') {
+          useDamageSkill(triggerKey, allies);
+          const energyLoss = raw.paramList[1] ?? 10;
+          for (const target of allies) {
+            const unit = ctx.unit(target);
+            const lost = Math.min(unit.energy, energyLoss);
+            unit.energy = Math.max(0, unit.energy - lost);
+            if (lost > 0) ctx.note(`${ctx.def(target).name} 能量 -${lost}（${name}）。`);
+          }
+          return;
+        }
+        useDamageSkill(triggerKey, [pickAlly(ctx, self)].filter((index) => index >= 0));
+        return;
+      }
+
+      // Cocolia P2 uses the original AI counter rather than the generic every-N-turn cadence.
+      if (isCocolia) {
+        const state = cocoliaRuntimeState(ctx, self);
+        const phase = ctx.unit(self).phase;
+        const counter = state.aiCounter;
+        let triggerKey: string;
+        if (phase === 0) {
+          if ([1, 5, 6, 7].includes(counter)) triggerKey = 'Skill01';
+          else if ([2, 8].includes(counter)) triggerKey = 'Skill10';
+          else if ([3, 9].includes(counter)) triggerKey = 'Skill06';
+          else triggerKey = 'Skill02';
+        } else {
+          triggerKey = counter === 1 ? 'Skill07' : counter === 2 ? 'Skill08' : 'Skill09';
+        }
+        const rawCocolia = hoolayRawSkill(skillSet, triggerKey);
+        if (!rawCocolia) {
+          ctx.note(`可可利亚原始 AI 计数器 ${counter} 选择 ${triggerKey}，但该技能未在当前数据集中找到；本回合不猜测替代技能。`);
+          return;
+        }
+        const name = rawCocolia.name || triggerKey;
+        const skillElement = damageElement(rawCocolia.damageType, element);
+        const findOwnedSpears = () => Array.from({ length: ctx.count() }, (_unused, index) => index)
+          .filter((index) => ctx.def(index).enemySummonOwnerKey === ctx.def(self).key && ctx.def(index).enemySummonKind === 'other');
+        if (triggerKey === 'Skill10') {
+          const target = pickAlly(ctx, self);
+          state.lockedTargetKey = target >= 0 ? ctx.def(target).key : null;
+          if (target >= 0) ctx.note(`可可利亚施放「${name}」：锁定 ${ctx.def(target).name}，下一次「裂魂寒流」优先攻击该目标。`);
+          state.aiCounter += 1;
+          return;
+        }
+        if (triggerKey === 'Skill02') {
+          const spears = findOwnedSpears();
+          let summoned = 0;
+          for (const spear of spears) if (!ctx.alive(spear) && ctx.summonEnemyUnit(spear, self)) summoned += 1;
+          ctx.note(`可可利亚施放「${name}」：召唤 ${summoned} 把「无尽寒冬之槊」。`);
+          state.aiCounter = 5;
+          return;
+        }
+        if (triggerKey === 'Skill08') {
+          state.aiCounter = 3;
+          ctx.note(`可可利亚施放「${name}」进入蓄力；根据原始 AI，下一次行动将释放「${hoolayRawSkill(skillSet, 'Skill09')?.name ?? '创世绝响'}」。`);
+          return;
+        }
+        const isAoe = triggerKey === 'Skill09';
+        let targets: number[];
+        if (isAoe) {
+          targets = allies;
+        } else {
+          let target = -1;
+          if (triggerKey === 'Skill06' && state.lockedTargetKey) {
+            target = allies.find((unit) => ctx.def(unit).key === state.lockedTargetKey && ctx.alive(unit)) ?? -1;
+          }
+          if (target < 0) target = pickAlly(ctx, self);
+          targets = target >= 0 ? [target] : [];
+          if (triggerKey === 'Skill06') state.lockedTargetKey = null;
+        }
+        if (targets.length > 0) {
+          const multiplier = rawCocolia.directMultiplierCandidate ?? (rawCocolia.paramList.length === 1 ? rawCocolia.paramList[0] : fallbackHeavyMult);
+          for (const target of targets) {
+            if (!ctx.alive(target)) continue;
+            ctx.attack(self, target, atkHit(skillElement, 'skill', multiplier, rawCocolia.spHitBase ?? 0, { name }), 'skill', name);
+            if (triggerKey === 'Skill07' && /禁锢/.test(rawCocolia.desc)) {
+              const chance = rawCocolia.paramList.length >= 3 ? Math.max(0, Math.min(1, rawCocolia.paramList[2])) : 0.5;
+              tryDebuff(ctx, self, target, { id: 'enemy:cocolia:imprison', name: '禁锢', kind: 'control', control: 'imprison', turns: 1 }, chance);
+            }
+            if (triggerKey === 'Skill06' && /冻结/.test(rawCocolia.desc)) {
+              ctx.note('该可可利亚变体的「裂魂寒流」带冻结描述，但原始技能记录没有明确独立概率参数；当前只记录机制，不虚构命中率。');
+            }
+          }
+        }
+        if (phase === 0) state.aiCounter += 1;
+        else state.aiCounter = counter >= 3 ? 1 : counter + 1;
+        return;
+      }
       const phaseSkills = skillsForPhase(enemy, wiki, ctx.unit(self).phase);
       const turns = Math.max(1, ctx.unit(self).turns);
       if ((skillSet?.aiProfileStatus === 'mismatch' || skillSet?.aiSkillLinkStatus === 'partial') && turns === 1) {
         ctx.note(`AI 配置存在待核对项：${skillSet.aiProfileWarnings?.join('；') || `技能触发键关联状态为 ${skillSet.aiSkillLinkStatus}`}；技能过滤仅采用已验证的 SkillName/SkillTriggerKey 关联。`);
       }
       const sequenceId = usesNativeSkillSequence ? sequenceSkillIds[(turns - 1) % sequenceSkillIds.length] : undefined;
-      const runtime = isHoolay ? hoolayRuntimeState(ctx, self) : { phaseTurns: 0 };
+      const runtime: HoolayRuntimeState = isHoolay ? hoolayRuntimeState(ctx, self) : { phaseTurns: 0, forceFinisher: false, skipNextIrateEvent: false };
       const hoolayCycle = hasHoolayCycle ? hoolayCycleForPhase(ctx.unit(self).phase) : undefined;
       const cycleSkillName = hoolayCycle?.skills?.length
         ? hoolayCycle.skills[runtime.phaseTurns % hoolayCycle.skills.length]
         : undefined;
+      const forcedFinisher = isHoolay && runtime.forceFinisher;
       let selected: RuntimeEnemySkill | undefined;
+
+      if (forcedFinisher) {
+        const finisher = hoolayRawSkill(skillSet, 'Skill05');
+        if (finisher) selected = { name: finisher.name || '贪狼逐驰，血色临照', tag: finisher.tag || '单攻', desc: finisher.desc, raw: finisher };
+        runtime.forceFinisher = false;
+        runtime.skipNextIrateEvent = true;
+        ctx.removeStatus(self, HOOLAY_IRATE);
+        ctx.note('「怒意」达到阈值：呼雷插入特殊行动「贪狼逐驰，血色临照」，并清空当前怒意。');
+      }
 
       // Hoolay's ConfigAI uses an AIFlag state machine. For linked LycanKing
       // profiles, replay the extracted phase-specific SkillName transitions.
-      if (cycleSkillName) {
+      if (selected) {
+        // The Irate passive can insert Skill05 outside the normal ConfigAI rotation.
+      } else if (cycleSkillName) {
         selected = phaseSkills.find((skill) => skill.raw?.triggerKey === cycleSkillName);
         if (!selected) {
           ctx.note(`呼雷 AI 当前阶段要求 ${cycleSkillName}，但该技能未通过本阶段 SkillList/PhaseList 校验；本回合不以其他技能代替。`);
@@ -255,9 +631,11 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
       const fallbackMultiplier = targetKind === 'aoe' ? fallbackAoeMult : targetKind === 'blast' ? fallbackHeavyMult * 0.65 : fallbackHeavyMult;
       // Hoolay's Skill02 has explicit main/adjacent parameters. For multi-parameter
       // Skill03/04, the first entry is retained as a candidate, not a fully verified formula.
-      const hoolayDamageCandidate = isHoolay && raw?.triggerKey !== 'Skill02'
-        && Boolean(raw?.paramList.length) && /造成.{0,16}(伤害|属性伤害)/.test(selected.desc)
-        ? raw!.paramList[0]
+      // Hoolay Skill04 (裂地三舍) contains mixed utility/animation parameters; none has
+      // a verified direct-damage mapping. Do not mistake ParamList[0] for its damage multiplier.
+      const hoolayDamageCandidate = isHoolay && raw && raw.triggerKey === 'Skill03'
+        && raw.paramList.length >= 1 && /造成.{0,16}(伤害|属性伤害)/.test(selected.desc)
+        ? raw.paramList[0]
         : null;
       const multiplier = raw?.directMultiplierCandidate ?? hoolayDamageCandidate ?? fallbackMultiplier;
       const toughness = raw?.spHitBase ?? 0;
@@ -300,6 +678,30 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
         if (/灼烧/.test(selected.desc)) {
           tryDebuff(ctx, self, target, { id: 'enemy:burn', name: '灼燒', kind: 'dot', turns: 2, dot: { element: 'Fire', name: '灼燒', scaling: { ATK: 0.5 } } }, 1.0);
         }
+        if (isHoolay && /恐惧萦绕|恐懼縈繞/.test(selected.desc)) {
+          const chanceValue = raw?.triggerKey === 'Skill03' ? (raw.paramList[1] ?? 1) : (raw?.paramList[2] ?? 0.6);
+          const chance = Math.max(0, Math.min(1, chanceValue > 1 ? chanceValue / 100 : chanceValue));
+          tryDebuff(ctx, self, target, { id: HOOLAY_FEAR_LINGERING, name: '恐惧萦绕', kind: 'debuff', turns: 2 }, chance);
+        }
+      }
+      if (isHoolay && raw?.triggerKey === 'Skill04') {
+        // DelayRatio=1 is not enough evidence that the game means a 100% action-bar delay;
+        // this field is retained for inspection until its semantics are decoded.
+        ctx.note(`「裂地三舍，寸草不留」：原始描述确认会使其他目标行动延后；DelayRatio=${raw.delayRatio ?? 'unknown'} 的单位/映射尚未验证，本次不伪造拉条比例。`);
+      }
+      if (isHoolay && raw?.triggerKey === 'Skill03' && /恐惧萦绕|恐懼縈繞/.test(selected.desc)) {
+        ctx.note('「雷动风咆，摧枯灭朽」包含群体恐惧萦绕效果；本次按技能参数候选值应用恐惧标记。');
+      }
+      if (isHoolayWolf && ctx.status(self, HOOLAY_MOON_RAGE)) {
+        if (/玄爪狼卒/.test(enemy.name) && /裂伤/.test(selected.desc)) {
+          for (const target of targets) if (ctx.alive(target)) {
+            tryDebuff(ctx, self, target, { id: 'enemy:hoolay:wolf-bleed', name: '裂伤', kind: 'dot', turns: 2, dot: { element: 'Physical', scaling: { ATK: 0.3 } } }, 1.0);
+          }
+        } else if (/蚀月狼卒/.test(enemy.name) && raw?.triggerKey === 'Skill01') {
+          // The wolf's passive data carries a 0.3 self-heal candidate while attacking in Moon Rage.
+          ctx.heal(self, self, { HP: 0.3 });
+          ctx.note('「蚀月狼卒」处于月狂时，攻击后按被动参数候选恢复自身 30% 最大生命。');
+        }
       }
       if (isFullHoolay && raw?.triggerKey === 'Skill03') {
         // SkillP05 / 赤月之力: each Skill03 use increases Hoolay's outgoing damage by 5%.
@@ -312,8 +714,8 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
         }, self);
         ctx.note('触发「赤月之力」：呼雷每次施放「雷动风咆，摧枯灭朽」后，造成的伤害提高 5%。');
       }
-      if (/行动延后|行動延後|恐惧萦绕|恐懼縈繞|召唤|召喚/.test(selected.desc)) {
-        ctx.note(`「${skillName}」包含特殊效果；当前版本只模拟伤害/已识别的减速或灼烧，延后、恐惧控制或召唤行动部分尚未完整建模。`);
+      if (/召唤|召喚/.test(selected.desc)) {
+        ctx.note(`「${skillName}」涉及召唤效果；由呼雷独立的狼群行动序列负责处理召唤，其他未识别召唤仍不自动推断。`);
       }
       if (hoolayDamageCandidate !== null) {
         ctx.note(`呼雷技能参数拟合：使用 ParamList 首项 ${hoolayDamageCandidate} 作为伤害倍率候选；该多参数映射仍需逐技能实战校准。`);
@@ -329,27 +731,272 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
   return {
     id: `enemykit:${enemy.id}`,
     name: enemy.name,
+    ...(isAventurine ? {
+      createState: (): AventurineGambleState => ({
+        aiCounter: 1, gambleMode: null, gambleTargets: [], bossPoints: 0, pointMultiplier: 1,
+        pendingSingleLoss: null, pendingTeamResolve: false, pendingTeamLosses: [],
+      }),
+      on: (event: import('../../engine/src/events.ts').GameEvent, ctx: Ctx, self: number) => {
+        const state = aventurineRuntimeState(ctx, self);
+        const ownerKey = ctx.def(self).key;
+        const dice = Array.from({ length: ctx.count() }, (_unused, index) => index)
+          .filter((index) => ctx.def(index).enemySummonOwnerKey === ownerKey && /所有或一无所有/.test(ctx.def(index).name));
+        if (event.type === 'battleStart') {
+          for (const index of dice) ctx.dismissEnemySummonUnit(index);
+        }
+        if (event.type === 'afterAttack' && ctx.def(event.unit).side === 'ally' && state.gambleTargets.some((item) => item.key === ctx.def(event.unit).key)) {
+          if (event.targets.some((target) => dice.includes(target))) {
+            const entry = state.gambleTargets.find((item) => item.key === ctx.def(event.unit).key);
+            if (entry) {
+              const gained = (1 + Math.floor(ctx.random() * 6)) * state.pointMultiplier;
+              entry.points += gained;
+              ctx.note(`${ctx.def(event.unit).name} 攻击「所有或一无所有」：赌局点数 +${gained}，当前 ${entry.points}。`);
+            }
+          }
+        }
+        if (event.type === 'turnEnd' && state.gambleMode === 'single') {
+          const entry = state.gambleTargets.find((item) => item.key === ctx.def(event.unit).key);
+          if (entry) {
+            ctx.removeStatus(event.unit, AVENTURINE_GAMBLE);
+            if (entry.points < state.bossPoints) {
+              state.pendingSingleLoss = entry.key;
+              ctx.apply(event.unit, { id: 'enemy:aventurine:bad-luck', name: '时运不济', kind: 'debuff', turns: 2 }, self);
+              ctx.scheduleExtraTurn(self, 0);
+              ctx.note(`单人赌局结算：${ctx.def(event.unit).name} ${entry.points} 点低于砂金 ${state.bossPoints} 点，砂金插入「败者退席」。`);
+            } else if (entry.points > state.bossPoints) {
+              ctx.restoreEnergy(event.unit, ctx.def(event.unit).maxEnergy ?? 0, '赌局获胜：终结技激活');
+              ctx.apply(event.unit, { id: 'enemy:aventurine:good-luck', name: '鸿运当头', kind: 'buff', turns: 2 }, self);
+              ctx.note(`单人赌局结算：${ctx.def(event.unit).name} ${entry.points} 点高于砂金 ${state.bossPoints} 点，赌局获胜。`);
+            } else ctx.note(`单人赌局结算：双方均为 ${entry.points} 点，按平局处理。`);
+            state.gambleMode = null;
+            state.gambleTargets = [];
+            state.pointMultiplier = 1;
+            for (const index of dice) if (ctx.alive(index)) ctx.dismissEnemySummonUnit(index);
+          }
+        }
+        if (event.type === 'phaseChange' && event.unit === self) {
+          state.aiCounter = 1;
+          state.gambleMode = null;
+          state.gambleTargets = [];
+          state.pendingSingleLoss = null;
+          state.pendingTeamResolve = false;
+          state.pendingTeamLosses = [];
+          state.pointMultiplier = 1;
+          ctx.note(`诡弈砂金进入第 ${event.phase + 1} 阶段：AI 赌局计数器重置。`);
+        }
+        if (event.type === 'unitDown' && event.unit === self) {
+          for (const index of dice) ctx.dismissEnemySummonUnit(index);
+        }
+      },
+    } : {}),
+    ...(isAventurineDice ? {
+      cannotAct: () => true,
+      modifyIncoming: (_ctx: Ctx, _self: number, mods: HitMods) => { mods.dmgReduction = 1; },
+    } : {}),
+    ...(isCocolia ? {
+      createState: (): CocoliaRuntimeState => ({ aiCounter: 1, lockedTargetKey: null }),
+      on: (event: import('../../engine/src/events.ts').GameEvent, ctx: Ctx, self: number) => {
+        const state = cocoliaRuntimeState(ctx, self);
+        if (event.type === 'phaseChange' && event.unit === self) {
+          state.aiCounter = 1;
+          state.lockedTargetKey = null;
+          ctx.note('可可利亚进入第二阶段：AI 计数器重置，切换至「创世和弦 → 创世纪的前奏 → 创世绝响」循环；攻击属性按原始 SkillList 转为虚数。');
+        }
+        if (event.type === 'unitDown' && event.unit === self) {
+          for (let index = 0; index < ctx.count(); index++) {
+            const def = ctx.def(index);
+            if (def.enemySummonOwnerKey === ctx.def(self).key && def.enemySummonKind === 'other') ctx.dismissEnemySummonUnit(index);
+          }
+        }
+      },
+    } : {}),
     ...(isHoolay ? {
-      createState: () => ({ phaseTurns: 0 }),
+      createState: (): HoolayRuntimeState => ({ phaseTurns: 0, forceFinisher: false, skipNextIrateEvent: false }),
       on: (event: import('../../engine/src/events.ts').GameEvent, ctx: Ctx, self: number) => {
         const runtime = hoolayRuntimeState(ctx, self);
+        const ownerKey = ctx.def(self).key;
+        const p01 = hoolayRawSkill(skillSet, 'SkillP01')?.paramList ?? [];
+        const p02 = hoolayRawSkill(skillSet, 'SkillP02')?.paramList ?? [];
+        const p03Skill = hoolayRawSkill(skillSet, 'SkillP03');
+        const p03 = p03Skill?.paramList ?? [];
+        const bloodlustThreshold = Math.max(1, Math.round(p01[1] ?? 4));
+        const irateThreshold = Math.max(1, Math.round(p02[0] ?? (isFullHoolay ? 10 : 8)));
+        const irateInitial = Math.max(0, Math.round(p02[1] ?? 3));
+        const irateReset = Math.max(1, Math.round(p02[3] ?? 4));
+        const rageSpeed = p01[0] ?? (isFullHoolay ? 0.3 : 0.4);
+        const rageDurationActions = Math.max(1, Math.round(p01[2] ?? (isFullHoolay ? 8 : 6)));
+
+        const eligibleUnits = () => hoolayOwnedUnits(ctx, self).filter((unit) => ctx.def(unit).side === 'enemy');
+        const setSharedBloodlust = (stacks: number) => {
+          const count = Math.max(0, Math.min(bloodlustThreshold, Math.floor(stacks)));
+          for (const unit of eligibleUnits()) {
+            if (!ctx.alive(unit) || ctx.status(unit, HOOLAY_MOON_RAGE)) continue;
+            setHoolayStacks(ctx, unit, HOOLAY_BLOODLUST, '嗜血', count, self, bloodlustThreshold);
+          }
+        };
+        const clearMoonRage = (reason: string, keepCountdown = false) => {
+          for (const unit of eligibleUnits()) {
+            ctx.removeStatus(unit, HOOLAY_MOON_RAGE);
+            ctx.removeStatus(unit, HOOLAY_BLOODLUST);
+          }
+          ctx.removeStatus(self, HOOLAY_IRATE);
+          runtime.forceFinisher = false;
+          const countdown = hoolayOwnedUnits(ctx, self, 'moon-rage-countdown')[0];
+          if (!keepCountdown && countdown !== undefined && ctx.alive(countdown)) ctx.dismissEnemySummonUnit(countdown);
+          ctx.note(reason);
+        };
+        const enterMoonRage = () => {
+          const active = eligibleUnits().filter((unit) => ctx.alive(unit));
+          const ownerWasActive = Boolean(ctx.status(self, HOOLAY_MOON_RAGE));
+          for (const target of active) {
+            if (ctx.status(target, HOOLAY_MOON_RAGE)) continue;
+            ctx.removeStatus(target, HOOLAY_BLOODLUST);
+            ctx.apply(target, {
+              id: HOOLAY_MOON_RAGE,
+              name: '月狂',
+              kind: 'buff',
+              stats: { SPD_P: rageSpeed },
+            }, self);
+            ctx.note(`${ctx.def(target).name} 进入「月狂」：速度提高 ${(rageSpeed * 100).toFixed(0)}%。`);
+          }
+          if (!ctx.status(self, HOOLAY_MOON_RAGE)) return;
+          if (!ownerWasActive) {
+            setHoolayStacks(ctx, self, HOOLAY_IRATE, '怒意', irateInitial, self, Math.max(irateThreshold, irateReset));
+            const countdown = hoolayOwnedUnits(ctx, self, 'moon-rage-countdown')[0];
+            if (countdown !== undefined && !ctx.alive(countdown)) {
+              // The raw P01 third parameter is the countdown duration (6/8 Hoolay actions).
+              // Convert those owner turns to AV using the current, post-Moon-Rage SPD so the timer
+              // appears as its own action-bar marker rather than clearing after unrelated enemies act.
+              const currentSpeed = Math.max(1, ctx.stats(self).SPD ?? ctx.unit(self).spd ?? 200);
+              const countdownAv = (ctx.rules.cycleAv * rageDurationActions) / currentSpeed;
+              ctx.summonEnemyUnit(countdown, self, { actionDelayAv: countdownAv });
+              ctx.note(`「月狂」倒计时加入行动序列：按 ${rageDurationActions} 次呼雷自然行动換算為 ${countdownAv.toFixed(1)} AV（行动轴近似）。`);
+            }
+            const queue = hoolayOwnedUnits(ctx, self, 'queue').find((index) => ctx.alive(index));
+            // P03's queue delay field is data-backed; the full variant's 0.6 value is an AV-ratio candidate.
+            const queueDelayCandidate = !isFullHoolay && /行动延后/.test(p03Skill?.desc ?? '') ? (p03[1] ?? 0.15) : null;
+            if (queue !== undefined && queueDelayCandidate !== null) ctx.delay(queue, Math.max(0, Math.min(1, queueDelayCandidate)));
+            ctx.note(`呼雷进入月狂：怒意初始 ${irateInitial} 层、阈值 ${irateThreshold}${queueDelayCandidate !== null ? `；召集狼群按 ${queueDelayCandidate} 延后` : ''}。`);
+            if (isFullHoolay) ctx.note('完整呼雷的 P03 在第三阶段声明召集狼群提速；原始 0.6/1.2/1.8 多参数尚未确认是速度倍率还是行动间隔，本次不将其误用为延后比例。');
+          }
+        };
+
+
+        if (event.type === 'battleStart') {
+          const queue = hoolayOwnedUnits(ctx, self, 'queue')[0];
+          if (queue !== undefined && !ctx.alive(queue)) {
+            ctx.summonEnemyUnit(queue, self);
+            ctx.note('「听我孤嚎，群狼追从」：呼雷的召集狼群行动序列加入行动轴。');
+          }
+        }
         if (event.type === 'turnEnd' && event.unit === self) runtime.phaseTurns += 1;
         if (event.type === 'phaseChange' && event.unit === self) {
           runtime.phaseTurns = 0;
           if (isFullHoolay && event.phase >= 2) {
-            ctx.apply(self, {
-              id: 'enemy:hoolay:moon-rage',
-              name: '月狂',
-              kind: 'buff',
-              stats: { SPD_P: 0.3 },
-            }, self);
-            ctx.note('呼雷进入第三阶段，触发「呼召」：立即进入月狂状态（速度提高 30%）；狼群行动加速尚未建模。');
+            enterMoonRage();
+            ctx.note('呼雷进入第三阶段，触发「呼召」：立即进入月狂，并加速狼群行动序列。');
           }
         }
-        if (event.type === 'break' && event.target === self && isFullHoolay) {
-          if (ctx.removeStatus(self, 'enemy:hoolay:moon-rage')) {
-            ctx.note('呼雷被击破，「月狂」状态结束。');
+        if (event.type === 'enemySummon') {
+          const summoned = event.unit;
+          if (ctx.def(summoned).enemySummonOwnerKey === ownerKey && ctx.def(summoned).enemySummonKind === 'wolf') {
+            const existingBloodlust = Math.max(ctx.stacks(self, HOOLAY_BLOODLUST), ...eligibleUnits().map((unit) => ctx.stacks(unit, HOOLAY_BLOODLUST)));
+            if (ctx.status(self, HOOLAY_MOON_RAGE)) {
+              ctx.apply(summoned, { id: HOOLAY_MOON_RAGE, name: '月狂', kind: 'buff', stats: { SPD_P: rageSpeed } }, self);
+              ctx.note(`${ctx.def(summoned).name} 登场时继承呼雷的「月狂」。`);
+            } else if (existingBloodlust > 0) {
+              setHoolayStacks(ctx, summoned, HOOLAY_BLOODLUST, '嗜血', existingBloodlust, self, bloodlustThreshold);
+            }
           }
+        }
+        if (event.type === 'afterAttack') {
+          const attacker = event.unit;
+          const side = ctx.def(attacker).side;
+          const activeEligible = eligibleUnits().filter((unit) => ctx.alive(unit));
+          const isHoolayFamilyAttacker = activeEligible.includes(attacker);
+          if (side === 'enemy' && isHoolayFamilyAttacker) {
+            const currentShared = Math.max(0, ...activeEligible.map((unit) => ctx.stacks(unit, HOOLAY_BLOODLUST)));
+            const nextShared = Math.min(bloodlustThreshold, currentShared + 1);
+            setSharedBloodlust(nextShared);
+            if (nextShared >= bloodlustThreshold && !ctx.status(self, HOOLAY_MOON_RAGE)) enterMoonRage();
+          }
+          if (ctx.status(self, HOOLAY_MOON_RAGE)) {
+            if (side === 'enemy' && isHoolayFamilyAttacker) {
+              if (runtime.skipNextIrateEvent && attacker === self) runtime.skipNextIrateEvent = false;
+              else {
+                const amount = attacker === self ? 2 : 1;
+                const current = ctx.stacks(self, HOOLAY_IRATE);
+                setHoolayStacks(ctx, self, HOOLAY_IRATE, '怒意', current + amount, self, Math.max(irateThreshold, irateReset));
+                if (current + amount >= irateThreshold && !runtime.forceFinisher) {
+                  runtime.forceFinisher = true;
+                  ctx.removeStatus(self, HOOLAY_IRATE);
+                  ctx.scheduleExtraTurn(self, 0);
+                  ctx.note(`「怒意」达到 ${irateThreshold} 层，呼雷将插入特殊行动「贪狼逐驰，血色临照」。`);
+                }
+              }
+            } else if (side === 'ally') {
+              const current = ctx.stacks(self, HOOLAY_IRATE);
+              if (current > 0) {
+                const next = current - 1;
+                if (next <= 0) {
+                  const maxToughness = ctx.def(self).enemy?.maxToughness ?? 0;
+                  const fraction = p02[4] ?? 0.25;
+                  if (maxToughness > 0) ctx.toughness(attacker, self, maxToughness * fraction, 'Physical', true);
+                  setHoolayStacks(ctx, self, HOOLAY_IRATE, '怒意', irateReset, self, Math.max(irateThreshold, irateReset));
+                  ctx.note(`我方攻击将「怒意」降至 0：削减呼雷 ${Math.round(fraction * 100)}% 最大韧性，并将怒意重置为 ${irateReset} 层。`);
+                } else setHoolayStacks(ctx, self, HOOLAY_IRATE, '怒意', next, self, Math.max(irateThreshold, irateReset));
+              }
+              if (event.targets.includes(self)) ctx.removeStatus(attacker, HOOLAY_FEAR_LINGERING);
+            }
+          }
+        }
+        if (event.type === 'turnStart') {
+          if (ctx.def(event.unit).enemySummonOwnerKey === ownerKey && ctx.def(event.unit).enemySummonKind === 'wolf'
+            && ctx.status(self, HOOLAY_MOON_RAGE) && !ctx.status(event.unit, HOOLAY_MOON_RAGE) && !ctx.unit(event.unit).broken) {
+            ctx.apply(event.unit, { id: HOOLAY_MOON_RAGE, name: '月狂', kind: 'buff', stats: { SPD_P: rageSpeed } }, self);
+            ctx.note(`${ctx.def(event.unit).name} 恢复行动后重新获得「月狂」状态。`);
+          }
+          const lingering = ctx.status(event.unit, HOOLAY_FEAR_LINGERING);
+          if (ctx.def(event.unit).side === 'ally' && lingering && (lingering.remaining ?? 0) <= 1) {
+            ctx.removeStatus(event.unit, HOOLAY_FEAR_LINGERING);
+            ctx.apply(event.unit, { id: HOOLAY_FEAR, name: '恐惧', kind: 'control', control: 'stun', turns: 'turnEnd' }, self);
+            ctx.note(`${ctx.def(event.unit).name} 在「恐惧萦绕」生效后的第二个回合开始时未解除标记，陷入「恐惧」并跳过本回合。`);
+          }
+          const countdown = hoolayOwnedUnits(ctx, self, 'moon-rage-countdown')[0];
+          if (countdown !== undefined && event.unit === countdown && eligibleUnits().some((unit) => ctx.status(unit, HOOLAY_MOON_RAGE))) {
+            clearMoonRage('「月狂」倒计时回合开始：呼雷及场上狼卒解除月狂。', true);
+          }
+        }
+        if (event.type === 'break') {
+          // Moon Rage is disabled on a broken unit; Hoolay's own break also interrupts Irate.
+          if (ctx.def(event.target).enemySummonOwnerKey === ownerKey && ctx.def(event.target).enemySummonKind === 'wolf') {
+            // Keep the shared state while another eligible enemy remains active; this wolf is
+            // prevented from acting until its own break recovery, then resumes its Moon Rage buff.
+          } else if (event.target === self && ctx.status(self, HOOLAY_MOON_RAGE)) {
+            ctx.removeStatus(self, HOOLAY_MOON_RAGE);
+            ctx.removeStatus(self, HOOLAY_IRATE);
+            runtime.forceFinisher = false;
+            ctx.note('呼雷被击破：自身月狂与怒意中断；仍未被击破的狼卒保留月狂状态。');
+          }
+          const remaining = eligibleUnits().filter((unit) => ctx.alive(unit));
+          if (remaining.length > 0 && remaining.every((unit) => ctx.unit(unit).broken)) {
+            clearMoonRage('所有可进入月狂状态的敌方单位均被击破，嗜血层数清空。');
+          }
+        }
+        if (event.type === 'turnEnd') {
+          const remaining = eligibleUnits().filter((unit) => ctx.alive(unit));
+          if (remaining.length === 0 || remaining.every((unit) => ctx.unit(unit).broken)) {
+            for (const unit of eligibleUnits()) ctx.removeStatus(unit, HOOLAY_BLOODLUST);
+            if (remaining.length === 0 || remaining.every((unit) => ctx.unit(unit).broken)) {
+              clearMoonRage('回合结束时所有可进入月狂状态的敌方单位均已被击败或击破，嗜血层数清空。');
+            }
+          }
+        }
+        if (event.type === 'unitDown' && event.unit === self) {
+          for (const unit of hoolayOwnedUnits(ctx, self, 'queue')) ctx.dismissEnemySummonUnit(unit);
+          for (const unit of hoolayOwnedUnits(ctx, self, 'wolf')) ctx.dismissEnemySummonUnit(unit);
+          for (const unit of hoolayOwnedUnits(ctx, self, 'moon-rage-countdown')) ctx.dismissEnemySummonUnit(unit);
+          runtime.forceFinisher = false;
         }
       },
     } : {}),
@@ -360,9 +1007,16 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
       const phaseIndex = ctx.unit(self).phase;
       const phaseSkills = skillsForPhase(enemy, wiki, phaseIndex);
       const hasScriptedPool = phaseSkills.length > 0;
-      const useSpecial = ((hasHoolayCycle && Boolean(hoolayCycleForPhase(phaseIndex))) || usesNativeSkillSequence)
+      const forceHoolayFinisher = isHoolay && hoolayRuntimeState(ctx, self).forceFinisher;
+      const useSpecial = isCocolia || isAventurineDice
         ? true
-        : turns > 0 && turns % cadence === 0 && (hasScriptedPool || (flagsOf(skillsAtPhase(wiki, phaseIndex)).count > 1));
+        : isAventurine
+        ? true
+        : isHoolayWolf
+        ? hasScriptedPool
+        : forceHoolayFinisher || ((hasHoolayCycle && Boolean(hoolayCycleForPhase(phaseIndex))) || usesNativeSkillSequence)
+          ? true
+          : turns > 0 && turns % cadence === 0 && (hasScriptedPool || (flagsOf(skillsAtPhase(wiki, phaseIndex)).count > 1));
       return { ability: useSpecial ? 'skill' : 'basic', targets: [] };
     },
     modifyHit: (_ctx, _self, mods) => {

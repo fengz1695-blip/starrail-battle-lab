@@ -1,151 +1,182 @@
 import type { Kit } from '../../engine/src/index.ts';
 import type { CharacterData } from '../../data/src/index.ts';
-import { trailblazerElationKit } from './elationCharacters.ts';
-import { sundayKit } from './sunday.ts';
-import { saberKit } from './saber.ts';
-import { archerKit } from './archer.ts';
-import { fugueKit } from './fugue.ts';
-import { dahliaKit } from './dahlia.ts';
-import { boothillKit } from './boothill.ts';
-import { feixiaoKit } from './feixiao.ts';
-import { rappaKit } from './rappa.ts';
-import { theHertaKit } from './theHerta.ts';
-import { trailblazerDestructionKit, trailblazerHarmonyKit, trailblazerPreservationKit } from './trailblazer.ts';
-import { cipherKit } from './cipher.ts';
-import { danhengPermansorKit } from './danhengPermansor.ts';
-import { hysilensKit } from './hysilens.ts';
-import { cerydraKit } from './cerydra.ts';
-import { anaxaKit } from './anaxa.ts';
-import { mydeiKit } from './mydei.ts';
-import { busituKit } from './busitu.ts';
-import { tribbieKit } from './tribbie.ts';
-import { gilgameshKit } from './gilgamesh.ts';
-import { rinKit } from './rin.ts';
-import { qianyeBladeKit } from './qianye.ts';
-import { phainonKit } from './phainon.ts';
-import { sparxieKit } from './sparxie.ts';
-import { himekoNovaKit } from './himekoNova.ts';
-import { trailblazerRemembranceKit } from './trailblazerRemembrance.ts';
-import { aglaeaKit } from './aglaea.ts';
-import { castoriceKit } from './castorice.ts';
-import { hyacineKit } from './hyacine.ts';
-import { evernightKit } from './evernight.ts';
-import { cyreneKit } from './cyrene.ts';
-import { robinSummerettoKit } from './robinSummeretto.ts';
-import { ahaKit } from './aha.ts';
-import { yaoguangKit } from './yaoguang.ts';
-import { zhenzhuKit } from './zhenzhu.ts';
-import { feiyingKit } from './feiying.ts';
-import { yinlangKit } from './yinlang.ts';
-import { shajinKit } from './shajin.ts';
-import { acheronKit, arlanKit, argentiKit, astaKit, aventurineKit, bailuKit, blackswanKit, bladeKit, bronyaKit, claraKit, danhengILKit, danhengKit, fireflyKit, fuxuanKit, gallagherKit, gepardKit, guinaifenKit, hanyaKit, hertaKit, himekoKit, hookKit, huohuoKit, jadeKit, jiaoqiuKit, jingliuKit, jingyuanKit, kafkaKit, lingshaKit, luochaKit, lukaKit, lynxKit, march7thHuntKit, march7thKit, mishaKit, mozeKit, natashaKit, pelaKit, qingqueKit, ratioKit, robinKit, ruanmeiKit, sampoKit, seeleKit, servalKit, silverwolfKit, sparkleKit, sushangKit, tingyunKit, topazKit, weltKit, xueyiKit, yanqingKit, yukongKit, yunliKit } from './characters.ts';
+import type { UnitDef } from '../../engine/src/index.ts';
 
 export type KitBuilder = (char: CharacterData) => Kit;
 
-/** Characters whose full kits (abilities, talent, technique, eidolons, bonus abilities) are modelled. */
-export const KIT_BUILDERS: Record<string, KitBuilder> = {
-  '1402': aglaeaKit,
-  '1407': castoriceKit,
-  '1409': hyacineKit,
-  '1413': evernightKit,
-  '1415': cyreneKit,
-  '1512': robinSummerettoKit,
-  '1511': ahaKit,
-  '1502': yaoguangKit,
-  '1503': zhenzhuKit,
-  '1505': feiyingKit,
-  '1506': yinlangKit,
-  '1513': shajinKit,
-  '1014': saberKit,
-  '1015': archerKit,
-  '1225': fugueKit,
-  '1321': dahliaKit,
-  '1220': feixiaoKit,
-  '1315': boothillKit,
-  '1317': rappaKit,
-  '1401': theHertaKit,
-  '1406': cipherKit,
-  '1414': danhengPermansorKit,
-  '1410': hysilensKit,
-  '1412': cerydraKit,
-  '1405': anaxaKit,
-  '1404': mydeiKit,
-  '1504': busituKit,
-  '1403': tribbieKit,
-  '1509': gilgameshKit,
-  '1508': rinKit,
-  '1507': qianyeBladeKit,
-  '1408': phainonKit,
-  '1501': sparxieKit,
-  '1510': himekoNovaKit,
-  '8007': trailblazerRemembranceKit,
-  '8008': trailblazerRemembranceKit,
-  '1313': sundayKit,
-  '8009': trailblazerElationKit,
-  '8010': trailblazerElationKit,
-  '8001': trailblazerDestructionKit,
-  '8002': trailblazerDestructionKit,
-  '8003': trailblazerPreservationKit,
-  '8004': trailblazerPreservationKit,
-  '8005': trailblazerHarmonyKit,
-  '8006': trailblazerHarmonyKit,
-  '1102': seeleKit,
-  '1101': bronyaKit,
-  '1202': tingyunKit,
-  '1106': pelaKit,
-  '1009': astaKit,
-  '1002': danhengKit,
-  '1204': jingyuanKit,
-  '1001': march7thKit,
-  '1105': natashaKit,
-  '1003': himekoKit,
-  '1013': hertaKit,
-  '1103': servalKit,
-  '1005': kafkaKit,
-  '1306': sparkleKit,
-  '1303': ruanmeiKit,
-  '1309': robinKit,
-  '1107': claraKit,
-  '1304': aventurineKit,
-  '1206': sushangKit,
-  '1212': jingliuKit,
-  '1205': bladeKit,
-  '1201': qingqueKit,
-  '1208': fuxuanKit,
-  '1217': huohuoKit,
-  '1006': silverwolfKit,
-  '1112': topazKit,
-  '1203': luochaKit,
-  '1211': bailuKit,
-  '1308': acheronKit,
-  '1213': danhengILKit,
-  '1004': weltKit,
-  '1307': blackswanKit,
-  '1310': fireflyKit,
-  '1305': ratioKit,
-  '1218': jiaoqiuKit,
-  '1222': lingshaKit,
-  '1209': yanqingKit,
-  '1104': gepardKit,
-  '1210': guinaifenKit,
-  '1108': sampoKit,
-  '1207': yukongKit,
-  '1109': hookKit,
-  '1110': lynxKit,
-  '1111': lukaKit,
-  '1215': hanyaKit,
-  '1214': xueyiKit,
-  '1301': gallagherKit,
-  '1312': mishaKit,
-  '1008': arlanKit,
-  '1223': mozeKit,
-  '1224': march7thHuntKit,
-  '1302': argentiKit,
-  '1221': yunliKit,
-  '1314': jadeKit,
+type KitLoader = () => Promise<KitBuilder>;
+
+/**
+ * Character kits are loaded on demand. Keep this registry as a small manifest so the builder
+ * can render the roster without downloading every combat script. Simulation entry points call
+ * loadCharacterKits() before using the synchronous buildTeamDefs() API.
+ */
+const KIT_LOADERS: Record<string, KitLoader> = {
+  '1402': async () => (await import('./aglaea.ts')).aglaeaKit,
+  '1407': async () => (await import('./castorice.ts')).castoriceKit,
+  '1409': async () => (await import('./hyacine.ts')).hyacineKit,
+  '1413': async () => (await import('./evernight.ts')).evernightKit,
+  '1415': async () => (await import('./cyrene.ts')).cyreneKit,
+  '1512': async () => (await import('./robinSummeretto.ts')).robinSummerettoKit,
+  '1511': async () => (await import('./aha.ts')).ahaKit,
+  '1502': async () => (await import('./yaoguang.ts')).yaoguangKit,
+  '1503': async () => (await import('./zhenzhu.ts')).zhenzhuKit,
+  '1505': async () => (await import('./feiying.ts')).feiyingKit,
+  '1506': async () => (await import('./yinlang.ts')).yinlangKit,
+  '1513': async () => (await import('./shajin.ts')).shajinKit,
+  '1014': async () => (await import('./saber.ts')).saberKit,
+  '1015': async () => (await import('./archer.ts')).archerKit,
+  '1225': async () => (await import('./fugue.ts')).fugueKit,
+  '1321': async () => (await import('./dahlia.ts')).dahliaKit,
+  '1220': async () => (await import('./feixiao.ts')).feixiaoKit,
+  '1315': async () => (await import('./boothill.ts')).boothillKit,
+  '1317': async () => (await import('./rappa.ts')).rappaKit,
+  '1401': async () => (await import('./theHerta.ts')).theHertaKit,
+  '1406': async () => (await import('./cipher.ts')).cipherKit,
+  '1414': async () => (await import('./danhengPermansor.ts')).danhengPermansorKit,
+  '1410': async () => (await import('./hysilens.ts')).hysilensKit,
+  '1412': async () => (await import('./cerydra.ts')).cerydraKit,
+  '1405': async () => (await import('./anaxa.ts')).anaxaKit,
+  '1404': async () => (await import('./mydei.ts')).mydeiKit,
+  '1504': async () => (await import('./busitu.ts')).busituKit,
+  '1403': async () => (await import('./tribbie.ts')).tribbieKit,
+  '1509': async () => (await import('./gilgamesh.ts')).gilgameshKit,
+  '1508': async () => (await import('./rin.ts')).rinKit,
+  '1507': async () => (await import('./qianye.ts')).qianyeBladeKit,
+  '1408': async () => (await import('./phainon.ts')).phainonKit,
+  '1501': async () => (await import('./sparxie.ts')).sparxieKit,
+  '1510': async () => (await import('./himekoNova.ts')).himekoNovaKit,
+  '8007': async () => (await import('./trailblazerRemembrance.ts')).trailblazerRemembranceKit,
+  '8008': async () => (await import('./trailblazerRemembrance.ts')).trailblazerRemembranceKit,
+  '1313': async () => (await import('./sunday.ts')).sundayKit,
+  '8009': async () => (await import('./elationCharacters.ts')).trailblazerElationKit,
+  '8010': async () => (await import('./elationCharacters.ts')).trailblazerElationKit,
+  '8001': async () => (await import('./trailblazer.ts')).trailblazerDestructionKit,
+  '8002': async () => (await import('./trailblazer.ts')).trailblazerDestructionKit,
+  '8003': async () => (await import('./trailblazer.ts')).trailblazerPreservationKit,
+  '8004': async () => (await import('./trailblazer.ts')).trailblazerPreservationKit,
+  '8005': async () => (await import('./trailblazer.ts')).trailblazerHarmonyKit,
+  '8006': async () => (await import('./trailblazer.ts')).trailblazerHarmonyKit,
+  '1102': async () => (await import('./characters.ts')).seeleKit,
+  '1101': async () => (await import('./characters.ts')).bronyaKit,
+  '1202': async () => (await import('./characters.ts')).tingyunKit,
+  '1106': async () => (await import('./characters.ts')).pelaKit,
+  '1009': async () => (await import('./characters.ts')).astaKit,
+  '1002': async () => (await import('./characters.ts')).danhengKit,
+  '1204': async () => (await import('./characters.ts')).jingyuanKit,
+  '1001': async () => (await import('./characters.ts')).march7thKit,
+  '1105': async () => (await import('./characters.ts')).natashaKit,
+  '1003': async () => (await import('./characters.ts')).himekoKit,
+  '1013': async () => (await import('./characters.ts')).hertaKit,
+  '1103': async () => (await import('./characters.ts')).servalKit,
+  '1005': async () => (await import('./characters.ts')).kafkaKit,
+  '1306': async () => (await import('./characters.ts')).sparkleKit,
+  '1303': async () => (await import('./characters.ts')).ruanmeiKit,
+  '1309': async () => (await import('./characters.ts')).robinKit,
+  '1107': async () => (await import('./characters.ts')).claraKit,
+  '1304': async () => (await import('./characters.ts')).aventurineKit,
+  '1206': async () => (await import('./characters.ts')).sushangKit,
+  '1212': async () => (await import('./characters.ts')).jingliuKit,
+  '1205': async () => (await import('./characters.ts')).bladeKit,
+  '1201': async () => (await import('./characters.ts')).qingqueKit,
+  '1208': async () => (await import('./characters.ts')).fuxuanKit,
+  '1217': async () => (await import('./characters.ts')).huohuoKit,
+  '1006': async () => (await import('./characters.ts')).silverwolfKit,
+  '1112': async () => (await import('./characters.ts')).topazKit,
+  '1203': async () => (await import('./characters.ts')).luochaKit,
+  '1211': async () => (await import('./characters.ts')).bailuKit,
+  '1308': async () => (await import('./characters.ts')).acheronKit,
+  '1213': async () => (await import('./characters.ts')).danhengILKit,
+  '1004': async () => (await import('./characters.ts')).weltKit,
+  '1307': async () => (await import('./characters.ts')).blackswanKit,
+  '1310': async () => (await import('./characters.ts')).fireflyKit,
+  '1305': async () => (await import('./characters.ts')).ratioKit,
+  '1218': async () => (await import('./characters.ts')).jiaoqiuKit,
+  '1222': async () => (await import('./characters.ts')).lingshaKit,
+  '1209': async () => (await import('./characters.ts')).yanqingKit,
+  '1104': async () => (await import('./characters.ts')).gepardKit,
+  '1210': async () => (await import('./characters.ts')).guinaifenKit,
+  '1108': async () => (await import('./characters.ts')).sampoKit,
+  '1207': async () => (await import('./characters.ts')).yukongKit,
+  '1109': async () => (await import('./characters.ts')).hookKit,
+  '1110': async () => (await import('./characters.ts')).lynxKit,
+  '1111': async () => (await import('./characters.ts')).lukaKit,
+  '1215': async () => (await import('./characters.ts')).hanyaKit,
+  '1214': async () => (await import('./characters.ts')).xueyiKit,
+  '1301': async () => (await import('./characters.ts')).gallagherKit,
+  '1312': async () => (await import('./characters.ts')).mishaKit,
+  '1008': async () => (await import('./characters.ts')).arlanKit,
+  '1223': async () => (await import('./characters.ts')).mozeKit,
+  '1224': async () => (await import('./characters.ts')).march7thHuntKit,
+  '1302': async () => (await import('./characters.ts')).argentiKit,
+  '1221': async () => (await import('./characters.ts')).yunliKit,
+  '1314': async () => (await import('./characters.ts')).jadeKit,
 };
 
-export const SUPPORTED_CHARACTER_IDS = Object.keys(KIT_BUILDERS);
+export const KIT_BUILDERS: Record<string, KitBuilder> = {};
+export const SUPPORTED_CHARACTER_IDS = Object.keys(KIT_LOADERS);
+
+export type TeamSummonBuilder = (masterIndex: number, level: number, char: CharacterData) => UnitDef;
+export const TEAM_SUMMON_BUILDERS: Record<string, TeamSummonBuilder> = {};
+
+/** Character-specific team helpers are imported only when that character is in the build. */
+export const TEAM_FEATURE_MODULES: Record<string, Record<string, unknown>> = {};
+const TEAM_FEATURE_LOADERS: Record<string, () => Promise<Record<string, unknown>>> = {
+  '1402': async () => await import('./aglaea.ts') as unknown as Record<string, unknown>,
+  '1407': async () => await import('./castorice.ts') as unknown as Record<string, unknown>,
+  '1409': async () => await import('./hyacine.ts') as unknown as Record<string, unknown>,
+  '1413': async () => await import('./evernight.ts') as unknown as Record<string, unknown>,
+  '1415': async () => await import('./cyrene.ts') as unknown as Record<string, unknown>,
+  '1512': async () => await import('./robinSummeretto.ts') as unknown as Record<string, unknown>,
+  '1502': async () => await import('./yaoguang.ts') as unknown as Record<string, unknown>,
+  '1503': async () => await import('./zhenzhu.ts') as unknown as Record<string, unknown>,
+  '1506': async () => await import('./yinlang.ts') as unknown as Record<string, unknown>,
+  '1513': async () => await import('./shajin.ts') as unknown as Record<string, unknown>,
+  '1510': async () => await import('./himekoNova.ts') as unknown as Record<string, unknown>,
+  '1414': async () => await import('./danhengPermansor.ts') as unknown as Record<string, unknown>,
+  '1507': async () => await import('./qianye.ts') as unknown as Record<string, unknown>,
+  '8007': async () => await import('./trailblazerRemembrance.ts') as unknown as Record<string, unknown>,
+  '8008': async () => await import('./trailblazerRemembrance.ts') as unknown as Record<string, unknown>,
+};
+const TEAM_SUMMON_LOADERS: Record<string, () => Promise<TeamSummonBuilder>> = {
+  '1204': async () => (await import('./characters.ts')).lightningLordDef,
+  '1309': async () => (await import('./characters.ts')).robinCountdownDef,
+  '1112': async () => (await import('./characters.ts')).topazNumbyDef,
+  '1310': async () => (await import('./characters.ts')).fireflyCountdownDef,
+  '1222': async () => (await import('./characters.ts')).lingshaFuyuanDef,
+};
+
+const kitLoads = new Map<string, Promise<void>>();
+
+export async function loadCharacterKits(characterIds: readonly string[]): Promise<void> {
+  await Promise.all([...new Set(characterIds.map(String))].map(async (id) => {
+    if (!KIT_BUILDERS[id]) {
+      const loader = KIT_LOADERS[id];
+      if (!loader) return;
+      let pending = kitLoads.get(id);
+      if (!pending) {
+        pending = loader().then((builder) => { KIT_BUILDERS[id] = builder; }).catch((error) => {
+          kitLoads.delete(id);
+          throw error;
+        });
+        kitLoads.set(id, pending);
+      }
+      await pending;
+    }
+    const summonLoader = TEAM_SUMMON_LOADERS[id];
+    if (summonLoader && !TEAM_SUMMON_BUILDERS[id]) {
+      TEAM_SUMMON_BUILDERS[id] = await summonLoader();
+    }
+    const featureLoader = TEAM_FEATURE_LOADERS[id];
+    if (featureLoader && !TEAM_FEATURE_MODULES[id]) {
+      TEAM_FEATURE_MODULES[id] = await featureLoader();
+    }
+  }));
+}
+
+export async function loadAllCharacterKits(): Promise<void> {
+  await loadCharacterKits(SUPPORTED_CHARACTER_IDS);
+}
 
 type LevelKind = 'basic' | 'skill' | 'ult' | 'talent';
 

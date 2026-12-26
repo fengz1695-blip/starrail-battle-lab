@@ -1,0 +1,139 @@
+import { describe, expect, it } from 'vitest';
+import { createSimulation, type SimConfig } from './index.ts';
+
+const baseConfig = (enemyId = '2034010'): SimConfig => ({
+  team: [{ characterId: '1102', technique: false }],
+  enemies: [{ enemyId, level: 85, growth: 1, hpMult: 100, atkMult: 0.05 }],
+});
+
+function indexOf(battle: ReturnType<typeof createSimulation>, predicate: (index: number) => boolean): number {
+  return battle.defs.findIndex((_def, index) => predicate(index));
+}
+
+const BLOODLUST = 'enemy:hoolay:bloodlust';
+const MOON_RAGE = 'enemy:hoolay:moon-rage';
+const IRATE = 'enemy:hoolay:irate';
+
+describe('Hoolay native summon and Moon Rage mechanics', () => {
+  it('activates its separate wolf summon queue at battle start and deploys wolves one at a time', () => {
+    const battle = createSimulation(baseConfig());
+    const hoolay = indexOf(battle, (i) => battle.defs[i].key.startsWith('enemy:2034010:'));
+    const queue = indexOf(battle, (i) => battle.defs[i].enemySummonKind === 'queue');
+    const countdown = indexOf(battle, (i) => battle.defs[i].enemySummonKind === 'moon-rage-countdown');
+    const wolves = battle.defs.map((def, i) => def.enemySummonKind === 'wolf' ? i : -1).filter((i) => i >= 0);
+
+    expect(hoolay).toBeGreaterThanOrEqual(0);
+    expect(queue).toBeGreaterThanOrEqual(0);
+    expect(countdown).toBeGreaterThanOrEqual(0);
+    expect(battle.st.units[countdown].alive).toBe(false);
+    expect(wolves).toHaveLength(2);
+    expect(battle.st.units[queue].alive).toBe(true);
+    expect(wolves.every((wolf) => !battle.st.units[wolf].alive)).toBe(true);
+
+    battle.defs[queue].kit.abilities.queue!.use(battle.ctx, queue, []);
+    expect(wolves.filter((wolf) => battle.st.units[wolf].alive)).toHaveLength(1);
+    battle.defs[queue].kit.abilities.queue!.use(battle.ctx, queue, []);
+    expect(wolves.filter((wolf) => battle.st.units[wolf].alive)).toHaveLength(2);
+  });
+
+  it('applies Bloodlust from enemy attacks, enters Moon Rage at the raw threshold and transfers it to later summons', () => {
+    const battle = createSimulation(baseConfig());
+    const hoolay = indexOf(battle, (i) => battle.defs[i].key.startsWith('enemy:2034010:'));
+    const queue = indexOf(battle, (i) => battle.defs[i].enemySummonKind === 'queue');
+    const ally = 0;
+    const wolves = battle.defs.map((def, i) => def.enemySummonKind === 'wolf' ? i : -1).filter((i) => i >= 0);
+
+    for (let n = 0; n < 4; n++) battle.ctx.emit({ type: 'afterAttack', unit: hoolay, kind: 'skill', targets: [ally] });
+    expect(battle.ctx.status(hoolay, MOON_RAGE)).toBeDefined();
+    expect(battle.ctx.stacks(hoolay, BLOODLUST)).toBe(0);
+
+    battle.defs[queue].kit.abilities.queue!.use(battle.ctx, queue, []);
+    const summoned = wolves.find((wolf) => battle.st.units[wolf].alive);
+    expect(summoned).toBeDefined();
+    expect(battle.ctx.status(summoned!, MOON_RAGE)).toBeDefined();
+  });
+
+
+  it('shares Bloodlust between deployed eligible wolves and uses a dedicated action-order countdown', () => {
+    const battle = createSimulation(baseConfig());
+    const hoolay = indexOf(battle, (i) => battle.defs[i].key.startsWith('enemy:2034010:'));
+    const countdown = indexOf(battle, (i) => battle.defs[i].enemySummonKind === 'moon-rage-countdown');
+    const wolf = indexOf(battle, (i) => battle.defs[i].enemySummonKind === 'wolf');
+
+    battle.ctx.emit({ type: 'afterAttack', unit: hoolay, kind: 'skill', targets: [0] });
+    battle.ctx.emit({ type: 'afterAttack', unit: hoolay, kind: 'skill', targets: [0] });
+    battle.ctx.emit({ type: 'afterAttack', unit: hoolay, kind: 'skill', targets: [0] });
+    expect(battle.ctx.stacks(hoolay, BLOODLUST)).toBe(3);
+    battle.ctx.summonEnemyUnit(wolf, hoolay);
+    expect(battle.ctx.stacks(wolf, BLOODLUST)).toBe(3);
+
+    battle.ctx.emit({ type: 'afterAttack', unit: hoolay, kind: 'skill', targets: [0] });
+    expect(battle.ctx.status(hoolay, MOON_RAGE)).toBeDefined();
+    expect(battle.ctx.status(wolf, MOON_RAGE)).toBeDefined();
+    expect(battle.st.units[countdown].alive).toBe(true);
+    expect(battle.st.units[countdown].av).toBeGreaterThan(0);
+
+    battle.ctx.emit({ type: 'turnStart', unit: countdown, extra: false });
+    expect(battle.ctx.status(hoolay, MOON_RAGE)).toBeUndefined();
+    expect(battle.ctx.status(wolf, MOON_RAGE)).toBeUndefined();
+  });
+
+  it('builds Irate from enemy attacks and inserts the special finisher at its threshold', () => {
+    const battle = createSimulation(baseConfig());
+    const hoolay = indexOf(battle, (i) => battle.defs[i].key.startsWith('enemy:2034010:'));
+    const ally = 0;
+
+    // Put Hoolay into Moon Rage with the configured initial Irate stacks.
+    for (let n = 0; n < 4; n++) battle.ctx.emit({ type: 'afterAttack', unit: hoolay, kind: 'skill', targets: [ally] });
+    expect(battle.ctx.status(hoolay, MOON_RAGE)).toBeDefined();
+    expect(battle.ctx.stacks(hoolay, IRATE)).toBe(5);
+
+    battle.ctx.emit({ type: 'afterAttack', unit: hoolay, kind: 'skill', targets: [ally] });
+    battle.ctx.emit({ type: 'afterAttack', unit: hoolay, kind: 'skill', targets: [ally] });
+    expect(battle.ctx.stacks(hoolay, IRATE)).toBe(0);
+    expect((battle.st.units[hoolay].mods[0] as { forceFinisher?: boolean }).forceFinisher).toBe(true);
+
+    battle.defs[hoolay].kit.abilities.skill!.use(battle.ctx, hoolay, []);
+    expect(battle.st.log.some((entry) => entry.text.includes('贪狼逐驰，血色临照'))).toBe(true);
+  });
+
+
+  it('does not count attacks from unrelated enemies toward Hoolay Bloodlust', () => {
+    const battle = createSimulation({
+      ...baseConfig(),
+      enemies: [
+        { enemyId: '2034010', level: 85, growth: 1, hpMult: 100, atkMult: 0.05 },
+        { enemyId: '1005010', level: 85, growth: 1, hpMult: 100, atkMult: 0.05 },
+      ],
+    });
+    const hoolay = indexOf(battle, (i) => battle.defs[i].key.startsWith('enemy:2034010:'));
+    const unrelated = indexOf(battle, (i) => battle.defs[i].key.startsWith('enemy:1005010:'));
+    for (let n = 0; n < 5; n++) battle.ctx.emit({ type: 'afterAttack', unit: unrelated, kind: 'skill', targets: [0] });
+    expect(battle.ctx.stacks(hoolay, BLOODLUST)).toBe(0);
+    expect(battle.ctx.status(hoolay, MOON_RAGE)).toBeUndefined();
+  });
+
+  it('uses the summon IDs from each Hoolay variant instead of a hard-coded wolf pair', () => {
+    const battle = createSimulation(baseConfig('2034017'));
+    const wolfKeys = battle.defs.filter((def) => def.enemySummonKind === 'wolf').map((def) => def.key);
+    expect(wolfKeys.some((key) => key.includes('203201005'))).toBe(true);
+    expect(wolfKeys.some((key) => key.includes('203202006'))).toBe(true);
+  });
+
+  it('does not attach classic Moon Rage queues to the separate 噬月 Lycan King encounter', () => {
+    const battle = createSimulation(baseConfig('2034014'));
+    expect(battle.defs.some((def) => def.enemySummonKind === 'queue' || def.enemySummonKind === 'moon-rage-countdown')).toBe(false);
+  });
+
+  it('applies the phase-three immediate Moon Rage state for the complete Hoolay variant', () => {
+    const battle = createSimulation(baseConfig('2034012'));
+    const hoolay = indexOf(battle, (i) => battle.defs[i].key.startsWith('enemy:2034012:'));
+    const queue = indexOf(battle, (i) => battle.defs[i].enemySummonKind === 'queue');
+    const countdown = indexOf(battle, (i) => battle.defs[i].enemySummonKind === 'moon-rage-countdown');
+
+    battle.ctx.emit({ type: 'phaseChange', unit: hoolay, phase: 2 });
+    expect(battle.ctx.status(hoolay, MOON_RAGE)).toBeDefined();
+    expect(battle.st.units[queue].av).toBeGreaterThan(0);
+    expect(battle.st.units[countdown].alive).toBe(true);
+  });
+});

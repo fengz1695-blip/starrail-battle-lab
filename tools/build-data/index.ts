@@ -10,7 +10,7 @@
  *
  * Output: packages/data/src/generated/*.json + tools/../docs/data-report.json (cross-source checks).
  */
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { ROOT, rawDir } from '../lib/paths.ts';
 import { parseJsonPreservingHashIntegers } from '../lib/lossless-json.ts';
@@ -29,6 +29,37 @@ const writeJson = (name: string, data: unknown): number => {
   writeFileSync(path.join(outDir, name), text);
   return text.length;
 };
+
+const ENEMY_SKILL_SHARD_COUNT = 32;
+function enemySkillShardIndex(id: string): number {
+  let hash = 2166136261;
+  for (let i = 0; i < id.length; i++) hash = Math.imul(hash ^ id.charCodeAt(i), 16777619);
+  return (hash >>> 0) % ENEMY_SKILL_SHARD_COUNT;
+}
+function writeEnemySkillShards(database: JsonObj): number {
+  const shardDir = path.join(outDir, 'enemySkillShards');
+  mkdirSync(shardDir, { recursive: true });
+  for (const file of readdirSync(shardDir)) if (file.endsWith('.json')) rmSync(path.join(shardDir, file));
+  const shards: Record<string, unknown>[] = Array.from({ length: ENEMY_SKILL_SHARD_COUNT }, () => ({}));
+  for (const [id, record] of Object.entries(database.enemies ?? {})) {
+    shards[enemySkillShardIndex(id)][id] = record;
+  }
+  let total = 0;
+  for (let i = 0; i < shards.length; i++) {
+    const text = JSON.stringify({ enemies: shards[i] }) + '\n';
+    writeFileSync(path.join(shardDir, `${String(i).padStart(2, '0')}.json`), text);
+    total += Buffer.byteLength(text);
+  }
+  writeJson('enemySkills.meta.json', {
+    version: database.version,
+    source: database.source,
+    generatedAt: database.generatedAt,
+    coverage: database.coverage,
+    shardCount: ENEMY_SKILL_SHARD_COUNT,
+    enemyCount: Object.keys(database.enemies ?? {}).length,
+  });
+  return total;
+}
 
 const measures: Record<string, any> = { sources: {}, checks: [], gaps: [] };
 
@@ -623,6 +654,7 @@ for (const [key, file] of [['moc', 'maze.json'], ['fiction', 'maze_extra.json'],
 // ---------------------------------------------------------------------------------------------
 // 6. write outputs
 // ---------------------------------------------------------------------------------------------
+const enemySkillShardBytes = writeEnemySkillShards(enemySkillsDatabase);
 const sizes = {
   characters: writeJson('characters.json', { version: PINNED_DATA_VERSION, characters }),
   scenarios: writeJson('scenarios.json', buildScenarios()),
@@ -631,6 +663,7 @@ const sizes = {
   enemies: writeJson('enemies.json', { version: PINNED_DATA_VERSION, enemies }),
   enemyWiki: writeJson('enemyWiki.json', { enemyWiki }),
   enemySkills: writeJson('enemySkills.json', enemySkillsDatabase),
+  enemySkillShards: enemySkillShardBytes,
   enemyTables: writeJson('enemyTables.json', { hardTable, eliteTable }),
   modes: writeJson('modes.json', { modes }),
   provenance: writeJson('provenance.json', {

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createBattle, advance, autoDriver, type Kit, type UnitDef } from '../../engine/src/index.ts';
-import { SCENARIOS, ENEMIES } from '../../data/src/index.ts';
+import { ENEMIES } from '../../data/src/index.ts';
+import { SCENARIOS } from '../../data/src/scenarios-static.ts';
 import { buildEnemyUnit, createSimulation, type AllyBuildConfig, type SimConfig } from './index.ts';
 
 // ---------------------------------------------------------------------------------------------
