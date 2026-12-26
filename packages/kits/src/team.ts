@@ -175,7 +175,8 @@ export function buildAllyUnit(cfg: AllyBuildConfig, index: number): UnitDef {
     equipment,
     // Castorice's 新蕊 cap is not in the generated data (maxSp holds a placeholder 120).
     // Cyrene's 追憶 caps at 27 (24 for the Ultimate, 12 in 往昔的漣漪); the generated maxSp holds 24.
-    maxEnergy: char.id === '1407' ? NEWBUD_CAP : char.id === '1415' ? 27 : char.maxSp,
+    // 星神★阿哈: 願力 cap 10 (Ultimate at 8); the generated maxSp holds 8.
+    maxEnergy: char.id === '1407' ? NEWBUD_CAP : char.id === '1415' ? 27 : char.id === '1511' ? 10 : char.maxSp,
     kit,
     modules,
     technique: cfg.technique ?? true,
