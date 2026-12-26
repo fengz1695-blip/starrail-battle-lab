@@ -7,6 +7,7 @@ import { qianyeCountdownDef } from './qianye.ts';
 import { mimiMemospriteDef } from './trailblazerRemembrance.ts';
 import { aglaeaCountdownDef, aglaeaGarmentDef } from './aglaea.ts';
 import { NEWBUD_CAP, castoriceNetherwingDef } from './castorice.ts';
+import { hyacineIcaDef } from './hyacine.ts';
 import { hasAnyShield, modState, sv } from './helpers.ts';
 import { buildEnemyUnit, type EnemyBuildOptions } from './enemies.ts';
 import { lightConeModules, lightConeStaticStats, relicModules } from './equipment.ts';
@@ -860,6 +861,10 @@ export function buildTeamDefs(config: SimConfig): UnitDef[] {
     // Castorice: the memosprite 死龍 is summoned by her Ultimate / technique.
     if (cfg.characterId === '1407') {
       defs.push(castoriceNetherwingDef(i, 80, getCharacter('1407')!));
+    }
+    // Hyacine: the memosprite 小伊卡 is summoned by her Skill / Ultimate / technique.
+    if (cfg.characterId === '1409') {
+      defs.push(hyacineIcaDef(i, 80, getCharacter('1409')!));
     }
   }
   const sundayE6Aura = auras.find((m) => m.id === 'aura:1313e6');
