@@ -1,6 +1,7 @@
 import type { Ctx, Module, Stats } from '../../engine/src/index.ts';
 import { scalingParam, type LightConeData } from '../../data/src/index.ts';
 import { hasAnyShield, modState } from './helpers.ts';
+import { isActiveSummon } from './relicConditions.ts';
 
 /** Current team Skill Point cap (rules.maxSp plus every living ally's `maxSp` bonus modules). */
 function spCap(ctx: Ctx): number {
@@ -15,11 +16,11 @@ function spCap(ctx: Ctx): number {
   return cap;
 }
 
-/** True when `owner` owns at least one summon / memosprite on the field. */
+/** True when `owner` currently owns at least one active summon / memosprite on the field. */
 function ownsSummon(ctx: Ctx, owner: number): boolean {
   for (let i = 0; i < ctx.count(); i++) {
     const d = ctx.def(i);
-    if ((d.summon || d.memosprite) && d.master === owner) return true;
+    if ((d.summon || d.memosprite) && ctx.masterOf(i) === owner && isActiveSummon(ctx, i)) return true;
   }
   return false;
 }

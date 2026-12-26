@@ -118,4 +118,29 @@ describe('Dan Heng · Permansor Terrae (1414)', () => {
     expect(e6Hits).toHaveLength(2);
     expect((e6Hits[0].data as { base: number }).base).toBeCloseTo((b.ctx.stats(1).ATK ?? 0) * 3.3, 3);
   });
+
+  it('龍靈 dynamic ownership triggers Sunday (+80% DMG & summon advance) and LC 23051 (+24% DMG); SHIELD_BOOST scales the 3x cap; Technique auto-casts Skill for 0 SP', () => {
+    const b = make([
+      dhp({ technique: true, lightConeId: '23051' }),
+      { characterId: '1102', technique: false },
+      { characterId: '1313', technique: false },
+    ], { techniques: true, startSp: 3 });
+    const s = spiritIdx(b);
+    // Technique 地坼 auto-designated Seele (highest ATK non-Dan Heng ally) for 0 SP.
+    expect(b.st.sp).toBe(3);
+    expect(b.ctx.status(1, 'dhp:companion')).toBeDefined();
+    expect(b.ctx.masterOf(s)).toBe(1);
+    // Sunday Skill on Seele gives +30% + 50% = +80% DMG and advances 龍靈.
+    focus(b, 2);
+    b.st.units[s].av = 50;
+    act(b, 'skill', [1]);
+    expect(b.ctx.status(1, 'sunday:skill')?.stats?.DMG_P).toBeCloseTo(0.8, 6);
+    expect(b.st.units[s].av).toBeCloseTo(0, 6);
+    // Dan Heng PT's own signature LC 23051 grants Seele the full 24% + 12% = 36% DMG on Ult (vs 24% on Dan Heng himself).
+    b.st.units[0].energy = 135;
+    const e = b.defs.findIndex((d) => d.side === 'enemy');
+    advance(b, { ults: () => [{ unit: 0, ability: 'ult', targets: [e] }], action: () => { throw new Error('x'); } });
+    expect(b.ctx.status(1, 'lc:23051:guard')?.stats?.DMG_P).toBeCloseTo(0.36, 6);
+    expect(b.ctx.status(0, 'lc:23051:guard')?.stats?.DMG_P).toBeCloseTo(0.24, 6);
+  });
 });

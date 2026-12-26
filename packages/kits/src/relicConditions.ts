@@ -14,28 +14,37 @@ function has2Planar(loadout: RelicLoadout, setId: string): boolean {
   return (relicSetCounts(loadout).planar[setId] ?? 0) >= 2;
 }
 
-/** Countdown timers are not real summons/memosprites; Lingsha's 浮元 only counts while it has actions left. */
+function isOffField(ctx: Ctx, i: number): boolean {
+  const def = ctx.def(i);
+  if (def.kit.offField?.(ctx, i)) return true;
+  for (const m of def.modules ?? []) if (m.offField?.(ctx, i)) return true;
+  const master = ctx.masterOf(i);
+  if (def.summon && !def.countdown && master !== undefined && master >= 0 && isOffField(ctx, master)) return true;
+  return false;
+}
+
+/** Countdown timers are not real summons/memosprites; Lingsha's 浮元 only counts while it has actions left; 龍靈 only counts while assigned to a living 【同袍】. */
 export function isActiveSummon(ctx: Ctx, i: number): boolean {
   const def = ctx.def(i);
   if (!def.summon || def.countdown || !ctx.alive(i)) return false;
   const kitId = def.kit.id;
   if (kitId === 'robin-countdown' || kitId === 'ff-countdown') return false;
   if (kitId === 'lingsha-fuyuan') return (modState<{ actions?: number }>(ctx, i, kitId).actions ?? 0) > 0;
+  if (kitId === 'dhp-spirit') {
+    const owner = ctx.masterOf(i);
+    if (owner === undefined || owner < 0 || !ctx.alive(owner)) return false;
+    if (def.kit.cannotAct?.(ctx, i)) return false;
+  }
+  const owner = ctx.masterOf(i);
+  if (owner !== undefined && owner >= 0 && isOffField(ctx, owner)) return false;
   return true;
 }
 
 export function hasOwnSummon(ctx: Ctx, self: number): boolean {
   for (let i = 0; i < ctx.count(); i++) {
     const def = ctx.def(i);
-    if (def.summon && def.master === self && isActiveSummon(ctx, i)) return true;
+    if (def.summon && ctx.masterOf(i) === self && isActiveSummon(ctx, i)) return true;
   }
-  return false;
-}
-
-function isOffField(ctx: Ctx, i: number): boolean {
-  const def = ctx.def(i);
-  if (def.kit.offField?.(ctx, i)) return true;
-  for (const m of def.modules ?? []) if (m.offField?.(ctx, i)) return true;
   return false;
 }
 

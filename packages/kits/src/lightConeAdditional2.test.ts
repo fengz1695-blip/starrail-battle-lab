@@ -81,9 +81,14 @@ describe('additional light cone passives (batch 2)', () => {
     b.ctx.emit({ type: 'ult', unit: 0, targets: [] });
     expect(b.st.units[0].hp).toBeGreaterThan(h0);
     expect(b.st.units[1].hp).toBeGreaterThan(h1);
-    // Fu Xuan (no summon): +24% DMG. Dan Heng Permansor owns the 龍靈: +24% + 12% = +36%.
+    // Fu Xuan (no summon): +24% DMG. The 龍靈 only exists once an ally is 【同袍】, so Dan Heng starts at +24% too.
     expect(b.ctx.status(0, 'lc:23051:guard')?.stats?.DMG_P).toBeCloseTo(0.24, 9);
-    expect(b.ctx.status(1, 'lc:23051:guard')?.stats?.DMG_P).toBeCloseTo(0.24 + 0.12, 9);
+    expect(b.ctx.status(1, 'lc:23051:guard')?.stats?.DMG_P).toBeCloseTo(0.24, 9);
+    // The 龍靈 is summoned for its 【同袍】 (Fu Xuan here), so she owns the active summon: +24% + 12% = +36%.
+    b.defs[1].kit.abilities.skill.use(b.ctx, 1, [0]);
+    b.ctx.emit({ type: 'ult', unit: 0, targets: [] });
+    expect(b.ctx.status(0, 'lc:23051:guard')?.stats?.DMG_P).toBeCloseTo(0.24 + 0.12, 9);
+    expect(b.ctx.status(1, 'lc:23051:guard')?.stats?.DMG_P).toBeCloseTo(0.24, 9);
   });
 
   it('23054 當她決定看見: 上上籤 gives all allies CR +10% / CD +30% and the wearer ERR +12%; wave start restores 15 Energy', () => {

@@ -8,7 +8,7 @@ function activeOwnSummons(ctx: Ctx, self: number): number[] {
   const out: number[] = [];
   for (let i = 0; i < ctx.count(); i++) {
     const d = ctx.def(i);
-    if (d.summon && d.master === self && isActiveSummon(ctx, i)) out.push(i);
+    if (d.summon && ctx.masterOf(i) === self && isActiveSummon(ctx, i)) out.push(i);
   }
   return out;
 }
@@ -280,7 +280,7 @@ export function extraRelicModules(loadout: RelicLoadout): Module[] {
         if (event.type !== 'afterAttack') return;
         if (!hasOwnSummon(ctx, self)) return;
         const unitDef = ctx.def(event.unit);
-        const isSummonAttack = (unitDef.summon && unitDef.master === self) || (event.unit === self && event.kind === 'fua');
+        const isSummonAttack = (unitDef.summon && ctx.masterOf(event.unit) === self) || (event.unit === self && event.kind === 'fua');
         if (!isSummonAttack) return;
         ctx.apply(self, { id: 'set:123:cd', name: '英豪 4件套', kind: 'buff', stats: { CD: 0.3 }, turns: 2 }, self);
         for (const s of activeOwnSummons(ctx, self)) {
@@ -326,9 +326,8 @@ export function extraRelicModules(loadout: RelicLoadout): Module[] {
         if (st.lastTurn === ctx.st.turnSeq) return;
         const targetDef = ctx.def(event.target);
         if (targetDef.side !== 'ally') return;
-        if (event.target === self || targetDef.master === self) return;
-        const srcDef = event.source >= 0 ? ctx.def(event.source) : undefined;
-        if (!(event.source === self || srcDef?.master === self)) return;
+        if (event.target === self || ctx.masterOf(event.target) === self) return;
+        if (!(event.source === self || ctx.masterOf(event.source) === self)) return;
         st.lastTurn = ctx.st.turnSeq;
         ctx.apply(self, { id: 'set:125:dew', name: '甘霖', kind: 'buff', stats: { SPD_P: 0.06 }, turns: 2 }, self);
         applyAllies(ctx, self, 'set:125:cd', '女武神 4件套', { CD: 0.15 }, 2, true);

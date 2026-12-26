@@ -12,6 +12,8 @@ interface DhpState {
   spiritEnh: number;
   /** Sequence for unique 丹恆•騰荒 shield status ids (stacking shields). */
   shieldSeq: number;
+  /** Technique 141407 地坼 pending: auto-cast Skill for 0 SP at battle start. */
+  tech?: boolean;
 }
 
 const stateOf = (ctx: Ctx, self: number): DhpState => modState<DhpState>(ctx, self, DH_PERM_KIT_ID);
@@ -56,15 +58,18 @@ function dhpShieldTotal(ctx: Ctx, target: number): number {
  */
 function grantTeamShield(ctx: Ctx, self: number, char: CharacterData, amount: number): void {
   const st = stateOf(ctx, self);
-  const cap = 3 * skillShieldAmount(ctx, self, char);
+  const boost = 1 + (ctx.stats(self).SHIELD_BOOST ?? 0);
+  // `dhpShieldTotal` sums already-boosted `s.shield`, while `ctx.addShield` multiplies its argument by `boost`.
+  const effCap = 3 * skillShieldAmount(ctx, self, char) * boost;
+  const effAmount = amount * boost;
   const turns = Math.round(sv(char, 'skill', dhpLv(ctx, self, char, 'skill'), 2));
   for (const a of ctx.alliesOf(self)) {
     if (!ctx.alive(a)) continue;
     const have = dhpShieldTotal(ctx, a);
-    const add = Math.min(amount, cap - have);
-    if (add <= 1e-9) continue;
+    const effAdd = Math.min(effAmount, effCap - have);
+    if (effAdd <= 1e-9) continue;
     st.shieldSeq += 1;
-    ctx.addShield(a, { id: `dhp:shield:${st.shieldSeq}`, name: '亢龍有悔', amount: add, turns, source: self });
+    ctx.addShield(a, { id: `dhp:shield:${st.shieldSeq}`, name: '亢龍有悔', amount: effAdd / boost, turns, source: self });
   }
 }
 
@@ -73,6 +78,8 @@ function clearCompanion(ctx: Ctx, self: number, char: CharacterData): void {
   const st = stateOf(ctx, self);
   const old = st.companion;
   st.companion = -1;
+  const spirit = spiritOf(ctx, self);
+  if (spirit >= 0) ctx.setMaster(spirit, -1);
   if (old >= 0) {
     for (const s of ctx.unit(old).statuses) {
       if (['dhp:companion', 'dhp:a2', 'dhp:e4', 'dhp:e6def', 'dhp:e1'].includes(s.id)) ctx.removeStatus(old, s.id);
@@ -86,10 +93,19 @@ function clearCompanion(ctx: Ctx, self: number, char: CharacterData): void {
 /** Apply 【同袍】 to `target` with all companion-linked effects. */
 function applyCompanion(ctx: Ctx, self: number, char: CharacterData, target: number): void {
   if (!ctx.alive(target)) return;
+  const spirit = spiritOf(ctx, self);
+  const wasInactive = spirit >= 0 && (ctx.masterOf(spirit) === undefined || ctx.masterOf(spirit)! < 0);
   clearCompanion(ctx, self, char);
   const st = stateOf(ctx, self);
   st.companion = target;
-  const hadSpirit = spiritOf(ctx, self) >= 0;
+  if (spirit >= 0) {
+    // 龍靈 belongs to the 【同袍】 ally (recognized by Sunday, 奇想蕉樂園, 英豪, 縱然山河萬程).
+    ctx.setMaster(spirit, target);
+    if (wasInactive) {
+      const spd = ctx.stats(spirit).SPD ?? 165;
+      ctx.unit(spirit).av = spd > 0 ? ctx.rules.cycleAv / spd : Number.POSITIVE_INFINITY;
+    }
+  }
   ctx.apply(target, { id: 'dhp:companion', name: '同袍', kind: 'buff', manualTurns: true, durationLabel: '僅最新目標' }, self);
   // A2 神秀: ATK + 15% of 丹恆•騰荒's ATK (applied as flat ATK from the current ATK).
   ctx.apply(target, { id: 'dhp:a2', name: '神秀', kind: 'buff', stats: { ATK_F: 0.15 * (ctx.stats(self).ATK ?? 0) }, manualTurns: true, durationLabel: '同袍期間' }, self);
@@ -100,9 +116,6 @@ function applyCompanion(ctx: Ctx, self: number, char: CharacterData, target: num
     ctx.apply(target, { id: 'dhp:e6def', name: '草木微塵皆入夢中', kind: 'buff', stats: { DEF_PEN: 0.12 }, manualTurns: true, durationLabel: '同袍期間' }, self);
     for (const t of ctx.enemiesOf(self)) ctx.apply(t, { id: 'dhp:e6', name: '草木微塵皆入夢中', kind: 'debuff', stats: { VULN: 0.2 }, manualTurns: true, durationLabel: '同袍在場' }, self);
   }
-  // Summon the 龍靈 (or bring it back to act): the first 同袍 advances it to act next.
-  const spirit = spiritOf(ctx, self);
-  if (spirit >= 0 && hadSpirit) ctx.advance(spirit, 1);
   // E6: the 同袍 deals 330% ATK of its element to all enemies after the Ultimate — handled in ult.
 }
 
@@ -178,11 +191,11 @@ export function danhengPermansorKit(char: CharacterData): Kit {
   const technique: Ability = {
     id: 'technique',
     kind: 'technique',
-    name: char.skills.technique?.name,
+    name: '地坼',
     use: (ctx, self) => {
-      // Generic pre-battle attack (the data lists the placeholder 攻擊; the technique type is field).
-      const enemies = ctx.enemiesOf(self);
-      if (enemies.length) ctx.attack(self, enemies, atkHit(el, 'technique', 1, 20), 'technique', char.skills.technique?.name);
+      // 141407 地坼: entering battle automatically casts Skill once on the 【同袍】 target without spending SP.
+      stateOf(ctx, self).tech = true;
+      ctx.note('秘技·地坼：進入戰鬥後自動對我方目標施放 1 次不消耗戰技點的戰技');
     },
   };
 
@@ -210,8 +223,18 @@ export function danhengPermansorKit(char: CharacterData): Kit {
     on: (event, ctx, self) => {
       const st = stateOf(ctx, self);
       if (event.type === 'battleStart') {
+        const spirit = spiritOf(ctx, self);
+        if (spirit >= 0 && st.companion < 0) ctx.setMaster(spirit, -1);
         // A4 葳蕤: action advances by 40% at battle start.
         ctx.advance(self, 0.4);
+        if (st.tech) {
+          st.tech = false;
+          const others = ctx.alliesOf(self).filter((a) => a !== self);
+          const pool = others.length ? others : ctx.alliesOf(self);
+          const best = [...pool].sort((a, b) => (ctx.stats(b).ATK ?? 0) - (ctx.stats(a).ATK ?? 0))[0] ?? self;
+          applyCompanion(ctx, self, char, best);
+          grantTeamShield(ctx, self, char, skillShieldAmount(ctx, self, char));
+        }
       } else if (event.type === 'afterAttack' && event.kind !== 'technique' && ctx.alive(self)) {
         // A4: when the 同袍 attacks, restore 6 Energy and advance the 龍靈 by 15%.
         if (event.unit === st.companion && event.unit !== self) {
@@ -273,14 +296,19 @@ export function danhengPermansorSpiritDef(masterIndex: number, level: number, ch
             ctx.touch(master);
             const enemies = ctx.enemiesOf(master);
             if (!enemies.length) return;
-            // Enhanced action: all enemies take params[1] (Ultimate) ATK Physical + companion ATK × params[7] of the companion's element.
-            const compAtk = c >= 0 && ctx.alive(c) ? ctx.stats(c).ATK ?? 0 : 0;
-            const compEl = c >= 0 ? ctx.def(c).element : ctx.def(master).element;
-            // The companion-ATK additional hit is expressed as a multiple of the master's ATK.
-            const extraMul = (sv(char, 'ult', ultLv, 7) * (e2 ? 2 : 1) * compAtk) / Math.max(1e-9, atk);
-            ctx.attack(master, enemies, [atkHit(ctx.def(master).element, 'fua', sv(char, 'ult', ultLv, 1), 0, { name: '龍靈·強化擺尾' }), atkHit(compEl, 'additional', extraMul, 0, { name: '龍靈·同袍屬性附加' })], 'fua', '龍靈·強化擺尾');
+            // Enhanced action: all enemies take params[1] (Ultimate) ATK Physical from Dan Heng + companion ATK × params[7] of the companion's element dealt by the companion.
+            const compAlive = c >= 0 && ctx.alive(c);
+            const compAtk = compAlive ? ctx.stats(c).ATK ?? 0 : 0;
+            const compEl = compAlive ? ctx.def(c).element : ctx.def(master).element;
+            ctx.attack(master, enemies, atkHit(ctx.def(master).element, 'fua', sv(char, 'ult', ultLv, 1), 0, { name: '龍靈·強化擺尾' }), 'fua', '龍靈·強化擺尾');
+            if (compAlive && compAtk > 0) {
+              const compMul = sv(char, 'ult', ultLv, 7) * (e2 ? 2 : 1);
+              for (const foe of enemies) {
+                if (ctx.alive(foe)) ctx.hit(c, foe, { element: compEl, kind: 'additional', scaling: { ATK: compMul }, name: '龍靈·同袍屬性附加' });
+              }
+            }
             // A6 崢嶸: enhanced action also hits the highest-HP enemy for 40% companion ATK of its element.
-            if (compAtk > 0) {
+            if (compAlive && compAtk > 0) {
               const top = [...ctx.enemiesOf(master)].sort((a, b) => (ctx.stats(b).HP ?? 0) - (ctx.stats(a).HP ?? 0))[0];
               if (top !== undefined && ctx.alive(top)) ctx.hit(c, top, { element: compEl, kind: 'additional', baseOverride: compAtk * 0.4, name: '崢嶸' });
             }
@@ -296,12 +324,13 @@ export function danhengPermansorSpiritDef(masterIndex: number, level: number, ch
               }
             }
             if (low >= 0 && ctx.alive(low)) {
-              const cap = 3 * skillShieldAmount(ctx, master, char);
+              const boost = 1 + (ctx.stats(master).SHIELD_BOOST ?? 0);
+              const effCap = 3 * skillShieldAmount(ctx, master, char) * boost;
               const have = dhpShieldTotal(ctx, low);
-              const add = Math.min(atk * 0.05 + 100, cap - have);
-              if (add > 1e-9) {
+              const effAdd = Math.min((atk * 0.05 + 100) * boost, effCap - have);
+              if (effAdd > 1e-9) {
                 st.shieldSeq += 1;
-                ctx.addShield(low, { id: `dhp:shield:${st.shieldSeq}`, name: '崢嶸', amount: add, turns: Math.round(sv(char, 'talent', tl, 2)), source: master });
+                ctx.addShield(low, { id: `dhp:shield:${st.shieldSeq}`, name: '崢嶸', amount: effAdd / boost, turns: Math.round(sv(char, 'talent', tl, 2)), source: master });
               }
             }
           }
