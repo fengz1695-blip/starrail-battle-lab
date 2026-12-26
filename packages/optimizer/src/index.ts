@@ -102,16 +102,38 @@ function evaluate(b: Battle): number {
   return -remaining + Math.max(0, 30000 - st.totalAv) * 1e-3 + setup * 1e-4;
 }
 
-/** Fingerprint of the battle state, used to collapse identical beam states reached via different orderings. */
-function stateFingerprint(b: Battle): string {
-  const st = b.st;
-  const parts: (string | number)[] = [st.wave, st.sp, st.current, st.next, st.totalAv.toFixed(2), st.outcome ?? ''];
-  for (let i = 0; i < b.defs.length; i++) {
-    const u = st.units[i];
-    parts.push(u.hp.toFixed(1), u.energy.toFixed(1), Number.isFinite(u.av) ? u.av.toFixed(1) : 'inf', u.phase, u.toughness.toFixed(1), u.broken ? 1 : 0, u.alive ? 1 : 0);
-    for (const x of u.statuses) parts.push(x.id, x.stacks, x.remaining ?? -1);
+/** Stable, type-preserving serialization for the plain-data battle state. */
+function stableSerialize(value: unknown): string {
+  if (value === null) return 'null';
+  if (value === undefined) return 'undefined';
+  if (typeof value === 'string') return `string:${JSON.stringify(value)}`;
+  if (typeof value === 'boolean') return `boolean:${value ? '1' : '0'}`;
+  if (typeof value === 'number') {
+    if (Number.isNaN(value)) return 'number:NaN';
+    if (value === Number.POSITIVE_INFINITY) return 'number:+Infinity';
+    if (value === Number.NEGATIVE_INFINITY) return 'number:-Infinity';
+    if (Object.is(value, -0)) return 'number:-0';
+    return `number:${value}`;
   }
-  return parts.join('|');
+  if (Array.isArray(value)) return `[${value.map(stableSerialize).join(',')}]`;
+  if (typeof value === 'object') {
+    const record = value as Record<string, unknown>;
+    return `{${Object.keys(record).sort().map((key) => `${JSON.stringify(key)}:${stableSerialize(record[key])}`).join(',')}}`;
+  }
+  // Runtime module state is contractually plain JSON. Keep an explicit fallback so a future
+  // accidental non-JSON value cannot silently collide with a different primitive type.
+  return `${typeof value}:${String(value)}`;
+}
+
+/**
+ * Fingerprint of every mutable value that can affect a future decision or simulation result.
+ * Logs are intentionally excluded because they are observational history, not combat state.
+ * Module state, complete statuses, RNG, queued follow-ups, punchlines, and extra-turn scheduling
+ * are included by serializing the complete BattleState rather than maintaining a fragile field list.
+ */
+export function stateFingerprint(b: Battle): string {
+  const { log: _log, ...state } = b.st;
+  return stableSerialize(state);
 }
 
 function keepBestState(map: Map<string, Node>, node: Node): void {

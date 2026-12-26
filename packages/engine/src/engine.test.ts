@@ -170,6 +170,13 @@ describe('damage formula', () => {
     near(brk.breakdown.dmgBoost, 0);
   });
 
+  it('does not hard-cap vulnerability at +250%', () => {
+    const b = duel({ atk: 1000 }, { hp: 1e9, enemy: { maxToughness: 1e6 } });
+    b.ctx.apply(1, { id: 'high-vulnerability', name: 'high vulnerability', kind: 'debuff', stats: { VULN: 3 } }, 0);
+    const hit = b.ctx.hit(0, 1, { element: 'Fire', kind: 'basic', baseOverride: 100, canCrit: false })[0];
+    near(hit.breakdown.vuln, 3);
+  });
+
   it('lets RES PEN push resistance below zero', () => {
     const b = duel({ atk: 1000, equipment: { RES_PEN: 0.3, Fire_RES_PEN: 0.2 } }, { enemy: { res: { Fire: 0.2 }, maxToughness: 1e6 } });
     const bd = b.ctx.hit(0, 1, { element: 'Fire', kind: 'basic', scaling: { ATK: 1 } })[0].breakdown;
@@ -349,6 +356,36 @@ describe('statuses', () => {
     expect(b.ctx.stacks(0, 's')).toBe(3);
     expect(b.ctx.status(0, 's')?.remaining).toBe(2);
     near(getStats(b, 0).ATK!, 1300);
+  });
+
+  it('advances the action-value wheel when a turn-start DoT defeats the acting unit', () => {
+    const b = createBattle(
+      [
+        unit({ key: 'doomed', side: 'ally', spd: 250, hp: 8000 }, 0),
+        unit({ key: 'next', side: 'ally', spd: 200, hp: 8000 }, 1),
+        unit({ key: 'enemy', side: 'enemy', spd: 150, hp: 1e9, atk: 1, enemy: { maxToughness: 1e6 } }, 2),
+      ],
+      { log: false, techniques: false },
+    );
+    expect(b.st.next).toBe(0);
+    near(b.st.units[0].av, 40);
+    near(b.st.units[1].av, 50);
+    near(b.st.units[2].av, 10000 / 150);
+
+    b.st.units[0].hp = 1;
+    b.ctx.apply(0, {
+      id: 'lethal-dot',
+      name: '致命持续伤害',
+      kind: 'dot',
+      dot: { element: 'Fire', flat: 10 },
+    }, 1);
+
+    expect(advance(b, holdUlt)).toMatchObject({ kind: 'skip', unit: 0 });
+    expect(b.st.units[0].alive).toBe(false);
+    expect(b.st.units[0].av).toBe(Number.POSITIVE_INFINITY);
+    near(b.st.units[1].av, 10);
+    near(b.st.units[2].av, 10000 / 150 - 40);
+    near(b.st.totalAv, 40);
   });
 
   it('skips the turn of a frozen unit while its DoT still ticks', () => {

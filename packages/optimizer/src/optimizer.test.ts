@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { optimizeActions, planDriver, simulatePlan } from './index.ts';
+import { optimizeActions, planDriver, simulatePlan, stateFingerprint } from './index.ts';
 import { advance, autoDriver } from '../../engine/src/index.ts';
 import { createSimulation } from '../../kits/src/index.ts';
 import type { SimConfig } from '../../kits/src/index.ts';
@@ -18,6 +18,37 @@ const relics = (set4: string, set2: string, sphere: StatKey, rope: StatKey, feet
 });
 
 describe('optimizer', () => {
+  it('keeps search states distinct when module runtime state, statuses, or RNG differs', () => {
+    const config: SimConfig = {
+      team: [{ characterId: '1102', technique: false, relics: relics('108', '301', 'Quantum_DMG', 'ATK_P') }],
+      enemies: [{ enemyId: '501211002', level: 85, growth: 1, hpMult: 20, count: 1 }],
+    };
+    const a = createSimulation(config, { log: false });
+    const b = createSimulation(config, { log: false });
+    expect(stateFingerprint(a)).toBe(stateFingerprint(b));
+
+    // Module state is part of UnitState.mods and can distinguish otherwise identical battle bars.
+    b.st.units[0].mods[0] = { mechanicCounter: 1 };
+    expect(stateFingerprint(b)).not.toBe(stateFingerprint(a));
+
+    b.st.units[0].mods[0] = a.st.units[0].mods[0];
+    b.st.rng.s += 1;
+    expect(stateFingerprint(b)).not.toBe(stateFingerprint(a));
+
+    const withStatus = createSimulation(config, { log: false });
+    const statusChanged = createSimulation(config, { log: false });
+    const dot = { id: 'fingerprint-dot', kind: 'dot' as const, turns: 2, dot: { element: 'Fire' as const, flat: 100 } };
+    withStatus.ctx.apply(0, dot, 1);
+    statusChanged.ctx.apply(0, dot, 1);
+    expect(stateFingerprint(withStatus)).toBe(stateFingerprint(statusChanged));
+    statusChanged.ctx.status(0, 'fingerprint-dot')!.dot!.flat = 101;
+    expect(stateFingerprint(withStatus)).not.toBe(stateFingerprint(statusChanged));
+
+    // Battle logs are observational history and should not prevent otherwise identical states merging.
+    statusChanged.ctx.status(0, 'fingerprint-dot')!.dot!.flat = 100;
+    statusChanged.st.log.push({ i: 1, av: 0, cycle: 1, kind: 'info', text: 'log-only difference' });
+    expect(stateFingerprint(withStatus)).toBe(stateFingerprint(statusChanged));
+  });
   it('finds a winning plan that replays to the same result', () => {
     const config: SimConfig = {
       team: [

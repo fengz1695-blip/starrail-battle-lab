@@ -4,7 +4,7 @@ import type { Breakdown } from './types.ts';
  * Zone limits of the damage formula.
  *  - RES_PEN can push a target's resistance below zero, down to -100% (up to ×2 damage), and can
  *    lower it to at most 10% (a target with 100% RES still takes ×0.1 from non-piercing hits).
- *  - Damage-taken increases (vulnerability) cap at +250%.
+ *  - Damage-taken increases (vulnerability) have no hard cap in the current model.
  *  - Damage against a target that is not weakness-broken is ×0.9.
  * These match the values the community optimizer (fribbels/hsr-optimizer) was verified against.
  */

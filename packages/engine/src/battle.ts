@@ -618,8 +618,11 @@ function endTurn(b: Battle, i: number): void {
     }
   }
 
-  if (u.deployed && u.alive) {
-    // Everyone else keeps their distance to act; the actor starts a fresh action bar.
+  if (u.deployed) {
+    // Taking a turn consumes its place on the action-value wheel even if a turn-start effect
+    // (most notably a lethal DoT) defeated the actor before it could choose an action.
+    // Keep AV advancement separate from scheduling the actor's next turn: a defeated unit
+    // advances everyone else's clocks, but must not receive a fresh action bar.
     const elapsed = u.av;
     for (let k = 0; k < st.units.length; k++) {
       if (k !== i && st.units[k].deployed && !isOffField(b, k)) st.units[k].av = Math.max(0, st.units[k].av - elapsed);
@@ -634,18 +637,26 @@ function endTurn(b: Battle, i: number): void {
     }
     st.cycleAvLeft = Math.max(0, st.cycleAvLeft - rem);
     resync(b);
-    const spd = stats(b, i).SPD ?? 0;
-    if (u.extraNext) {
-      u.av = u.scheduledExtraAv ?? 0; // the accumulated advance waits for the natural turn after this extra one
-      u.scheduledExtraAv = undefined;
+    if (u.alive) {
+      const spd = stats(b, i).SPD ?? 0;
+      if (u.extraNext) {
+        u.av = u.scheduledExtraAv ?? 0; // the accumulated advance waits for the natural turn after this extra one
+        u.scheduledExtraAv = undefined;
+      } else {
+        // nextAdvance may be negative (delays applied to the current actor); clamp to one full bar.
+        const advance = Math.min(1, Math.max(-1, u.nextAdvance));
+        u.av = spd > 0 ? (b.rules.cycleAv / spd) * (1 - advance) : Number.POSITIVE_INFINITY;
+        u.nextAdvance = 0;
+      }
+      // Off-field units (Moze's 離場) stay out of the action order until the kit brings them back.
+      if (isOffField(b, i)) u.av = Number.POSITIVE_INFINITY;
     } else {
-      // nextAdvance may be negative (delays applied to the current actor); clamp to one full bar.
-      const advance = Math.min(1, Math.max(-1, u.nextAdvance));
-      u.av = spd > 0 ? (b.rules.cycleAv / spd) * (1 - advance) : Number.POSITIVE_INFINITY;
+      // A defeated unit remains deployed for logs/target history, but never acts again.
+      u.av = Number.POSITIVE_INFINITY;
+      u.extraNext = false;
+      u.scheduledExtraAv = undefined;
       u.nextAdvance = 0;
     }
-    // Off-field units (Moze's 離場) stay out of the action order until the kit brings them back.
-    if (isOffField(b, i)) u.av = Number.POSITIVE_INFINITY;
   }
   st.current = -1;
   st.currentIsExtra = false;
