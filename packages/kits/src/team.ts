@@ -12,6 +12,7 @@ import { evernightAllyAura, evernightMemospriteAura, evernightNightDef } from '.
 import { cyreneDemiurgeDef, cyreneTeamDmgAura } from './cyrene.ts';
 import { ROBIN_SUMMER_MEMO_KINDS, robinSummerettoCountdownDef, robinSummerettoMemoDef } from './robinSummeretto.ts';
 import { yaoguangE1Aura } from './yaoguang.ts';
+import { pearlTeamAura } from './zhenzhu.ts';
 import { hasAnyShield, modState, sv } from './helpers.ts';
 import { buildEnemyUnit, type EnemyBuildOptions } from './enemies.ts';
 import { lightConeModules, lightConeStaticStats, relicModules } from './equipment.ts';
@@ -778,6 +779,8 @@ function teamAuraModules(team: AllyBuildConfig[]): Module[] {
   }
   // --- Yao Guang (1502) E1: all allies' Elation DMG ignores 20% DEF ---
   if (team.some((a) => a.characterId === '1502' && (a.eidolon ?? 0) >= 1)) out.push(yaoguangE1Aura());
+  // --- Pearl (1503): Talent 抵禦值 / low-HP damage reduction, A2 RES, E1 歡愉度 + lethal prevention, E2 MERRYMAKE, E6 RES PEN ---
+  if (ids.has('1503')) out.push(pearlTeamAura());
   // --- Cyrene (1415): talent DMG% for all allies and A3 (+20% DMG while her SPD is ≥ 180) ---
   if (ids.has('1415')) out.push(cyreneTeamDmgAura());
   // --- Evernight (1413) E6: while she is on the field, all allies gain +20% all-type RES PEN ---
