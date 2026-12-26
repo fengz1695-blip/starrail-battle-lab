@@ -34,6 +34,8 @@ export interface Ability {
   keepTurn?: boolean;
   /** When true, resolving this ability on a turn does not count as using a Skill (`skill` / `afterAction` suppressed). */
   notSkill?: boolean;
+  /** When true, casting this technique does not consume a Technique Point. */
+  noTechniquePoint?: boolean;
   use: (ctx: Ctx, self: number, targets: number[]) => void;
 }
 
@@ -56,6 +58,8 @@ export interface Module {
   statsFrom?: (ctx: Ctx, self: number, pool: Readonly<Stats>) => Stats | undefined;
   /** Extra skill-point cap granted while this module's owner is alive (e.g. Sparkle's talent). */
   maxSp?: (ctx: Ctx, self: number) => number;
+  /** Overrides the unit's Max Energy while alive (e.g. Evanescia's 隱藏分 cap under Aha Path Ascension). */
+  maxEnergy?: (ctx: Ctx, self: number) => number;
   /**
    * Application interception: return true to prevent `spec` from being applied to `self`
    * (e.g. "immune to control effects while in Concerto").

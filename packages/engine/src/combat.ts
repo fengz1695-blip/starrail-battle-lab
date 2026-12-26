@@ -29,10 +29,21 @@ function breakdownLog(bd: Breakdown): BreakdownLog {
   };
 }
 
+/** The unit's current Max Energy: `def.maxEnergy`, overridable by a module's `maxEnergy` hook. */
+export function maxEnergyOf(b: Battle, i: number): number {
+  let max = b.defs[i].maxEnergy;
+  const mods = b.mods[i];
+  for (let k = 0; k < mods.length; k++) {
+    const v = mods[k].maxEnergy?.(b.ctx, i);
+    if (v !== undefined) max = v;
+  }
+  return max;
+}
+
 /** Base energy regenerated, scaled by Energy Regen Rate and capped at max energy. Returns what was gained. */
 export function gainEnergy(b: Battle, i: number, base: number, reason = ''): number {
   const u = b.st.units[i];
-  const max = b.defs[i].maxEnergy;
+  const max = maxEnergyOf(b, i);
   if (base <= 0 || max <= 0 || !u.alive) return 0;
   let amount = base;
   const modules = b.mods[i];
@@ -898,7 +909,7 @@ export function createContext(b: Battle): Ctx {
     count: () => b.defs.length,
     restoreEnergy: (i, amount, reason = '') => {
       const u = b.st.units[i];
-      const max = b.defs[i].maxEnergy;
+      const max = maxEnergyOf(b, i);
       if (amount <= 0 || max <= 0 || !u.alive) return;
       const before = u.energy;
       u.energy = Math.min(max, u.energy + amount);

@@ -13,6 +13,7 @@ import { cyreneDemiurgeDef, cyreneTeamDmgAura } from './cyrene.ts';
 import { ROBIN_SUMMER_MEMO_KINDS, robinSummerettoCountdownDef, robinSummerettoMemoDef } from './robinSummeretto.ts';
 import { yaoguangE1Aura } from './yaoguang.ts';
 import { pearlTeamAura } from './zhenzhu.ts';
+import { yinlangFirewallAura } from './yinlang.ts';
 import { hasAnyShield, modState, sv } from './helpers.ts';
 import { buildEnemyUnit, type EnemyBuildOptions } from './enemies.ts';
 import { lightConeModules, lightConeStaticStats, relicModules } from './equipment.ts';
@@ -179,7 +180,7 @@ export function buildAllyUnit(cfg: AllyBuildConfig, index: number): UnitDef {
     // Castorice's 新蕊 cap is not in the generated data (maxSp holds a placeholder 120).
     // Cyrene's 追憶 caps at 27 (24 for the Ultimate, 12 in 往昔的漣漪); the generated maxSp holds 24.
     // 星神★阿哈: 願力 cap 10 (Ultimate at 8); the generated maxSp holds 8.
-    maxEnergy: char.id === '1407' ? NEWBUD_CAP : char.id === '1415' ? 27 : char.id === '1511' ? 10 : char.maxSp,
+    maxEnergy: char.id === '1407' ? NEWBUD_CAP : char.id === '1415' ? 27 : char.id === '1511' ? 10 : char.id === '1506' ? 300 : char.maxSp,
     kit,
     modules,
     technique: cfg.technique ?? true,
@@ -782,6 +783,8 @@ function teamAuraModules(team: AllyBuildConfig[]): Module[] {
   if (team.some((a) => a.characterId === '1502' && (a.eidolon ?? 0) >= 1)) out.push(yaoguangE1Aura());
   // --- Pearl (1503): Talent 抵禦值 / low-HP damage reduction, A2 RES, E1 歡愉度 + lethal prevention, E2 MERRYMAKE, E6 RES PEN ---
   if (ids.has('1503')) out.push(pearlTeamAura());
+  // --- Silver Wolf LV.999 (1506) 999安全卫士: allies with 【防火牆】 are immune to control debuffs ---
+  if (ids.has('1506')) out.push(yinlangFirewallAura());
   // --- Cyrene (1415): talent DMG% for all allies and A3 (+20% DMG while her SPD is ≥ 180) ---
   if (ids.has('1415')) out.push(cyreneTeamDmgAura());
   // --- Evernight (1413) E6: while she is on the field, all allies gain +20% all-type RES PEN ---

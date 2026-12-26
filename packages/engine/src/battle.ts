@@ -1,4 +1,4 @@
-import { changeSp, createContext, gainEnergy, onAttackCompleted, resync, takeToughness, tickBreakControl, tickDot, tickHot } from './combat.ts';
+import { changeSp, createContext, gainEnergy, maxEnergyOf, onAttackCompleted, resync, takeToughness, tickBreakControl, tickDot, tickHot } from './combat.ts';
 import { alive, blocked, cannotAct, emit, foes, isOffField, push, stats, touch, type Battle, type ResolvedOptions } from './internal.ts';
 import type { ActionCommand, Ability, Ctx, Rules, UnitDef } from './kit.ts';
 import { makeRng } from './rng.ts';
@@ -205,8 +205,8 @@ export function tOfBattle(b: Battle): number {
 
 /** True when the unit's ultimate is ready to use (at or above its minimum threshold). */
 export function ultReady(b: Battle, i: number): boolean {
-  if (b.defs[i].side !== 'ally' || !alive(b, i) || (isOffField(b, i) && cannotAct(b, i)) || b.defs[i].maxEnergy <= 0) return false;
-  let need = b.defs[i].maxEnergy;
+  if (b.defs[i].side !== 'ally' || !alive(b, i) || (isOffField(b, i) && cannotAct(b, i)) || maxEnergyOf(b, i) <= 0) return false;
+  let need = maxEnergyOf(b, i);
   const mods = b.mods[i];
   for (let k = 0; k < mods.length; k++) {
     const t = mods[k].ultThreshold?.(b.ctx, i);
@@ -227,7 +227,7 @@ function assertCommand(b: Battle, i: number, cmd: ActionCommand, via: 'turn' | '
   if (via === 'ult') {
     if (ability.kind !== 'ult') throw new Error(`"${cmd.ability}" is not an ultimate`);
     if (!ultReady(b, i)) throw new Error(`${b.defs[i].name} used an ultimate without enough energy`);
-    const cost = ability.energyCost ?? b.defs[i].maxEnergy;
+    const cost = ability.energyCost ?? maxEnergyOf(b, i);
     if (b.st.units[i].energy < cost - 1e-9) throw new Error(`${b.defs[i].name} used "${cmd.ability}" without enough energy (${b.st.units[i].energy.toFixed(1)}/${cost})`);
   } else if (ability.kind !== 'basic' && ability.kind !== 'skill' && !(b.defs[i].summon && ability.kind === 'fua')) {
     throw new Error(`"${cmd.ability}" cannot be used as a turn action`);
@@ -270,7 +270,7 @@ function perform(b: Battle, i: number, ability: Ability, targets: number[], via:
   if (via === 'turn') emit(b, { type: 'beforeAction', unit: i });
   if (ability.kind === 'ult') {
     // The ultimate spends its energy cost before it resolves (default: the whole bar).
-    const cost = ability.energyCost ?? b.defs[i].maxEnergy;
+    const cost = ability.energyCost ?? maxEnergyOf(b, i);
     b.st.units[i].energy = Math.max(0, b.st.units[i].energy - cost);
     touch(b, i);
     emit(b, { type: 'ult', unit: i, targets });
@@ -515,10 +515,12 @@ function startBattle(b: Battle): void {
         push(b, 'info', `秘技點不足，${b.defs[i].name} 的秘技未施放`, { unit: i });
         continue;
       }
-      st.techniquePoints -= 1;
+      if (!ability.noTechniquePoint) {
+        st.techniquePoints -= 1;
+        push(b, 'info', `秘技點 −1（剩餘 ${st.techniquePoints}）`, { unit: i, data: { techniquePoints: st.techniquePoints } });
+      }
       perform(b, i, ability, defaultTargets(b, i, ability), 'technique');
       st.techniquesCast.push(i);
-      push(b, 'info', `秘技點 −1（剩餘 ${st.techniquePoints}）`, { unit: i, data: { techniquePoints: st.techniquePoints } });
     }
   }
   // Action values were set from the initial speeds above, so battle-start effects (e.g. action
