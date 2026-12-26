@@ -65,7 +65,12 @@ export interface Battle {
 }
 
 export function touch(b: Battle, i: number): void {
-  b.st.units[i].version++;
+  const u = b.st.units[i];
+  if (!u) return;
+  u.version++;
+  // Module stats are allowed to inspect other units (alive state, statuses, HP, summons, etc.).
+  // A per-unit version alone leaves those readers stale when a different unit changes.
+  b.st.statsEpoch++;
 }
 
 export function unit(b: Battle, i: number): UnitState {
@@ -144,7 +149,7 @@ export function teamTargets(b: Battle, i: number): number[] {
  */
 export function stats(b: Battle, i: number): Stats {
   const u = b.st.units[i];
-  if (u.cache && u.cache.version === u.version) return u.cache.stats;
+  if (u.cache && u.cache.version === u.version && u.cache.epoch === b.st.statsEpoch) return u.cache.stats;
   const def = b.defs[i];
   const acc: Stats = {};
   addStats(acc, def.trace);
@@ -169,8 +174,11 @@ export function stats(b: Battle, i: number): Stats {
   if (maxHp !== u.maxHp) {
     u.hp = u.alive ? Math.max(1, u.hp + (maxHp - u.maxHp)) : 0;
     u.maxHp = maxHp;
+    // Reconciliation changes HP, which may itself be read by another unit's conditional aura.
+    // Invalidate every other cached panel before publishing this cache entry.
+    b.st.statsEpoch++;
   }
-  u.cache = { version: u.version, stats: out };
+  u.cache = { version: u.version, epoch: b.st.statsEpoch, stats: out };
   return out;
 }
 

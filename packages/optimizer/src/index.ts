@@ -127,13 +127,18 @@ function stableSerialize(value: unknown): string {
 
 /**
  * Fingerprint of every mutable value that can affect a future decision or simulation result.
- * Logs are intentionally excluded because they are observational history, not combat state.
- * Module state, complete statuses, RNG, queued follow-ups, punchlines, and extra-turn scheduling
- * are included by serializing the complete BattleState rather than maintaining a fragile field list.
+ * Logs and cache bookkeeping are excluded: they do not affect combat decisions, and their values
+ * can differ solely because two equivalent branches requested stats in a different order. Module
+ * state, complete statuses, RNG, queued follow-ups, punchlines, and extra-turn scheduling remain
+ * included by serializing the complete semantic BattleState rather than maintaining a fragile list.
  */
 export function stateFingerprint(b: Battle): string {
-  const { log: _log, ...state } = b.st;
-  return stableSerialize(state);
+  const { log: _log, statsEpoch: _statsEpoch, ...state } = b.st;
+  const semanticState = {
+    ...state,
+    units: state.units.map(({ version: _version, cache: _cache, ...unit }) => unit),
+  };
+  return stableSerialize(semanticState);
 }
 
 function keepBestState(map: Map<string, Node>, node: Node): void {

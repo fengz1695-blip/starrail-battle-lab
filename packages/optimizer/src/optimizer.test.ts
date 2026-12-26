@@ -35,6 +35,13 @@ describe('optimizer', () => {
     b.st.rng.s += 1;
     expect(stateFingerprint(b)).not.toBe(stateFingerprint(a));
 
+    // Cache generation / query history is not a combat mechanic and must not block equivalent states merging.
+    b.st.rng.s = a.st.rng.s;
+    b.st.statsEpoch += 10;
+    b.st.units[0].version += 4;
+    b.st.units[0].cache = undefined;
+    expect(stateFingerprint(b)).toBe(stateFingerprint(a));
+
     const withStatus = createSimulation(config, { log: false });
     const statusChanged = createSimulation(config, { log: false });
     const dot = { id: 'fingerprint-dot', kind: 'dot' as const, turns: 2, dot: { element: 'Fire' as const, flat: 100 } };

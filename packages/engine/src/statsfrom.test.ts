@@ -29,3 +29,42 @@ describe('Module.statsFrom', () => {
     expect(getStats(b, 0).CD).toBeCloseTo(2.0, 9);
   });
 });
+
+
+describe('cross-unit stat cache invalidation', () => {
+  it('invalidates cached stats of other units when a dependency unit is touched', () => {
+    const aura: Module = {
+      id: 'cross-unit-aura',
+      stats: (ctx, self) => (self === 0 && ctx.unit(1).hp < 4000 ? { ATK_P: 0.5 } : undefined),
+    };
+    const other: UnitDef = { ...ally, key: 'b', name: 'b', order: 1, modules: [] };
+    const b = createBattle([{ ...ally, modules: [aura] }, other], { log: false, techniques: false });
+
+    // Prime the second unit's panel so its HP cache/state is initialized before another unit reads it.
+    getStats(b, 1);
+    expect(getStats(b, 0).ATK_P ?? 0).toBe(0);
+    // Simulate a state change on the other unit that affects the first unit's conditional aura.
+    b.ctx.unit(1).hp = 3000;
+    b.ctx.touch(1);
+    expect(getStats(b, 0).ATK_P).toBeCloseTo(0.5, 9);
+  });
+});
+
+
+describe('cross-unit stat cache invalidation during max-HP reconciliation', () => {
+  it('recomputes opening action speed after a peer gains max HP', () => {
+    const hpAura: Module = {
+      id: 'conditional-hp-aura',
+      stats: (ctx, self) => self === 0 && ctx.unit(1).hp > 8000 ? { SPD_P: 0.25 } : undefined,
+    };
+    const hpBonus: Module = { id: 'hp-bonus', stats: (_ctx, self) => self === 1 ? { HP_P: 0.5 } : undefined };
+    const other: UnitDef = { ...ally, key: 'b-hp', name: 'b-hp', order: 1, modules: [hpBonus] };
+    const b = createBattle([{ ...ally, modules: [hpAura] }, other], { log: false, techniques: false });
+
+    // Unit 0 is evaluated before unit 1 gains its HP bonus. The startup stabilization pass must
+    // invalidate unit 0's stale panel and use its final speed when initializing its action bar.
+    expect(b.st.units[1].hp).toBeGreaterThan(8000);
+    expect(getStats(b, 0).SPD).toBeCloseTo(b.st.units[0].spd, 9);
+    expect(b.st.units[0].spd).toBeGreaterThan(100);
+  });
+});

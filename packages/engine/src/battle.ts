@@ -144,6 +144,7 @@ function createState(defs: UnitDef[], seed: number, firstCycleAv: number): Battl
     cycleAvLeft: firstCycleAv,
     steps: 0,
     turnSeq: 0,
+    statsEpoch: 0,
     rng: makeRng(seed),
     phase: 'window',
     next: -1,
@@ -461,19 +462,41 @@ function chooseNext(b: Battle): void {
 function startBattle(b: Battle): void {
   const st = b.st;
   st.sp = b.options.startSp;
+  // Seed every deployed unit with its base HP before evaluating any conditional module stats.
+  // Cross-unit auras may inspect teammates' HP / HP ratio; initializing and calculating units in
+  // one pass made early units observe later allies at 0 HP and cache the wrong opening panel.
+  for (let i = 0; i < b.defs.length; i++) {
+    const def = b.defs[i];
+    const u = st.units[i];
+    if (!u.deployed) continue;
+    u.maxHp = def.base.HP;
+    u.hp = def.base.HP;
+  }
+  // Deploy the opening enemy wave before final panel calculation. Enemy presence / HP can itself
+  // affect team auras, so the ally cache must be stabilized against the actual opening battlefield.
+  spawnWaveEnemies(b, 0, false);
+  // A stat module may change its owner's Max HP, which in turn affects another unit's conditional
+  // stats. Repeat until a complete pass no longer changes the global cache epoch (bounded).
+  for (let pass = 0; pass <= b.defs.length; pass++) {
+    const epoch = st.statsEpoch;
+    for (let i = 0; i < b.defs.length; i++) {
+      if (st.units[i].deployed) stats(b, i);
+    }
+    if (st.statsEpoch === epoch) break;
+  }
+  // With all HP-dependent modules reconciled, initialize action bars from the stable panels.
   for (let i = 0; i < b.defs.length; i++) {
     const def = b.defs[i];
     const u = st.units[i];
     if (!u.deployed) continue;
     const s = stats(b, i);
     u.maxHp = s.HP ?? 0;
-    u.hp = u.maxHp;
+    u.hp = Math.min(u.maxHp, u.hp);
     u.spd = s.SPD ?? 0;
     u.av = u.spd > 0 ? b.rules.cycleAv / u.spd : Number.POSITIVE_INFINITY;
     u.energy = def.maxEnergy * b.options.startEnergyRatio;
     u.toughness = def.enemy?.maxToughness ?? 0;
   }
-  spawnWaveEnemies(b, 0, false);
   // Techniques resolve before anything counted as "the battle".
   // Techniques resolve before anything counted as "the battle". Rules (from the game's technique text):
   //  - every technique costs one technique point (max 5 by default);

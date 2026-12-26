@@ -20,6 +20,7 @@ import { buildEnemyUnit, type EnemyBuildOptions } from './enemies.ts';
 import { lightConeModules, lightConeStaticStats, relicModules } from './equipment.ts';
 import { ahaCountdownDef, ELATION_TRACE_BONUS, getAhaAscension } from './elation.ts';
 import { decimationSkillCd } from './himekoNova.ts';
+import { applyScenarioEnvironment, type ScenarioEffectEntry } from './scenarioEffects.ts';
 import { KIT_BUILDERS, SUPPORTED_CHARACTER_IDS } from './registry.ts';
 
 export interface AllyBuildConfig {
@@ -57,6 +58,8 @@ export interface ScenarioConfig {
   enemyAtkMult?: number;
   enemyDmgBoost?: number;
   enemyDmgReduction?: number;
+  /** Selected endgame season effects; only explicitly scripted entries are applied. */
+  effects?: ScenarioEffectEntry[];
 }
 
 export interface SimConfig {
@@ -957,6 +960,9 @@ export function buildTeamDefs(config: SimConfig): UnitDef[] {
       defs.push(def);
     }
   }
+  // Environment rules are attached after all summons/enemies exist so team-wide effects can
+  // consistently include eligible characters and memosprites, and enemy-side modifiers.
+  applyScenarioEnvironment(defs, scenario.effects);
   return defs;
 }
 

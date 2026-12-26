@@ -50,8 +50,8 @@ export interface UnitState {
   mods: unknown[];
   /** Bumped whenever something may have changed this unit's stats. */
   version: number;
-  /** Cached computed stats, valid while `version` matches. */
-  cache: { version: number; stats: import('./types.ts').Stats } | undefined;
+  /** Cached computed stats, valid while both the unit version and battle-wide epoch match. */
+  cache: { version: number; epoch: number; stats: import('./types.ts').Stats } | undefined;
   /** The unit's next turn is an extra turn (acts immediately after the current one, or at `scheduledExtraAv`). */
   extraNext: boolean;
   /** Optional action-value distance for a scheduled extra turn (e.g. Khaslana's 8 extra turns); defaults to 0. */
@@ -84,6 +84,11 @@ export interface BattleState {
   steps: number;
   /** Number of turns taken by anyone; identifies "the turn in which a status was applied". */
   turnSeq: number;
+  /**
+   * Global stat-cache epoch. Any unit state change that may affect another unit's conditional
+   * stats invalidates every cached panel, including cross-unit auras and statsFrom conversions.
+   */
+  statsEpoch: number;
   /** Seeded generator state for crit rolls. */
   rng: { s: number };
   phase: Phase;

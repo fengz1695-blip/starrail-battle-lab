@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { advance, autoDriver, type Battle, type Driver, type StatKey } from '../../../packages/engine/src/index.ts';
 import {
   CHARACTERS, CAVERN_SLOTS, ENEMIES, LIGHT_CONES, MAIN_STATS_5, MODES, RELIC_SETS,
@@ -7,10 +7,10 @@ import {
   type EnemyData, type RelicLoadout, type RelicPiece, type RelicSlot, type ScenarioMode,
 } from '../../../packages/data/src/index.ts';
 import {
-  SUPPORTED_CHARACTER_IDS, createSimulation, effectiveSkillLevel, effectiveTechniqueType, isTrailblazeFellowship, previewAllyStats, previewStatSources, speedBreakpoints, turnTimes, SPEED_EFFECTS, relicThresholdChecks,
+  SUPPORTED_CHARACTER_IDS, createSimulation, effectiveSkillLevel, effectiveTechniqueType, getScenarioEffectSupport, isTrailblazeFellowship, previewAllyStats, previewStatSources, speedBreakpoints, turnTimes, SPEED_EFFECTS, relicThresholdChecks,
   type AllyBuildConfig, type SimConfig,
 } from '../../../packages/kits/src/index.ts';
-import { optimizeActions, planDriver, type OptimizeResult } from '../../../packages/optimizer/src/index.ts';
+import { planDriver, type OptimizeResult } from '../../../packages/optimizer/src/index.ts';
 
 // ---------------------------------------------------------------------------------------------
 // small helpers
@@ -1528,8 +1528,11 @@ export function App() {
   const [detailUnit, setDetailUnit] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const optimizerWorkerRef = useRef<Worker | null>(null);
+  const optimizeRequestIdRef = useRef(0);
 
   useEffect(() => { try { localStorage.setItem(TEAM_KEY, JSON.stringify(team)); } catch { /* ignore quota */ } }, [team]);
+  useEffect(() => () => { optimizerWorkerRef.current?.terminate(); optimizerWorkerRef.current = null; }, []);
   useEffect(() => { window.scrollTo({ top: 0, behavior: 'auto' }); }, [view]);
   useEffect(() => {
     if (!toast) return;
@@ -1691,7 +1694,11 @@ export function App() {
         ...(e.hardGroup !== undefined ? { hardGroup: e.hardGroup } : {}),
         ...(e.eliteGroup !== undefined ? { eliteGroup: e.eliteGroup } : {}),
       })),
-      scenario: { mode: scMode, allyDmgBoost, allyDmgReduction, enemyHpMult, enemyDmgBoost },
+      scenario: {
+        mode: scMode, allyDmgBoost, allyDmgReduction, enemyHpMult, enemyDmgBoost,
+        // Only activate season effects after an actual scenario node has been loaded.
+        effects: scenarioNote && scSeason ? scSeason.effects : [],
+      },
     };
   }
 
@@ -1719,27 +1726,65 @@ export function App() {
 
   function handleOptimize() {
     setError(null);
-    setBusy(true);
-    window.setTimeout(() => {
-      try {
-        const cfg = buildConfig();
-        const res = optimizeActions(cfg, { beamWidth, maxDepth, options: { ...battleOptions(), log: false } });
-        const b = createSimulation(cfg, { ...battleOptions(), log: true });
-        const fs = runFrames(b, planDriver(res.plan));
-        const s = summarize(b);
-        setPlan(res);
-        setFrames(fs);
-        setFrameIdx(0);
-        setSummary({ ...s, outcome: `${s.outcome}（最優方案）` });
-        setResultMode('optimal');
-        setDetailUnit(null);
-        setView('battle');
-      } catch (e) {
-        setError(e instanceof Error ? e.message : String(e));
-      } finally {
+    optimizerWorkerRef.current?.terminate();
+    try {
+      const cfg = buildConfig();
+      const simOptions = battleOptions();
+      const requestId = ++optimizeRequestIdRef.current;
+      const worker = new Worker(new URL('./optimizer.worker.ts', import.meta.url), { type: 'module' });
+      optimizerWorkerRef.current = worker;
+      setBusy(true);
+
+      worker.onmessage = (event: MessageEvent<{ requestId: number; result?: OptimizeResult; error?: string }>) => {
+        if (event.data.requestId !== optimizeRequestIdRef.current) return;
+        worker.terminate();
+        if (optimizerWorkerRef.current === worker) optimizerWorkerRef.current = null;
         setBusy(false);
-      }
-    }, 20);
+        if (event.data.error || !event.data.result) {
+          setError(event.data.error ?? '尋優工作執行失敗');
+          return;
+        }
+        try {
+          const res = event.data.result;
+          const b = createSimulation(cfg, { ...simOptions, log: true });
+          const fs = runFrames(b, planDriver(res.plan));
+          const s = summarize(b);
+          setPlan(res);
+          setFrames(fs);
+          setFrameIdx(0);
+          setSummary({ ...s, outcome: `${s.outcome}（最優方案）` });
+          setResultMode('optimal');
+          setDetailUnit(null);
+          setView('battle');
+        } catch (e) {
+          setError(e instanceof Error ? e.message : String(e));
+        }
+      };
+      worker.onerror = (event) => {
+        worker.terminate();
+        if (optimizerWorkerRef.current === worker) optimizerWorkerRef.current = null;
+        setBusy(false);
+        setError(event.message || '尋優 Worker 發生錯誤');
+      };
+      worker.postMessage({
+        requestId,
+        config: cfg,
+        options: { beamWidth, maxDepth, options: { ...simOptions, log: false } },
+      });
+    } catch (e) {
+      optimizerWorkerRef.current?.terminate();
+      optimizerWorkerRef.current = null;
+      setBusy(false);
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  function handleCancelOptimize() {
+    optimizerWorkerRef.current?.terminate();
+    optimizerWorkerRef.current = null;
+    optimizeRequestIdRef.current++;
+    setBusy(false);
+    setToast('已取消尋優計算');
   }
 
   if (view === 'battle' && frames) {
@@ -1885,8 +1930,11 @@ export function App() {
               {scenarioNote && <div className="loaded-note">✓ 已載入：{scenarioNote}</div>}
               {scSeason && scSeason.effects.length > 0 && (
                 <details className="note fold-box">
-                  <summary>本期環境／buff 效果（{scSeason.effects.length} 項；文字說明，機制未建模）</summary>
-                  {scSeason.effects.map((ef, k) => <div key={k}><b>{ef.name}</b>：{ef.desc}</div>)}
+                  <summary>本期環境／buff 效果（{scSeason.effects.length} 項；依項目顯示建模狀態）</summary>
+                  {scSeason.effects.map((ef, k) => {
+                    const support = getScenarioEffectSupport(ef);
+                    return <div key={k} className="scenario-effect-row"><b>{ef.name}</b> <span className={`scenario-effect-status status-${support.status}`}>{support.label}</span>：{ef.desc}<small>{support.note}</small></div>;
+                  })}
                 </details>
               )}
               {scGroup?.invasion && <div className="note info-box">節點污染：{scGroup.invasion.name} Lv.{scGroup.invasion.level}（比例 {Math.round(scGroup.invasion.ratio * 100)}%，共 {scGroup.invasion.totalCount} 隻）— 機制未建模，HP 以場景表為準。</div>}
@@ -1960,6 +2008,7 @@ export function App() {
                 <span>✦</span><div><b>{busy ? '尋優計算中…' : '計算最優行動方案'}</b><small>Beam search 最佳操作與回放</small></div>
               </button>
             </div>
+            {busy && <button className="hsr-btn small" onClick={handleCancelOptimize}>取消尋優計算</button>}
             {error && <div className="err">錯誤：{error}</div>}
             <details className="fold-box settings-fold">
               <summary>進階模擬參數</summary>

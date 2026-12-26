@@ -231,6 +231,12 @@ label { color: var(--muted); font-size: 12px; display: inline-flex; align-items:
 .scenario-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 7px; }
 .scenario-controls select { max-width: 280px; }
 .loaded-note { color: var(--good); font-size: 12px; margin: 4px 0; }
+.scenario-effect-row { margin: 5px 0; line-height: 1.55; }
+.scenario-effect-row small { display: block; margin: 2px 0 4px; color: var(--muted); font-size: 11px; }
+.scenario-effect-status { display: inline-block; margin: 0 4px; padding: 1px 5px; border: 1px solid currentColor; border-radius: 5px; font-size: 10px; white-space: nowrap; }
+.scenario-effect-status.status-full { color: var(--good); }
+.scenario-effect-status.status-partial { color: var(--gold); }
+.scenario-effect-status.status-none { color: var(--muted); }
 .enemy-editor-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 4px 0 7px; }
 .enemy-editor-head h3 { margin: 0; }
 .enemy-list { display: flex; flex-direction: column; gap: 7px; max-height: 290px; overflow-y: auto; padding-right: 3px; }
