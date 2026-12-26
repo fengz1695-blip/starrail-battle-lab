@@ -355,6 +355,16 @@ function garmentSpd(ctx: Ctx, master: number, memo: number): number {
   return gs.baseSpd + stateOf(ctx, master).stacks * MEMO_TALENT_SPD[memoTalentLv(ctx, master, memo) - 1];
 }
 
+/** Fill 衣匠's 淚水鍛造的匠軀 stacks to their cap at once (Cyrene's 獻予「浪漫」之詩). */
+export function aglaeaRaiseStacks(ctx: Ctx, master: number, char: CharacterData): void {
+  if (!ctx.alive(master)) return;
+  const st = stateOf(ctx, master);
+  st.stacks = stackCap(ctx, master);
+  ctx.touch(master);
+  refreshSupreme(ctx, master, char);
+  syncA2(ctx, master);
+}
+
 // ---------------------------------------------------------------------------------------------
 // 衣匠's inherited stats
 // ---------------------------------------------------------------------------------------------

@@ -68,7 +68,7 @@ function formIdsOf(id: string): string[] {
   return SAME_CHARACTER_FORMS.find((group) => group.includes(id)) ?? [id];
 }
 /** Characters whose kit owns a summon / memosprite in battle (countdown timers excluded), for the summon checks of sets 318 / 323. */
-const SUMMON_OWNER_IDS = new Set(['1204', '1112', '1222', '1414', '1402', '1407', '1409', '1413', '8007', '8008']);
+const SUMMON_OWNER_IDS = new Set(['1204', '1112', '1222', '1414', '1402', '1407', '1409', '1413', '1415', '8007', '8008']);
 
 // ---------------------------------------------------------------------------------------------
 // configuration drafts
@@ -177,6 +177,7 @@ const STANDARD_BUILD: Record<string, { set4: string; set2: string; mains: Partia
   '1407': { set4: '124', set2: '319', mains: { body: 'CD', feet: 'SPD', sphere: 'HP_P', rope: 'HP_P' }, lightCone: '23042' },
   '1409': { set4: '125', set2: '320', mains: { body: 'HP_P', feet: 'SPD', sphere: 'HP_P', rope: 'HP_P' }, lightCone: '23052' },
   '1413': { set4: '127', set2: '323', mains: { body: 'CD', feet: 'HP_P', sphere: 'Ice_DMG', rope: 'HP_P' }, lightCone: '23049' },
+  '1415': { set4: '130', set2: '323', mains: { body: 'HP_P', feet: 'SPD', sphere: 'HP_P', rope: 'ERR' }, lightCone: '23063' },
   '1014': { set4: '122', set2: '301', mains: { body: 'CD', feet: 'SPD', sphere: 'Wind_DMG', rope: 'ERR' } },
   '1015': { set4: '115', set2: '326', mains: { body: 'CD', feet: 'SPD', sphere: 'Quantum_DMG', rope: 'ATK_P' } },
   '1220': { set4: '120', set2: '306', mains: { body: 'CR', feet: 'SPD', sphere: 'Wind_DMG', rope: 'ATK_P' }, lightCone: '23031' },

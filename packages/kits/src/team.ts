@@ -9,6 +9,7 @@ import { aglaeaCountdownDef, aglaeaGarmentDef } from './aglaea.ts';
 import { NEWBUD_CAP, castoriceNetherwingDef } from './castorice.ts';
 import { hyacineIcaDef } from './hyacine.ts';
 import { evernightAllyAura, evernightMemospriteAura, evernightNightDef } from './evernight.ts';
+import { cyreneDemiurgeDef, cyreneTeamDmgAura } from './cyrene.ts';
 import { hasAnyShield, modState, sv } from './helpers.ts';
 import { buildEnemyUnit, type EnemyBuildOptions } from './enemies.ts';
 import { lightConeModules, lightConeStaticStats, relicModules } from './equipment.ts';
@@ -172,7 +173,8 @@ export function buildAllyUnit(cfg: AllyBuildConfig, index: number): UnitDef {
     },
     equipment,
     // Castorice's 新蕊 cap is not in the generated data (maxSp holds a placeholder 120).
-    maxEnergy: char.id === '1407' ? NEWBUD_CAP : char.maxSp,
+    // Cyrene's 追憶 caps at 27 (24 for the Ultimate, 12 in 往昔的漣漪); the generated maxSp holds 24.
+    maxEnergy: char.id === '1407' ? NEWBUD_CAP : char.id === '1415' ? 27 : char.maxSp,
     kit,
     modules,
     technique: cfg.technique ?? true,
@@ -771,6 +773,8 @@ function teamAuraModules(team: AllyBuildConfig[]): Module[] {
       },
     });
   }
+  // --- Cyrene (1415): talent DMG% for all allies and A3 (+20% DMG while her SPD is ≥ 180) ---
+  if (ids.has('1415')) out.push(cyreneTeamDmgAura());
   // --- Evernight (1413) E6: while she is on the field, all allies gain +20% all-type RES PEN ---
   if (team.some((a) => a.characterId === '1413' && (a.eidolon ?? 0) >= 6)) out.push(evernightAllyAura());
   // --- Luocha (1203) E1: while the 結界 field is active, all allies gain +20% ATK ---
@@ -872,6 +876,10 @@ export function buildTeamDefs(config: SimConfig): UnitDef[] {
     // Evernight: the memosprite 「長夜」 is summoned at battle start by her talent.
     if (cfg.characterId === '1413') {
       defs.push(evernightNightDef(i, 80, getCharacter('1413')!));
+    }
+    // Cyrene: the memosprite 德謬歌 is summoned by her Ultimate.
+    if (cfg.characterId === '1415') {
+      defs.push(cyreneDemiurgeDef(i, 80, getCharacter('1415')!));
     }
   }
   const sundayE6Aura = auras.find((m) => m.id === 'aura:1313e6');

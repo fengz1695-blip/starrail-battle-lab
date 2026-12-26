@@ -474,8 +474,20 @@ export function hyacineKit(char: CharacterData): Kit {
         case 'heal': {
           const src = event.source;
           if ((src !== self && src !== icaOf(ctx, self)) || event.amount <= 0) break;
-          // The base of 烏雲烏雲快走開！ is every heal of 風堇 and 小伊卡.
-          st.pool += event.amount;
+          // The base of 烏雲烏雲快走開！ is every heal of 風堇 and 小伊卡. While she holds 【獻予「天空」之詩】
+          // (from Cyrene's 德謬歌), the share counted toward 小伊卡's skill rises by 36–100.8% of this heal.
+          let counted = event.amount;
+          if (ctx.status(self, 'cyrene:skyPoem')) {
+            let l = 6;
+            for (let k = 0; k < ctx.count(); k++) {
+              const dk = ctx.def(k);
+              if (dk.kit.id !== 'char:1415' || !ctx.alive(k)) continue;
+              l = Math.min(10, (dk.skillLevels?.skill ?? 6) + ((dk.eidolon ?? 0) >= 3 ? 1 : 0));
+              break;
+            }
+            counted += event.amount * (0.36 + 0.072 * (l - 1));
+          }
+          st.pool += counted;
           // 天賦 療癒世間的晨曦: each heal adds a DMG stack on 小伊卡 (max 3, 2 turns).
           const ica = icaOnField(ctx, self);
           if (ica >= 0) {
