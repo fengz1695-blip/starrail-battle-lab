@@ -358,6 +358,13 @@ function mimiStats(ctx: Ctx, self: number, char: CharacterData): Stats | undefin
   const out: Stats = {};
   addStats(out, md.trace);
   addStats(out, md.equipment);
+  // Also inherit unconditional Light Cone passive stats (`lc:<id>:stats`) on the memomaster's panel.
+  for (const m of md.modules ?? []) {
+    if (m.id.startsWith('lc:') && m.id.endsWith(':stats')) {
+      const lcSt = m.stats?.(ctx, master);
+      if (lcSt) addStats(out, lcSt);
+    }
+  }
   // SPD and HP are set by the talent rather than inherited.
   delete out.SPD_P;
   delete out.SPD_F;

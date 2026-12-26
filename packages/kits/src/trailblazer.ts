@@ -4,13 +4,24 @@ import { adjacentFoes, atkHit, eid, modState, randomFoe, skLevel, sv, type Skill
 import { dealSuperBreak } from './elation.ts';
 
 interface TrailblazerDestructionState {
-  /** 牽制盜壘: ATK% stacks gained by breaking a Weakness (max 2), or by defeating an enemy at E6. */
+  /** 牽制盜壘: ATK% + A4 DEF% stacks gained by breaking a Weakness (max 2), or by defeating an enemy at E6. */
   stacks: number;
   /** E1: the ultimate already restored 10 Energy from defeating an enemy this attack. */
   e1Used: boolean;
   /** True while an Ultimate is resolving (E1 / E6 checks). */
   inUlt: boolean;
+  /** True while the Blast Ultimate 全勝•安息全壘打 hits its designated target (A6 +25% DMG). */
+  inUltBlast?: boolean;
 }
+
+/** A6 鬥志 (8001103): Skill / Blast Ultimate deal +25% DMG to the designated target only. */
+const DESTRUCTION_A6_DMG = 0.25;
+
+/** Raw 800308 穿徹堅冰的烈芒 (Preservation Enhanced Basic, Lv 1–10): [main % ATK, adjacent % ATK]. */
+const PRES_ENHANCED_BASIC_800308: number[][] = [
+  [0.9, 0.36], [0.99, 0.396], [1.08, 0.432], [1.17, 0.468], [1.26, 0.504],
+  [1.35, 0.54], [1.4625, 0.585], [1.575, 0.63], [1.6875, 0.675], [1.8, 0.72],
+];
 
 /**
  * Trailblazer • Destruction (8001/8002), Physical. The data lists no Energy / SP / Toughness
@@ -36,7 +47,8 @@ export function trailblazerDestructionKit(char: CharacterData): Kit {
     const max = Math.round(sv(char, 'talent', l, 1));
     if (st.stacks >= max) return;
     st.stacks += 1;
-    ctx.apply(self, { id: 'tb:destruction:talent', name: '牽制盜壘', kind: 'buff', stats: { ATK_P: sv(char, 'talent', l, 0) }, maxStacks: max, manualTurns: true, durationLabel: '擊破疊層' }, self);
+    // A4 堅韌: each Talent stack also increases DEF by 10%.
+    ctx.apply(self, { id: 'tb:destruction:talent', name: '牽制盜壘', kind: 'buff', stats: { ATK_P: sv(char, 'talent', l, 0), DEF_P: 0.1 }, maxStacks: max, manualTurns: true, durationLabel: '擊破疊層' }, self);
     const inst = ctx.status(self, 'tb:destruction:talent');
     if (inst) inst.stacks = st.stacks;
     ctx.touch(self);
@@ -108,7 +120,10 @@ export function trailblazerDestructionKit(char: CharacterData): Kit {
       const st = stateOf(ctx, self);
       st.e1Used = false;
       st.inUlt = true;
+      st.inUltBlast = true;
       ctx.attack(self, t, atkHit(el, 'ult', sv(char, 'ult', l, 1), 20), 'ult', `${char.skills.ult?.name}·全勝`);
+      // A6 only covers the designated target, not the adjacent ones.
+      st.inUltBlast = false;
       const adjacent = adjacentFoes(ctx, self, t).filter((a) => ctx.alive(a));
       if (adjacent.length) {
         for (const a of adjacent) {
@@ -122,10 +137,11 @@ export function trailblazerDestructionKit(char: CharacterData): Kit {
   const technique: Ability = {
     id: 'technique',
     kind: 'technique',
-    name: char.skills.technique?.name,
+    name: '不死三振',
     use: (ctx, self) => {
-      const enemies = ctx.enemiesOf(self);
-      if (enemies.length) ctx.attack(self, enemies, atkHit(el, 'technique', 1, 20), 'technique', char.skills.technique?.name);
+      // 800107 不死三振: out-of-combat heal 15% Max HP to all allies (no in-battle attack).
+      for (const a of ctx.alliesOf(self)) if (ctx.alive(a)) ctx.heal(self, a, { HP: 0.15 });
+      ctx.note('秘技·不死三振：為我方全體回復 15% 生命上限');
     },
   };
 
@@ -154,7 +170,10 @@ export function trailblazerDestructionKit(char: CharacterData): Kit {
       }
       return { ability: 'basic', targets: [enemies[0]] };
     },
-    modifyHit: (ctx, self, mods, target) => {
+    modifyHit: (ctx, self, mods, target, hit) => {
+      // A6 鬥志: Skill and the Blast Ultimate's designated-target hit deal +25% DMG.
+      const st = stateOf(ctx, self);
+      if (ctx.isEnemy(target) && (hit.kind === 'skill' || st.inUltBlast)) mods.dmgBoost += DESTRUCTION_A6_DMG;
       // E4 凝眸毀滅的瞬間: CRIT Rate +25% against Weakness-Broken enemies.
       if (eid(ctx, self) >= 4 && ctx.isEnemy(target) && ctx.unit(target).broken) mods.critRate += 0.25;
     },
@@ -163,6 +182,8 @@ export function trailblazerDestructionKit(char: CharacterData): Kit {
       if (event.type === 'battleStart') {
         ctx.removeStatus(self, 'tb:destruction:talent');
         st.stacks = 0;
+        // A2 蓄勢: restore 15 Energy at battle start.
+        ctx.restoreEnergy(self, 15, '行跡·蓄勢');
       } else if (event.type === 'break' && event.source === self) {
         // Talent 牽制盜壘: breaking an enemy's Weakness grants +1 stack (max 2).
         addTalentStack(ctx, self);
@@ -192,6 +213,8 @@ interface TrailblazerPreservationState {
   stacks: number;
   /** Ultimate used: the next Basic is enhanced without consuming 灼熱意志. */
   ultEnhanced: boolean;
+  /** Technique 守護者召令 pending: battle-start 30% DEF + 384 self shield for 1 turn. */
+  tech?: boolean;
 }
 
 /**
@@ -251,14 +274,17 @@ export function trailblazerPreservationKit(char: CharacterData): Kit {
       const free = st.ultEnhanced;
       st.ultEnhanced = false;
       if (st.stacks >= 4 || free) {
-        // Enhanced Basic ATK: Blast (main target + neighbours); consumes 4 stacks unless granted by the Ultimate.
+        // 800308 Enhanced Basic ATK: Blast (main 90%–180% ATK, adjacent 36%–72% ATK); consumes 4 stacks unless granted by Ultimate.
         if (!free) addStack(ctx, self, -4);
-        ctx.attack(self, t, atkHit(el, 'basic', mult, 10, { name: '強化普攻' }), 'basic', '強化普攻');
+        const row = PRES_ENHANCED_BASIC_800308[Math.max(0, Math.min(PRES_ENHANCED_BASIC_800308.length - 1, l - 1))];
+        ctx.attack(self, t, atkHit(el, 'basic', row[0], 10, { name: '強化普攻' }), 'basic', '強化普攻');
         for (const a of adjacentFoes(ctx, self, t)) {
-          if (ctx.alive(a)) ctx.attack(self, a, atkHit(el, 'basic', mult, 5, { name: '強化普攻·相鄰' }), 'basic', '強化普攻·相鄰');
+          if (ctx.alive(a)) ctx.attack(self, a, atkHit(el, 'basic', row[1], 5, { name: '強化普攻·相鄰' }), 'basic', '強化普攻·相鄰');
         }
         // E1: enhanced Basic deals extra Fire DMG equal to 50% of DEF.
         if (eid(ctx, self) >= 1) ctx.hit(self, t, { element: el, kind: 'additional', scaling: { DEF: 0.5 }, name: '大地芯髓的鳴動·強化' });
+        // E6 永屹城垣的壁壘: Enhanced Basic or Ultimate grants +10% DEF (max 3 stacks).
+        if (eid(ctx, self) >= 6) ctx.apply(self, { id: 'tb:pres:e6', name: '永屹城垣的壁壘', kind: 'buff', stats: { DEF_P: 0.1 }, maxStacks: 3 }, self);
         // A4 生先死: restores 5% of max HP after the enhanced Basic.
         ctx.heal(self, self, { HP: 0.05 });
       } else {
@@ -318,10 +344,11 @@ export function trailblazerPreservationKit(char: CharacterData): Kit {
   const technique: Ability = {
     id: 'technique',
     kind: 'technique',
-    name: char.skills.technique?.name,
+    name: '守護者召令',
     use: (ctx, self) => {
-      const enemies = ctx.enemiesOf(self);
-      if (enemies.length) ctx.attack(self, enemies, atkHit(el, 'technique', 1, 20), 'technique', char.skills.technique?.name);
+      // 800307 守護者召令: battle-start self shield equal to 30% DEF + 384 for 1 turn.
+      stateOf(ctx, self).tech = true;
+      ctx.note('秘技·守護者召令：進入戰鬥時獲得 30% 防禦力 + 384 護盾（1 回合）');
     },
   };
 
@@ -350,6 +377,12 @@ export function trailblazerPreservationKit(char: CharacterData): Kit {
     },
     on: (event, ctx, self) => {
       if (event.type === 'battleStart') {
+        const st = stateOf(ctx, self);
+        if (st.tech) {
+          st.tech = false;
+          const def = ctx.stats(self).DEF ?? 0;
+          ctx.addShield(self, { id: 'tb:pres:tech', name: '守護者召令', amount: def * 0.3 + 384, turns: 1, source: self });
+        }
         // E4 駐留文明的誓言: start with 4 stacks of 灼熱意志.
         if (eid(ctx, self) >= 4) addStack(ctx, self, 4);
       } else if (event.type === 'turnStart' && event.unit === self) {
@@ -377,6 +410,8 @@ interface TrailblazerHarmonyState {
   danceTurns: number;
   /** The first Skill of the battle already refunded its Skill Point (E1). */
   firstSkillDone: boolean;
+  /** Technique 即刻！獨奏團 pending: battle-start team Break Effect +30% for 2 turns. */
+  tech?: boolean;
 }
 
 /**
@@ -445,6 +480,8 @@ export function trailblazerHarmonyKit(char: CharacterData): Kit {
         ctx.attack(self, target, atkHit(el, 'skill', mult, 10), 'skill', `${char.skills.skill?.name}·${i + 2}`);
       }
       const st = stateOf(ctx, self);
+      // E6 adds 2 extra bounce hits, each generating 6 base Energy (42 total vs 30 at E0–E5).
+      if (eid(ctx, self) >= 6) ctx.gainEnergy(self, 12, '星魂6·額外彈射');
       if (!st.firstSkillDone) {
         st.firstSkillDone = true;
         if (eid(ctx, self) >= 1) ctx.changeSp(1, self);
@@ -472,10 +509,11 @@ export function trailblazerHarmonyKit(char: CharacterData): Kit {
   const technique: Ability = {
     id: 'technique',
     kind: 'technique',
-    name: char.skills.technique?.name,
+    name: '即刻！獨奏團',
     use: (ctx, self) => {
-      const enemies = ctx.enemiesOf(self);
-      if (enemies.length) ctx.attack(self, enemies, atkHit(el, 'technique', 1, 20), 'technique', char.skills.technique?.name);
+      // 800507 即刻！獨奏團: battle-start all allies' Break Effect +30% for 2 turns.
+      stateOf(ctx, self).tech = true;
+      ctx.note('秘技·即刻！獨奏團：進入戰鬥時我方全體擊破特攻 +30%（2 回合）');
     },
   };
 
@@ -497,6 +535,12 @@ export function trailblazerHarmonyKit(char: CharacterData): Kit {
     on: (event, ctx, self) => {
       const st = stateOf(ctx, self);
       if (event.type === 'battleStart') {
+        if (st.tech) {
+          st.tech = false;
+          for (const a of ctx.alliesOf(self)) {
+            if (ctx.alive(a)) ctx.apply(a, { id: 'tb:harmony:tech', name: '即刻！獨奏團', kind: 'buff', stats: { BE: 0.3 }, turns: 2 }, self);
+          }
+        }
         // E2 越獄的跨洋彩虹: ERR +25% for 3 turns.
         if (eid(ctx, self) >= 2) ctx.apply(self, { id: 'tb:harmony:e2', name: '越獄的跨洋彩虹', kind: 'buff', stats: { ERR: 0.25 }, turns: 3 }, self);
       } else if (event.type === 'turnStart' && event.unit === self && st.danceTurns > 0) {

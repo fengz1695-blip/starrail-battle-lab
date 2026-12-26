@@ -1,11 +1,16 @@
 import type { Ability, Ctx, Kit } from '../../engine/src/index.ts';
 import type { CharacterData } from '../../data/src/index.ts';
 import { cleanseOne, eid, modState, randomFoe, skLevel, sv, type SkillKind } from './helpers.ts';
-import { addCertifiedBanger, certifiedBangerOf, invokeElationSkill, maxTeamCertifiedBanger } from './elation.ts';
+import { addCertifiedBanger, certifiedBangerOf, getAhaAscension, invokeElationSkill, maxTeamCertifiedBanger } from './elation.ts';
 
 /** Raw Bilibili Wiki Elation Skill tables for Trailblazer (8009/8010), levels 1–15. */
 const TB_ELATION_RANDOM = [0.1, 0.11, 0.12, 0.13, 0.14, 0.15, 0.1625, 0.175, 0.1875, 0.2, 0.21, 0.22, 0.23, 0.24, 0.25];
 const TB_ELATION_FINAL = [0.3, 0.33, 0.36, 0.39, 0.42, 0.45, 0.4875, 0.525, 0.5625, 0.6, 0.63, 0.66, 0.69, 0.72, 0.75];
+/** Raw 800929 歡愉萬相★主角光環 (tier 1 / tier 2): [extra Ult CD, extra TB Elation Skill mult increase, Aha True DMG ratio]. */
+const TB_ASCENSION_800929: number[][] = [
+  [0.2, 2, 0.2],
+  [0.3, 3, 0.2],
+];
 
 interface TrailblazerElationState {
   /** E1: stacks of the next-Ultimate Certified Banger bonus (max 3). */
@@ -14,6 +19,9 @@ interface TrailblazerElationState {
   pendingBanger: number;
   /** Technique: team ELATION buff to apply at the next battle start. */
   techEl: number;
+  /** 800929: multiplier factor (>1) for the extra Trailblazer Elation Skill before Aeon ★ Aha, and damage tally. */
+  ascExtraMult?: number;
+  ascDamageTally?: number;
 }
 
 /**
@@ -112,7 +120,18 @@ export function trailblazerElationKit(char: CharacterData): Kit {
       const target = targets[0] ?? self;
       if (!ctx.alive(target)) return;
       cleanseOne(ctx, target);
-      ctx.apply(target, { id: 'tb:ult', name: '放心飛，開拓永相隨！', kind: 'buff', stats: { CD: sv(char, 'ult', l, 0) }, turns: sv(char, 'ult', l, 1) }, self);
+      const ascTier = getAhaAscension(ctx);
+      const ascRow = ascTier > 0 ? TB_ASCENSION_800929[ascTier - 1] : undefined;
+      const cdVal = sv(char, 'ult', l, 0) + (ascRow ? ascRow[0] : 0);
+      const cdTurns = sv(char, 'ult', l, 1);
+      if (ascRow) {
+        // 800929 歡愉萬相★主角光環: CRIT DMG buff increases and applies to all allies.
+        for (const a of ctx.alliesOf(self)) {
+          if (ctx.alive(a)) ctx.apply(a, { id: 'tb:ult', name: '放心飛，開拓永相隨！', kind: 'buff', stats: { CD: cdVal }, turns: cdTurns }, self);
+        }
+      } else {
+        ctx.apply(target, { id: 'tb:ult', name: '放心飛，開拓永相隨！', kind: 'buff', stats: { CD: cdVal }, turns: cdTurns }, self);
+      }
       if (eid(ctx, self) >= 2) ctx.apply(target, { id: 'tb:ultE2', name: '名場面醞釀中……', kind: 'buff', stats: { ELATION: 0.12 }, turns: 2 }, self);
       const targetDef = ctx.def(target);
       if (targetDef.kit.elationSkill) {
@@ -122,7 +141,24 @@ export function trailblazerElationKit(char: CharacterData): Kit {
           st.e1Stacks = 0;
         }
         addCertifiedBanger(ctx, target, banger, self);
-        invokeElationSkill(ctx, target, sv(char, 'ult', l, 4), { inAhaInstant: false, extraAhaTurn: false });
+        let ahaTally: number | undefined;
+        // 800929: before triggering Aeon ★ Aha's Elation Skill, cast an extra boosted TB Elation Skill using max team Certified Banger.
+        if (ascRow && targetDef.kit.id === 'char:1511' && ctx.alive(self)) {
+          st.ascExtraMult = 1 + ascRow[1];
+          st.ascDamageTally = 0;
+          try {
+            invokeElationSkill(ctx, self, maxTeamCertifiedBanger(ctx), { inAhaInstant: false, extraAhaTurn: false });
+            ahaTally = st.ascDamageTally;
+          } finally {
+            st.ascExtraMult = undefined;
+            st.ascDamageTally = undefined;
+          }
+        }
+        invokeElationSkill(ctx, target, sv(char, 'ult', l, 4), {
+          inAhaInstant: false,
+          extraAhaTurn: false,
+          ...(ahaTally !== undefined ? { ahaDamageTally: ahaTally } : {}),
+        });
       } else {
         ctx.advance(target, sv(char, 'ult', l, 2));
       }
@@ -163,16 +199,22 @@ export function trailblazerElationKit(char: CharacterData): Kit {
       const l = elationLv(ctx, self);
       const enemies = ctx.enemiesOf(self);
       if (!enemies.length) return;
+      const st = stateOf(ctx, self);
+      const mult = st.ascExtraMult ?? 1;
       for (let i = 0; i < 8; i++) {
         const t = randomFoe(ctx, self);
         if (t < 0) break;
-        ctx.attack(self, t, { element: el, kind: 'elation', elationScaling: TB_ELATION_RANDOM[l - 1], punchlines, name: '我說歡愉，你耳朵聾嗎？' }, 'elation', '我說歡愉，你耳朵聾嗎？');
+        const res = ctx.attack(self, t, { element: el, kind: 'elation', elationScaling: TB_ELATION_RANDOM[l - 1] * mult, punchlines, name: '我說歡愉，你耳朵聾嗎？' }, 'elation', '我說歡愉，你耳朵聾嗎？');
+        if (st.ascDamageTally !== undefined) for (const r of res) st.ascDamageTally += r.damage;
       }
       const finalTargets = ctx.enemiesOf(self);
       if (finalTargets.length) {
-        const each = TB_ELATION_FINAL[l - 1] / finalTargets.length;
+        const each = (TB_ELATION_FINAL[l - 1] * mult) / finalTargets.length;
         for (const t of finalTargets) {
-          if (ctx.alive(t)) ctx.attack(self, t, { element: el, kind: 'elation', elationScaling: each, punchlines, name: '我說歡愉，你耳朵聾嗎？·終章' }, 'elation', '我說歡愉，你耳朵聾嗎？·終章');
+          if (ctx.alive(t)) {
+            const res = ctx.attack(self, t, { element: el, kind: 'elation', elationScaling: each, punchlines, name: '我說歡愉，你耳朵聾嗎？·終章' }, 'elation', '我說歡愉，你耳朵聾嗎？·終章');
+            if (st.ascDamageTally !== undefined) for (const r of res) st.ascDamageTally += r.damage;
+          }
         }
       }
       if (eid(ctx, self) >= 4) {

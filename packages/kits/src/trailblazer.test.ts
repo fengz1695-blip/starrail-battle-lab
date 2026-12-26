@@ -241,4 +241,49 @@ describe('Trailblazer · Harmony (8005/8006)', () => {
     expect(b.st.units[0].energy).toBeCloseTo(energy0 + 11, 6);
     expect(b.st.units[e].av).toBeGreaterThan(50);
   });
+
+  it('Destruction A2/A4/A6, Preservation 800308 Enhanced Basic + E6 + Shield Technique, and Harmony E6 42 Energy + BE Technique', () => {
+    // Destruction: A2 starts at 15 Energy; A6 gives +25% DMG on Skill and Blast Ult.
+    const d = make([tb()], {}, 2);
+    const de = d.defs.findIndex((x) => x.side === 'enemy');
+    expect(d.st.units[0].energy).toBeCloseTo(15, 6);
+    const mark = d.st.log.length;
+    focus(d, 0);
+    act(d, 'skill', [de]);
+    const skHit = d.st.log.slice(mark).find((l) => l.kind === 'hit')!;
+    expect((skHit.data as { dmgBoost: number }).dmgBoost).toBeCloseTo(0.25, 6);
+    // A6 covers the designated target only: the Blast Ultimate's adjacent hit gets no bonus.
+    d.st.units[0].energy = d.defs[0].maxEnergy;
+    focus(d, 0);
+    const uMark = d.st.log.length;
+    advance(d, { ults: () => [{ unit: 0, ability: 'ultBlast', targets: [de] }], action: () => { throw new Error('no action'); } });
+    const ultHits = d.st.log.slice(uMark).filter((l) => l.kind === 'hit');
+    expect(ultHits).toHaveLength(2);
+    expect((ultHits[0].data as { dmgBoost: number }).dmgBoost).toBeCloseTo(0.25, 6);
+    expect((ultHits[1].data as { dmgBoost: number }).dmgBoost).toBeCloseTo(0, 6);
+
+    // Preservation: Technique grants 30% DEF + 384 shield; Enhanced Basic Lv6 hits 135% main / 54% adjacent and stacks E6 DEF.
+    const p = make([pres({ eidolon: 6, technique: true })], { techniques: true }, 2);
+    const pe = p.defs.findIndex((x) => x.side === 'enemy');
+    expect(p.ctx.status(0, 'tb:pres:tech')?.shield).toBeGreaterThan(384);
+    const pMark = p.st.log.length;
+    const pBaseAtk = p.defs[0].base.ATK;
+    focus(p, 0);
+    act(p, 'basic', [pe]); // E4 starts with 4 stacks -> Enhanced Basic (Lv7 with E5: 146.25% / 58.5%), boosted during turn by A6 +15% ATK
+    const pTurnAtk = pBaseAtk * (1 + 0.18 + 0.15);
+    const main = p.st.log.slice(pMark).find((l) => l.kind === 'hit' && (l.data as { name?: string }).name === '強化普攻')!;
+    const adj = p.st.log.slice(pMark).find((l) => l.kind === 'hit' && (l.data as { name?: string }).name === '強化普攻·相鄰')!;
+    expect((main.data as { base: number }).base).toBeCloseTo(pTurnAtk * 1.4625, 3);
+    expect((adj.data as { base: number }).base).toBeCloseTo(pTurnAtk * 0.585, 3);
+    expect(p.ctx.status(0, 'tb:pres:e6')?.stacks).toBe(1);
+
+    // Harmony: Technique grants +30% BE for 2 turns; E6 Skill restores 42 base Energy (× 1.25 E2 ERR = 52.5).
+    const h = make([harm({ eidolon: 6, technique: true })], { techniques: true }, 1);
+    const he = h.defs.findIndex((x) => x.side === 'enemy');
+    h.st.units[he].toughness = 1e6;
+    expect(h.ctx.status(0, 'tb:harmony:tech')?.stats?.BE).toBeCloseTo(0.3, 9);
+    focus(h, 0);
+    act(h, 'skill', [he]);
+    expect(h.st.units[0].energy).toBeCloseTo(42 * 1.25, 6);
+  });
 });

@@ -324,4 +324,10 @@ describe('Trailblazer • Remembrance (8007 / 8008)', () => {
     const p = probe(b, 1, f);
     expect(p.lost / p.damage).toBeCloseTo(1.34, 6); // 28% + 6%, A6 gives nothing at 0 Max Energy
   });
+
+  it('迷迷 inherits unconditional Light Cone passive stats (e.g. 22006 CRIT DMG)', () => {
+    const plain = make([{ characterId: '8007', technique: false }]);
+    const withLc = make([{ characterId: '8007', technique: false, lightConeId: '22006', superimposition: 5 }]);
+    expect(stat(withLc, memo(withLc), 'CD') - stat(plain, memo(plain), 'CD')).toBeCloseTo(0.24, 6);
+  });
 });

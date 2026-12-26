@@ -133,7 +133,7 @@ describe('白厄 Phainon (1408)', () => {
     sh.ctx.addShield(0, { id: 'test:shield', name: '測試護盾', amount: 100, source: 1 });
     expect(sh.ctx.status(0, 'phainon:a4')?.stats?.DMG_P).toBeCloseTo(0.45, 6);
 
-    // A teammate's Energy-restoring Ultimate: Talent +1 and A4 +1 火種 (the raw Energy is not 火種).
+    // A teammate's Energy-restoring Ultimate: Talent +1 and A4 +1 火種 (even when already at 12/12 火種 -> overflow).
     const t = make([{ characterId: '1408', technique: false }, { characterId: '1202', technique: false }]);
     t.st.units[0].energy = 0;
     t.st.units[1].energy = t.defs[1].maxEnergy;
@@ -145,6 +145,15 @@ describe('白厄 Phainon (1408)', () => {
     });
     expect(t.st.units[0].energy).toBe(2);
     expect(t.ctx.status(0, 'phainon:talentCd')?.stats?.CD).toBeCloseTo(0.3, 6);
+    t.st.units[0].energy = 12;
+    t.st.units[1].energy = t.defs[1].maxEnergy;
+    advance(t, {
+      ults: () => [{ unit: 1, ability: 'ult', targets: [0] }],
+      action: () => {
+        throw new Error('no turn expected');
+      },
+    });
+    expect(stateOf(t).overflow).toBe(2); // Talent +1 and A4 +1 both go into overflow at 12/12
   });
 
   it('Ultimate 永劫燔世，其將背負: transforms at 12 火種, opens the domain, implants Physical weakness, fixes SPD to 60% base, grants 8 extra turns and the final strike, then returns overflow + A2 火種, A6 stack and ally SPD', () => {
@@ -186,24 +195,44 @@ describe('白厄 Phainon (1408)', () => {
     b.ctx.apply(0, { id: 'test:stun', name: '測試眩暈', kind: 'control', control: 'stun', turns: 1 }, e);
     expect(b.ctx.status(0, 'test:stun')).toBeUndefined();
 
-    // 7 actionable extra turns (the 8th is the final strike).
-    for (let n = 0; n < 7; n++) {
+    // 7 actionable extra turns (the 8th is the final strike); enemies may take natural turns as AV advances at 60% base SPD.
+    let khaslanaActions = 0;
+    while (khaslanaActions < 7) {
       const before = st.extraTurnsLeft;
-      const r = advance(b, { ults: noUlt, action: () => ({ ability: 'khaslanaBasic', targets: [e] }) });
-      expect(r).toMatchObject({ kind: 'action', unit: 0, ability: 'khaslanaBasic' });
-      expect(st.extraTurnsLeft).toBe(before - 1);
+      const r = advance(b, {
+        ults: noUlt,
+        action: (_bb, i) => (i === 0 ? { ability: 'khaslanaBasic', targets: [e] } : { ability: 'basic', targets: [] }),
+      });
+      if (r.kind === 'action' && r.unit === 0) {
+        expect(r.ability).toBe('khaslanaBasic');
+        expect(st.extraTurnsLeft).toBe(before - 1);
+        khaslanaActions++;
+      }
     }
     expect(st.ruin).toBe(7); // 4 + 7×2, capped at 7
 
-    // The 8th extra turn: final strike immediately, transformation ends, no action offered.
-    const mark = b.st.log.length;
-    const r8 = advance(b, {
+    // Advance through any due enemy turns until Khaslana's 8th extra turn (final strike -> skip).
+    let mark = b.st.log.length;
+    let r8 = advance(b, {
       ults: noUlt,
-      action: () => {
-        throw new Error('the final-strike turn must not offer an action');
+      action: (_bb, i) => {
+        if (i === 0) throw new Error('the final-strike turn must not offer an action');
+        return { ability: 'basic', targets: [] };
       },
     });
+    while (r8.kind === 'action' && r8.unit !== 0) {
+      mark = b.st.log.length;
+      r8 = advance(b, {
+        ults: noUlt,
+        action: (_bb, i) => {
+          if (i === 0) throw new Error('the final-strike turn must not offer an action');
+          return { ability: 'basic', targets: [] };
+        },
+      });
+    }
     expect(r8.kind).toBe('skip');
+    // 7 intervals at 60% of 94 base SPD elapsed on the timeline.
+    expect(b.st.totalAv).toBeCloseTo(7 * (10000 / (baseSpd * 0.6)), 3);
     const finalHit = hitsFrom(b, mark, '最後一擊');
     expect(finalHit).toHaveLength(1);
     // 960% at Ult Lv10 × ATK (Khaslana +80%, A6 stack 1 +50%) split over 1 enemy.
@@ -250,14 +279,22 @@ describe('白厄 Phainon (1408)', () => {
     expect(b.st.units[0].hp).toBeCloseTo(1000 + 0.2 * maxHp, 2); // heal after attacking
 
     // Extra turn 2: 支柱•死星天裁 consumes the 4 remaining 毀傷 (6 → 2).
-    mark = b.st.log.length;
-    const r2 = advance(b, { ults: noUlt, action: () => ({ ability: 'pillar', targets: [es[0]] }) });
+    let r2 = advance(b, {
+      ults: noUlt,
+      action: (_bb, i) => (i === 0 ? { ability: 'pillar', targets: [es[0]] } : { ability: 'basic', targets: [] }),
+    });
+    while (r2.kind === 'action' && r2.unit !== 0) {
+      r2 = advance(b, {
+        ults: noUlt,
+        action: (_bb, i) => (i === 0 ? { ability: 'pillar', targets: [es[0]] } : { ability: 'basic', targets: [] }),
+      });
+    }
     expect(r2.kind).toBe('action');
     expect(b.ctx.status(0, 'test:debuff')).toBeUndefined(); // debuffs cleansed
     expect(st.ruin).toBe(2);
     const atk2 = b.ctx.stats(0).ATK!;
-    const bounce = hitsFrom(b, mark, '支柱•死星天裁');
-    const split = hitsFrom(b, mark, '支柱•死星天裁·均分');
+    const bounce = hitsFrom(b, 0, '支柱•死星天裁');
+    const split = hitsFrom(b, 0, '支柱•死星天裁·均分');
     expect(bounce).toHaveLength(16); // 4 hits per 毀傷 × 4 毀傷
     expect(split).toHaveLength(2); // 450% split evenly over 2 enemies
     for (const h of bounce) expect(hitBase(h)).toBeCloseTo(0.45 * atk2, 4);
@@ -312,8 +349,11 @@ describe('白厄 Phainon (1408)', () => {
     expect(bounces).toHaveLength(4);
     for (const h of bounces) expect(hitBase(h)).toBeCloseTo(0.3 * factor * atk, 3);
 
-    // After the counter, Khaslana's extra-turn sequence resumes.
-    const r3 = advance(b, { ults: noUlt, action: enemyAction });
+    // After the counter, Khaslana's extra-turn sequence resumes (after any faster natural enemy turns).
+    let r3 = advance(b, { ults: noUlt, action: enemyAction });
+    while (r3.kind === 'action' && r3.unit !== 0) {
+      r3 = advance(b, { ults: noUlt, action: enemyAction });
+    }
     expect(r3).toMatchObject({ kind: 'action', unit: 0, ability: 'khaslanaBasic' });
   });
 
@@ -404,5 +444,30 @@ describe('白厄 Phainon (1408)', () => {
     expect(trueHit[0].target).toBe(es6[1]); // the highest-HP enemy
     expect(hitBase(trueHit[0])).toBeCloseTo(0.36 * totalDamage, 2);
     expect(hitDamage(trueHit[0])).toBeCloseTo(hitBase(trueHit[0]), 2); // true damage bypasses all zones
+  });
+
+  it('domain 時墟鐵墓 sends teammates off-field (untargetable, activating Planar 321 妖精織夢的樂園 +36% DMG)', () => {
+    const b = make([
+      {
+        characterId: '1408',
+        technique: false,
+        relics: {
+          pieces: [
+            { slot: 'sphere', setId: '321', main: 'Physical_DMG' },
+            { slot: 'rope', setId: '321', main: 'ATK_P' },
+          ],
+        },
+      },
+      { characterId: '1202', technique: false },
+      { characterId: '1313', technique: false },
+      { characterId: '1105', technique: false },
+    ]);
+    const e = enemyIndices(b)[0];
+    b.st.units[0].energy = 12;
+    advance(b, { ults: () => [{ unit: 0, ability: 'ult', targets: [e] }], action: () => { throw new Error('x'); } });
+    // Only Phainon remains targetable on the ally side; Planar 321 sees 1 ally (< 4 → 3 stacks × 12% = 36% DMG).
+    expect(b.ctx.enemiesOf(e)).toEqual([0]);
+    const hit = b.ctx.hit(0, e, { element: 'Physical', kind: 'basic', scaling: { ATK: 1 } })[0];
+    expect(hit.breakdown.dmgBoost).toBeGreaterThanOrEqual(0.36 + 0.388 - 1e-6);
   });
 });

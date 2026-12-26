@@ -18,15 +18,16 @@ import { adjacentFoes, eid, hasWeakness, modState, randomFoe, skLevel, sv, svp, 
  * the generated CharacterData): 創生•血棘渡亡 (enhanced Basic), 災厄•弒魂焚詔 and 支柱•死星天裁.
  *
  * Approximations / omissions (also listed in the final report):
- *  - The domain's "other teammates leave the field and cannot act" cannot be expressed from one
- *    unit's kit (a second unit's `offField`/`cannotAct` needs team-level modules); only Phainon's
+ *  - The domain's "other teammates leave the field and cannot act" is applied by `aura:1408domain`
+ *    in team.ts (`offField` + `cannotAct` on the other allies; the engine treats an off-field
+ *    unit's summons the same way). Battles built without `buildTeamDefs` only get Phainon's
  *    side is modelled: the domain status, the Physical Weakness implanted on every enemy
  *    (re-implanted on new enemies/waves and removed when the form ends — removal is an
  *    interpretation), the extra-turn sequence and the final strike.
- *  - Khaslana's "8 extra turns" are chained through `ctx.extraTurn`, so they resolve back-to-back
- *    at 0 AV. In game a countdown unit on the action bar advances each turn at the 60% base SPD
- *    rate; without adding a countdown UnitDef (team.ts) that elapsed time is not modelled. The
- *    fixed SPD is still applied to his stats while transformed.
+ *  - Khaslana's "8 extra turns" are scheduled with `ctx.scheduleExtraTurn` at 10000 / transformed
+ *    SPD, so the time between them elapses on the action bar (60% of base SPD; 66%–84% with E1)
+ *    and enemies act in between. The engine does not consume turn-based status durations on
+ *    extra turns.
  *  - "If it is currently an ally's turn, extend that ally's buffs by 1 turn and end that turn":
  *    the buff extension is implemented when the Ultimate is used during a kept turn
  *    (`ctx.st.current` is another ally); ending that ally's turn is not possible from the Ctx API.
@@ -39,15 +40,15 @@ import { adjacentFoes, eid, hasWeakness, modState, randomFoe, skLevel, sv, svp, 
  *    10 (CharacterData lists 20 only), 災厄•弒魂焚詔's counter 10 / bounces 0, 支柱•死星天裁's 20
  *    on its first hit only.
  *  - 創生•血棘渡亡 grants no Skill Point (the wiki template leaves its SP field empty; assumed 0).
- *  - E2's extra turn is modelled by adding one turn to Khaslana's remaining extra-turn count
- *    (immediate extra action vs. an extra countdown turn is not distinguishable without one).
+ *  - E2's extra turn is an immediate 0-AV bonus turn taken right after the extra turn that
+ *    consumed 4 毀傷 (it is not scheduled at the transformed SPD).
  *  - The technique's "technique point cap +3" and "costs 2 technique points" need rules/team
- *    integration; the CharacterData `techniqueType` is 'buff', so the engine runs it at battle
- *    start (the in-game technique is an active attack). The technique's 20 toughness (from the
- *    data's technique entry) is applied to the wave-start 200% damage (approximation).
- *  - A teammate's Energy-restoring ability is detected through the `energy` event while that
+ *    integration; `TECHNIQUE_TYPE_OVERRIDE` classifies it as 'attack', so the engine runs it only
+ *    when Phainon initiates the battle. The technique's 20 toughness (from the data's technique
+ *    entry) is applied to the wave-start 200% damage (approximation).
+ *  - A teammate's Energy-restoring ability is detected through the `energyRestore` event while that
  *    teammate's ability frame is open; the raw Energy restore is undone (the meter is not Energy)
- *    and replaced by A4's +1 火種. The engine's `restoreEnergy` has no interception hook.
+ *    and replaced by A4's +1 火種, which therefore also triggers at the 12/12 cap.
  */
 
 /** Raw 140805 命運•此軀即神 (Khaslana's Talent), copied verbatim from mar7th character_skills. */
@@ -218,6 +219,8 @@ export interface PhainonState {
   frames: { actor: number; targetedSelf: boolean }[];
   /** `turnSeq` of the last A4 trigger (once per turn). */
   a4Turn: number;
+  /** E2: next extra turn granted by consuming 4 毀傷 is an immediate 0-AV bonus turn. */
+  e2ImmediateNext?: boolean;
   /** Our own 火種 restore is emitting an `energy` event; ignore it. */
   internalGain: boolean;
   /** Enemies whose Physical weakness the domain implanted. */
@@ -507,7 +510,10 @@ export function phainonKit(char: CharacterData): Kit {
     ctx.touch(self);
     if (st.forcedPending.length === 0 && st.awaitingCounter) {
       performCalamityCounter(ctx, self);
-      if (st.transformed && st.extraTurnsLeft > 0 && ctx.alive(self)) ctx.extraTurn(self);
+      if (st.transformed && st.extraTurnsLeft > 0 && ctx.alive(self)) {
+        const spd = ctx.stats(self).SPD ?? 1;
+        ctx.scheduleExtraTurn(self, spd > 0 ? ctx.rules.cycleAv / spd : 0);
+      }
     }
   };
 
@@ -809,9 +815,10 @@ export function phainonKit(char: CharacterData): Kit {
             ),
           );
         }
-        // E2 天與地，世間的泡沫: consuming 4 毀傷 in one cast grants an extra turn.
+        // E2 天與地，世間的泡沫: consuming 4 毀傷 in one cast grants an immediate 0-AV extra turn.
         if (eid(ctx, self) >= 2 && consume >= E2_EXTRA_TURN_COST) {
           st.extraTurnsLeft += 1;
+          st.e2ImmediateNext = true;
           ctx.touch(self);
           ctx.note('星魂2·天與地，世間的泡沫：單次消耗 4 點【毀傷】→ 獲得 1 個額外回合');
         }
@@ -1008,13 +1015,15 @@ export function phainonKit(char: CharacterData): Kit {
           }
           return;
         }
-        case 'energy': {
-          if (event.unit !== self || st.internalGain || event.amount <= 0) return;
-          // 火種 is not ordinary Energy: undo a raw Energy restore aimed at Phainon.
-          const u = ctx.unit(self);
-          u.energy = Math.max(0, u.energy - event.amount);
-          ctx.touch(self);
-          // A4 身承炎炬萬千: targeted by a teammate's Energy-restoring ability → +1 火種.
+        case 'energyRestore': {
+          if (event.unit !== self || st.internalGain || event.attempted <= 0) return;
+          // 火種 is not ordinary Energy: undo any raw Energy restore aimed at Phainon.
+          if (event.gained > 0) {
+            const u = ctx.unit(self);
+            u.energy = Math.max(0, u.energy - event.gained);
+            ctx.touch(self);
+          }
+          // A4 身承炎炬萬千: targeted by a teammate's Energy-restoring ability → +1 火種 (even at 12/12).
           const top = st.frames[st.frames.length - 1];
           if (top && top.actor !== self && top.actor >= 0) {
             const actorDef = ctx.def(top.actor);
@@ -1070,8 +1079,16 @@ export function phainonKit(char: CharacterData): Kit {
         }
         case 'turnEnd': {
           if (event.unit === self) {
-            // Chain the next Khaslana extra turn (unless the counter is still waiting on enemies).
-            if (st.transformed && st.extraTurnsLeft > 0 && !st.awaitingCounter && ctx.alive(self)) ctx.extraTurn(self);
+            // Schedule the next Khaslana extra turn at 10000 / khaslanaSpd (or 0 AV for E2's immediate extra turn).
+            if (st.transformed && st.extraTurnsLeft > 0 && !st.awaitingCounter && ctx.alive(self)) {
+              if (st.e2ImmediateNext) {
+                st.e2ImmediateNext = false;
+                ctx.extraTurn(self);
+              } else {
+                const spd = ctx.stats(self).SPD ?? 1;
+                ctx.scheduleExtraTurn(self, spd > 0 ? ctx.rules.cycleAv / spd : 0);
+              }
+            }
             return;
           }
           if (ctx.isEnemy(event.unit)) {
