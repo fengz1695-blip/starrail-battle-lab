@@ -32,6 +32,8 @@ export interface Ability {
    * for the same unit, and the turn ends when an ability without this flag resolves.
    */
   keepTurn?: boolean;
+  /** When true, resolving this ability on a turn does not count as using a Skill (`skill` / `afterAction` suppressed). */
+  notSkill?: boolean;
   use: (ctx: Ctx, self: number, targets: number[]) => void;
 }
 
@@ -306,6 +308,10 @@ export interface Ctx {
   restoreEnergy(i: number, amount: number, reason?: string): void;
   /** Static definition of a unit (skill levels, eidolon, element, level...). */
   def(i: number): UnitDef;
+  /** Current owner index of a summon/memosprite (`UnitState.master ?? UnitDef.master`). */
+  masterOf(i: number): number | undefined;
+  /** Reassign dynamic ownership of a summon/memosprite (touches old and new owners). */
+  setMaster(i: number, master: number | undefined): void;
   /** Call after changing something kits keep in unit state that may affect stats (bumps the stat cache). */
   touch(i: number): void;
   /** Inform kits that `target` became the target of something (`tag` names it, e.g. 'allySkill'). */
@@ -352,6 +358,8 @@ export interface Ctx {
   advance(i: number, fraction: number): void;
   delay(i: number, fraction: number): void;
   extraTurn(i: number): void;
+  /** Schedule an extra turn at `av` action value (e.g. Khaslana's 60% base SPD extra-turn sequence). */
+  scheduleExtraTurn(i: number, av: number): void;
   gainEnergy(i: number, base: number, reason?: string): number;
   /** Change Skill Points; `unit` lets listeners know who spent/generated them. */
   changeSp(delta: number, unit?: number): void;

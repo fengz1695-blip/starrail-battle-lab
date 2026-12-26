@@ -203,7 +203,8 @@ export function extraLightConeModules(lc: LightConeData, superimposition: number
           const base = st.healed * sp(2);
           st.healed = 0;
           st.lastTurn = ctx.st.turnSeq;
-          ctx.hit(self, target, { element: ctx.def(self).element, kind: 'additional', baseOverride: base, boost: 'none', name: lc.name });
+          // 「該傷害不受加成影響」: no DMG boost zones and no CRIT.
+          ctx.hit(self, target, { element: ctx.def(self).element, kind: 'additional', baseOverride: base, boost: 'none', canCrit: false, name: lc.name });
         },
       }];
     }

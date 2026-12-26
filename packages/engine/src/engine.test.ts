@@ -157,11 +157,14 @@ describe('damage formula', () => {
     expect(crits).toBeLessThan(200);
   });
 
-  it('does not crit, and skips the DMG boost zones, for additional and break damage', () => {
+  it('allows additional damage to crit and benefit from elemental DMG%, while break damage skips crit and DMG boost', () => {
     const b = duel({ atk: 1000, equipment: { CR: 1, CD: 1, DMG_P: 0.5, Fire_DMG: 0.224 } });
     const add = b.ctx.hit(0, 1, { element: 'Fire', kind: 'additional', baseOverride: 100 })[0];
-    expect(add.crit).toBe(false);
-    near(add.breakdown.dmgBoost, 0.5); // all-type only
+    expect(add.crit).toBe(true);
+    near(add.breakdown.dmgBoost, 0.724);
+    const nonCritAdd = b.ctx.hit(0, 1, { element: 'Fire', kind: 'additional', baseOverride: 100, canCrit: false, boost: 'dmgOnly' })[0];
+    expect(nonCritAdd.crit).toBe(false);
+    near(nonCritAdd.breakdown.dmgBoost, 0.5);
     const brk = b.ctx.hit(0, 1, { element: 'Fire', kind: 'break', baseOverride: 100, boost: 'none' })[0];
     expect(brk.crit).toBe(false);
     near(brk.breakdown.dmgBoost, 0);
@@ -261,6 +264,24 @@ describe('resources', () => {
     const b = duel({ energy: 120 }, { spd: 200 }, {}, { startEnergyRatio: 0 });
     advance(b, basics); // the faster enemy acts first
     near(b.st.units[0].energy, DEFAULT_RULES.hitEnergy);
+  });
+
+  it('emits energyRestore for every positive restore attempt, and energy only when something was gained', () => {
+    const rec = recorder();
+    const b = duel({ energy: 120, modules: [rec.module] }, { spd: 0 });
+    const energyEvents = () => rec.events.filter((e) => e.type === 'energy' || e.type === 'energyRestore');
+    b.st.units[0].energy = 120;
+    b.ctx.restoreEnergy(0, 30, 'at max');
+    expect(energyEvents()).toEqual([{ type: 'energyRestore', unit: 0, attempted: 30, gained: 0, reason: 'at max' }]);
+    b.st.units[0].energy = 100;
+    b.ctx.restoreEnergy(0, 30, 'partial');
+    near(b.st.units[0].energy, 120);
+    expect(energyEvents().slice(1)).toEqual([
+      { type: 'energyRestore', unit: 0, attempted: 30, gained: 20, reason: 'partial' },
+      { type: 'energy', unit: 0, amount: 20, attempted: 30, reason: 'partial' },
+    ]);
+    b.ctx.restoreEnergy(0, 0, 'nothing');
+    expect(energyEvents()).toHaveLength(3);
   });
 });
 

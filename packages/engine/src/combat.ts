@@ -41,12 +41,14 @@ export function gainEnergy(b: Battle, i: number, base: number, reason = ''): num
     if (hook) amount = hook(b.ctx, i, amount, reason);
   }
   if (amount <= 0) return 0;
+  const scaled = amount * (1 + (stats(b, i).ERR ?? 0));
   const before = u.energy;
-  u.energy = Math.min(max, u.energy + amount * (1 + (stats(b, i).ERR ?? 0)));
+  u.energy = Math.min(max, u.energy + scaled);
   touch(b, i);
   const gained = u.energy - before;
+  emit(b, { type: 'energyRestore', unit: i, attempted: scaled, gained, reason });
   if (gained <= 0) return 0;
-  emit(b, { type: 'energy', unit: i, amount: gained, reason });
+  emit(b, { type: 'energy', unit: i, amount: gained, attempted: scaled, reason });
   push(b, 'energy', `${b.defs[i].name} 回能 +${gained.toFixed(2)}（${reason}）→ ${u.energy.toFixed(1)}/${max}`, {
     unit: i,
     data: { gained, reason, energy: u.energy, max },
@@ -186,7 +188,18 @@ export function grantExtraTurn(b: Battle, i: number): void {
   const u = b.st.units[i];
   if (!u.alive || cannotAct(b, i)) return;
   u.extraNext = true;
+  u.scheduledExtraAv = 0;
   if (i !== b.st.current) u.av = 0;
+}
+
+/** Schedule an extra turn at `av` action value (e.g. Khaslana's speed-spaced extra turns). */
+export function scheduleExtraTurn(b: Battle, i: number, av: number): void {
+  const u = b.st.units[i];
+  if (!u.alive || cannotAct(b, i)) return;
+  const clamped = Math.max(0, av);
+  u.extraNext = true;
+  u.scheduledExtraAv = clamped;
+  if (i !== b.st.current) u.av = clamped;
 }
 
 function consumeShields(b: Battle, target: number, amount: number, logAbsorb: boolean): { incoming: number; absorbed: number } {
@@ -377,7 +390,8 @@ function damageUnit(b: Battle, target: number, amount: number, source: number, k
   // Dismiss any active memosprites owned by a fallen master.
   if (b.defs[target].side === 'ally' && !b.defs[target].summon) {
     for (let k = 0; k < b.defs.length; k++) {
-      if (b.defs[k].memosprite && b.defs[k].master === target && b.st.units[k].alive) {
+      const m = b.st.units[k].master !== undefined ? b.st.units[k].master : b.defs[k].master;
+      if (b.defs[k].memosprite && m === target && b.st.units[k].alive) {
         dismissMemosprite(b, k);
       }
     }
@@ -629,7 +643,8 @@ export function takeToughness(b: Battle, mark: number, src: number, all = false)
   const out: Record<string, number> = {};
   for (let k = log.length - 1; k >= mark; k--) {
     const entry = log[k];
-    if (!all && entry.src !== src && b.defs[entry.src]?.master !== src) continue;
+    const entryMaster = b.st.units[entry.src]?.master !== undefined ? b.st.units[entry.src].master : b.defs[entry.src]?.master;
+    if (!all && entry.src !== src && entryMaster !== src) continue;
     out[entry.target] = (out[entry.target] ?? 0) + entry.amount;
     log.splice(k, 1);
   }
@@ -643,7 +658,7 @@ export function hit(b: Battle, src: number, target: number, spec: HitSpec): HitR
   const roll = b.options.critMode === 'roll' ? () => nextRandom(b.st.rng) : undefined;
   const isBreakLike = spec.kind === 'break' || spec.kind === 'superBreak';
   const isElation = spec.kind === 'elation';
-  const canCrit = spec.kind !== 'dot' && !isBreakLike && spec.kind !== 'additional';
+  const canCrit = spec.canCrit ?? (spec.kind !== 'dot' && !isBreakLike);
   for (let n = 0; n < count; n++) {
     if (!alive(b, src) || !alive(b, target)) break;
     emit(b, { type: 'beforeHit', source: src, target, kind: spec.kind });
@@ -651,8 +666,8 @@ export function hit(b: Battle, src: number, target: number, spec: HitSpec): HitR
     const sourceStats = stats(b, src);
     const targetStats = stats(b, target);
     const mods: HitMods = { dmgBoost: 0, critRate: 0, critDmg: 0, defIgnore: 0, resPen: 0, vuln: 0, finalDmg: 0 };
-    // Additional damage uses only the all-type zone; break, super-break, and elation damage use neither.
-    const boost = spec.boost ?? (spec.kind === 'additional' ? 'dmgOnly' : isBreakLike || isElation ? 'none' : 'all');
+    // Standard attacks and additional damage use all-type + elemental DMG boost; break, super-break, and elation damage use neither.
+    const boost = spec.boost ?? (isBreakLike || isElation ? 'none' : 'all');
     if (boost !== 'none') {
       mods.dmgBoost += sourceStats.DMG_P ?? 0;
       if (boost === 'all') mods.dmgBoost += sourceStats[ELEMENTAL_DMG[spec.element]] ?? 0;
@@ -889,12 +904,22 @@ export function createContext(b: Battle): Ctx {
       u.energy = Math.min(max, u.energy + amount);
       touch(b, i);
       const gained = u.energy - before;
+      emit(b, { type: 'energyRestore', unit: i, attempted: amount, gained, reason });
       if (gained > 0) {
-        emit(b, { type: 'energy', unit: i, amount: gained, reason });
+        emit(b, { type: 'energy', unit: i, amount: gained, attempted: amount, reason });
         push(b, 'energy', `${b.defs[i].name} 回能 +${gained.toFixed(1)}（${reason}）→ ${u.energy.toFixed(1)}/${max}`, { unit: i, data: { gained, reason, energy: u.energy, max } });
       }
     },
     def: (i) => b.defs[i],
+    masterOf: (i) => (b.st.units[i]?.master !== undefined ? b.st.units[i].master : b.defs[i]?.master),
+    setMaster: (i, master) => {
+      const prev = b.st.units[i]?.master !== undefined ? b.st.units[i].master : b.defs[i]?.master;
+      if (prev === master) return;
+      b.st.units[i].master = master ?? -1;
+      touch(b, i);
+      if (prev !== undefined && prev >= 0 && prev < b.defs.length) touch(b, prev);
+      if (master !== undefined && master >= 0 && master < b.defs.length) touch(b, master);
+    },
     touch: (i) => touch(b, i),
     signal: (target, tag, source = -1) => emit(b, { type: 'targeted', target, source, tag }),
     stats: (i) => stats(b, i),
@@ -908,7 +933,9 @@ export function createContext(b: Battle): Ctx {
       const out: number[] = [];
       for (let k = 0; k < b.defs.length; k++) {
         const kd = b.defs[k];
-        if (kd.memosprite && alive(b, k) && (master === undefined ? kd.side === 'ally' : kd.master === master)) out.push(k);
+        // Ownership follows the dynamic `UnitState.master` (e.g. 龍靈 belongs to the current 【同袍】).
+        const owner = b.st.units[k]?.master !== undefined ? b.st.units[k].master : kd.master;
+        if (kd.memosprite && alive(b, k) && (master === undefined ? kd.side === 'ally' : owner === master)) out.push(k);
       }
       return out;
     },
@@ -953,6 +980,7 @@ export function createContext(b: Battle): Ctx {
     advance: (i, fraction) => advanceUnit(b, i, fraction),
     delay: (i, fraction) => delayUnit(b, i, fraction),
     extraTurn: (i) => grantExtraTurn(b, i),
+    scheduleExtraTurn: (i, av) => scheduleExtraTurn(b, i, av),
     gainEnergy: (i, base, reason) => gainEnergy(b, i, base, reason),
     changeSp: (delta, unit) => changeSp(b, delta, unit ?? -1),
     heal: (src, target, scaling, flat, bonus) => heal(b, src, target, scaling, flat, bonus),

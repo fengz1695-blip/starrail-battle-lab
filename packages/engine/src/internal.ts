@@ -80,10 +80,10 @@ export function alive(b: Battle, i: number): boolean {
 /** Whether a control effect currently stops the unit from acting. */
 export function blocked(b: Battle, i: number): boolean {
   const def = b.defs[i];
-  const master = def.master;
+  const master = b.st.units[i]?.master !== undefined ? b.st.units[i].master : def.master;
   // Non-memosprite summons (Lightning-Lord, Numby) cannot act while their master is down or controlled;
   // Memosprites (憶靈) have their own independent control statuses and disappear separately when master falls.
-  if (master !== undefined && !def.memosprite && !def.countdown && (!alive(b, master) || blocked(b, master))) return true;
+  if (master !== undefined && master >= 0 && !def.memosprite && !def.countdown && (!alive(b, master) || blocked(b, master))) return true;
   const statuses = b.st.units[i].statuses;
   for (let k = 0; k < statuses.length; k++) if (statuses[k].control === 'frozen' || statuses[k].control === 'stun') return true;
   return false;
@@ -92,8 +92,12 @@ export function blocked(b: Battle, i: number): boolean {
 /** True while any module of `i` marks the unit as off the field (untargetable, no turns). */
 export function isOffField(b: Battle, i: number): boolean {
   const list = b.mods[i];
-  if (!list) return false;
-  for (let k = 0; k < list.length; k++) if (list[k].offField?.(b.ctx, i)) return true;
+  if (list) {
+    for (let k = 0; k < list.length; k++) if (list[k].offField?.(b.ctx, i)) return true;
+  }
+  const def = b.defs[i];
+  const master = b.st.units[i]?.master !== undefined ? b.st.units[i].master : def.master;
+  if (def.summon && !def.countdown && master !== undefined && master >= 0 && isOffField(b, master)) return true;
   return false;
 }
 

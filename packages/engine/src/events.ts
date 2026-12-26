@@ -51,7 +51,13 @@ export type GameEvent =
   | { type: 'statusApplied'; target: number; source: number; id: string; stacks: number }
   /** A shield status was applied/refreshed on a unit (amount after SHIELD_BOOST). */
   | { type: 'shieldApplied'; target: number; source: number; amount: number }
-  | { type: 'energy'; unit: number; amount: number; reason: string }
+  /** A unit gained Energy (`amount` is after the Max Energy cap, `attempted` before it). Not emitted when nothing was gained. */
+  | { type: 'energy'; unit: number; amount: number; attempted?: number; reason: string }
+  /**
+   * Fired for every Energy restore attempt with a positive amount, including ones the Max Energy cap absorbed
+   * completely (`gained` may be 0). Emitted before the matching `energy` event, when there is one.
+   */
+  | { type: 'energyRestore'; unit: number; attempted: number; gained: number; reason: string }
   /** Skill points changed; `unit` is the character whose action spent/generated them when known. */
   | { type: 'sp'; delta: number; unit?: number }
   /** A unit lost HP from damage or HP consumption (`consumed: true` when self/ally ability consumed HP). */

@@ -131,6 +131,7 @@ function createState(defs: UnitDef[], seed: number, firstCycleAv: number): Battl
       version: 0,
       cache: undefined,
       extraNext: false,
+      master: def.master,
       nextAdvance: 0,
       turns: 0,
       damageDealt: 0,
@@ -156,6 +157,7 @@ function createState(defs: UnitDef[], seed: number, firstCycleAv: number): Battl
     punchlines: 0,
     totalPunchlines: 0,
     ahaInstantActive: false,
+    elationSkillActor: -1,
     outcome: undefined,
     outcomeReason: '',
   };
@@ -203,7 +205,7 @@ export function tOfBattle(b: Battle): number {
 
 /** True when the unit's ultimate is ready to use (at or above its minimum threshold). */
 export function ultReady(b: Battle, i: number): boolean {
-  if (b.defs[i].side !== 'ally' || !alive(b, i) || b.defs[i].maxEnergy <= 0) return false;
+  if (b.defs[i].side !== 'ally' || !alive(b, i) || (isOffField(b, i) && cannotAct(b, i)) || b.defs[i].maxEnergy <= 0) return false;
   let need = b.defs[i].maxEnergy;
   const mods = b.mods[i];
   for (let k = 0; k < mods.length; k++) {
@@ -307,8 +309,10 @@ function perform(b: Battle, i: number, ability: Ability, targets: number[], via:
   if (via === 'turn') {
     const actKind: 'basic' | 'skill' | 'ult' | 'fua' =
       ability.kind === 'skill' || ability.kind === 'ult' || ability.kind === 'fua' ? ability.kind : 'basic';
-    emit(b, { type: 'afterAction', unit: i, kind: actKind });
-    if (ability.kind === 'skill') emit(b, { type: 'skill', unit: i, targets });
+    if (!ability.notSkill) {
+      emit(b, { type: 'afterAction', unit: i, kind: actKind });
+      if (ability.kind === 'skill') emit(b, { type: 'skill', unit: i, targets });
+    }
     drainFua(b);
   }
   resync(b);
@@ -437,7 +441,7 @@ function chooseNext(b: Battle): void {
   resync(b);
   let best = -1;
   for (let i = 0; i < b.defs.length; i++) {
-    if (!alive(b, i) || cannotAct(b, i)) continue;
+    if (!alive(b, i) || cannotAct(b, i) || isOffField(b, i)) continue;
     if (best < 0) {
       best = i;
       continue;
@@ -591,6 +595,7 @@ function endTurn(b: Battle, i: number): void {
     if (status.remaining === undefined) kept.push(status); // permanent
     else if (status.manualTurns) kept.push(status); // kit-owned duration (counts down elsewhere)
     else if (status.remaining === 0) continue; // "until end of turn": it is the end of the turn
+    else if (st.currentIsExtra) kept.push(status); // extra turns do not consume turn-based status durations
     else if (status.skipTick) {
       status.skipTick = false;
       kept.push(status);
@@ -615,7 +620,7 @@ function endTurn(b: Battle, i: number): void {
     // Everyone else keeps their distance to act; the actor starts a fresh action bar.
     const elapsed = u.av;
     for (let k = 0; k < st.units.length; k++) {
-      if (k !== i && st.units[k].deployed) st.units[k].av = Math.max(0, st.units[k].av - elapsed);
+      if (k !== i && st.units[k].deployed && !isOffField(b, k)) st.units[k].av = Math.max(0, st.units[k].av - elapsed);
     }
     st.totalAv += elapsed;
     let rem = elapsed;
@@ -629,7 +634,8 @@ function endTurn(b: Battle, i: number): void {
     resync(b);
     const spd = stats(b, i).SPD ?? 0;
     if (u.extraNext) {
-      u.av = 0; // the accumulated advance waits for the natural turn after this extra one
+      u.av = u.scheduledExtraAv ?? 0; // the accumulated advance waits for the natural turn after this extra one
+      u.scheduledExtraAv = undefined;
     } else {
       // nextAdvance may be negative (delays applied to the current actor); clamp to one full bar.
       const advance = Math.min(1, Math.max(-1, u.nextAdvance));

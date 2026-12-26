@@ -52,8 +52,12 @@ export interface UnitState {
   version: number;
   /** Cached computed stats, valid while `version` matches. */
   cache: { version: number; stats: import('./types.ts').Stats } | undefined;
-  /** The unit's next turn is an extra turn (acts immediately after the current one). */
+  /** The unit's next turn is an extra turn (acts immediately after the current one, or at `scheduledExtraAv`). */
   extraNext: boolean;
+  /** Optional action-value distance for a scheduled extra turn (e.g. Khaslana's 8 extra turns); defaults to 0. */
+  scheduledExtraAv?: number;
+  /** Dynamic summon/memosprite owner index (defaults to `UnitDef.master`; updated e.g. when 丹恆•騰荒 switches 【同袍】). */
+  master?: number;
   /** Action-advance fraction for the unit's next natural turn, accumulated while it is acting. */
   nextAdvance: number;
   turns: number;
@@ -100,6 +104,8 @@ export interface BattleState {
   totalPunchlines: number;
   /** True while Aha Instant (阿哈時刻) is actively resolving. */
   ahaInstantActive: boolean;
+  /** Unit index currently resolving an Elation Skill (`invokeElationSkill`), or -1. */
+  elationSkillActor?: number;
   outcome: 'win' | 'lose' | 'limit' | undefined;
   outcomeReason: string;
 }

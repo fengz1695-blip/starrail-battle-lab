@@ -270,9 +270,14 @@ describe('light cone expansion: recommended conditional passives', () => {
     const e13 = b23013.defs.findIndex((d) => d.side === 'enemy');
     b23013.st.units[1].hp = b23013.st.units[1].maxHp * 0.4;
     b23013.ctx.touch(1);
+    // 100% CRIT Rate on the wearer: the cone's damage must still not crit (「該傷害不受加成影響」).
+    b23013.defs[0].trace = { ...b23013.defs[0].trace, CR: 1, CD: 5 };
+    b23013.ctx.touch(0);
     b23013.defs[0].kit.abilities.skill.use(b23013.ctx, 0, []);
     b23013.defs[1].kit.abilities.basic.use(b23013.ctx, 1, [e13]);
-    expect(b23013.st.log.some((l) => l.kind === 'hit' && l.text.includes('時節不居'))).toBe(true);
+    const cone13Hit = b23013.st.log.find((l) => l.kind === 'hit' && l.text.includes('時節不居'));
+    expect(cone13Hit).toBeDefined();
+    expect(cone13Hit!.text.includes('（暴擊）')).toBe(false);
   });
 
   it('23002 heals/buffs on being attacked; 23014 stacks from ally damage; 23004/23020/23024/24003 modify damage and states', () => {

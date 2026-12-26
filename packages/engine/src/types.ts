@@ -181,10 +181,12 @@ export interface HitSpec {
   /** Toughness damage per instance before Break Effect. Default 0. */
   toughness?: number;
   /**
-   * Which DMG boost zones apply. 'all' (default): all-type + elemental. 'dmgOnly': all-type only
-   * (additional damage). 'none': neither; only this hit's own `dmgBoost` (break damage).
+   * Which DMG boost zones apply. 'all' (default for attacks and additional damage): all-type +
+   * elemental. 'dmgOnly': all-type only. 'none': neither; only this hit's own `dmgBoost` (break / elation).
    */
   boost?: 'all' | 'dmgOnly' | 'none';
+  /** Whether this hit can score a critical hit (default: true except for DoT and Break/Super Break). */
+  canCrit?: boolean;
   /** Replaces Σ scaling × stat as the base damage (break damage, fixed-damage effects). */
   baseOverride?: number;
   /** Crit is forced on/off regardless of stats. */

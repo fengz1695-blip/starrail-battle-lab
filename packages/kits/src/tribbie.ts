@@ -38,8 +38,9 @@ interface TribbieState {
  * the team's Max HP total; A6 restores Energy at battle start and per enemy hit by other allies.
  *
  * Documented approximations / engine conventions:
- *  - The Zone's Additional DMG and E1's True DMG use `kind: 'additional'`, which the engine treats
- *    as non-critting and boosted only by the all-type DMG zone (see engine `hit()`).
+ *  - The Zone's Additional DMG uses `kind: 'additional'`: like any attack it can CRIT and benefits
+ *    from both DMG zones. E1's True DMG additionally sets `trueDamage`, which bypasses every damage
+ *    zone (see engine `hit()`).
  *  - The Zone's target selection is re-evaluated for every instance using the current HP of the
  *    attacked targets; ties pick the first target in the attack's target order, and instances
  *    whose attack killed every hit target are skipped. Whether the game snapshots the target once
