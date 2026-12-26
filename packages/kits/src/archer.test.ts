@@ -52,5 +52,15 @@ describe('Archer (1015)', () => {
     expect(st.charge).toBe(0);
     expect(b.st.sp).toBe(2);
     expect(b.st.log.some((l) => l.kind === 'hit' && l.text.includes('心眼（真）'))).toBe(true);
+    // FUA 心眼（真） deals 10 toughness and restores 5 Energy.
+    expect(b.st.units[0].energy).toBeCloseTo(5, 6);
+  });
+
+  it('technique 千里眼: 100% ATK Quantum to all enemies and +2 charge (A4 adds the third)', () => {
+    const b = make([{ characterId: '1015', technique: true }], { techniques: true });
+    expect((b.st.units[0].mods[0] as { charge: number }).charge).toBe(3);
+    const hit = b.st.log.find((l) => l.kind === 'hit' && (l.data as { name?: string }).name === '千里眼');
+    expect(hit).toBeDefined();
+    expect((hit!.data as { base: number }).base).toBeCloseTo(b.ctx.stats(0).ATK ?? 0, 6);
   });
 });

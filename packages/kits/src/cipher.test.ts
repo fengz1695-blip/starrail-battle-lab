@@ -100,4 +100,15 @@ describe('Cipher (1406)', () => {
     // E6: +350% DMG boost on the follow-up hit.
     expect((fuaHit!.data as { dmgBoost?: number }).dmgBoost ?? 0).toBeGreaterThanOrEqual(3.5 - 1e-9);
   });
+
+  it('technique 穿靴子的貓: the opening 100% ATK Quantum hit is recorded at 3×', () => {
+    const b = make([cipher({ technique: true })], { techniques: true });
+    const hits = b.st.log.filter((l) => l.kind === 'hit' && (l.data as { name?: string }).name === '穿靴子的貓');
+    expect(hits).toHaveLength(1);
+    expect((hits[0].data as { base: number }).base).toBeCloseTo(b.ctx.stats(0).ATK ?? 0, 6);
+    // Recorded through A4 (no 【老主顧】 yet: 8%), with the A2 speed tier and the technique's +200%.
+    const spd = b.ctx.stats(0).SPD ?? 0;
+    const a2 = spd >= 170 ? 2 : spd >= 140 ? 1.5 : 1;
+    expect(stateOf(b).record).toBeCloseTo((hits[0].data as { damage: number }).damage * 0.08 * a2 * 3, 6);
+  });
 });

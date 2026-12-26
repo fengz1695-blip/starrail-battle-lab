@@ -37,6 +37,8 @@ interface AnaxaState {
   e1PendingSp: boolean;
   /** E2: enemies that already triggered their on-entry implant / RES shred. */
   e2Seen: Record<string, boolean>;
+  /** Technique 瞳扉之彩 pending: implant the initiator's element Weakness at battle start. */
+  tech?: boolean;
 }
 
 /**
@@ -282,21 +284,21 @@ export function anaxaKit(char: CharacterData): Kit {
     id: 'skill',
     kind: 'skill',
     name: char.skills.skill?.name,
-    energy: char.skills.skill?.energy ?? 30,
+    // Raw skill table stores per-bounce energy (6 × 5 = 30).
+    energy: 30,
     sp: char.skills.skill?.sp ?? -1,
     use: (ctx, self, targets) => castSkill(ctx, self, targets, false),
   };
 
   /**
-   * Talent's free extra Skill: a full Skill cast (designated hit + 4 bounces) with 0 SP cost.
-   * The data only states that it costs no Skill Points; its Energy is modelled as 0 (approximation
-   * — some community notes say the extra cast restores the Skill's Energy, others say it does not).
+   * Talent's free extra Skill: a full Skill cast (designated hit + 4 bounces) with 0 SP cost and
+   * full 30 Energy regeneration (6 per hit × 5 hits).
    */
   const extraSkill: Ability = {
     id: 'extraSkill',
     kind: 'skill',
     name: char.skills.skill?.name,
-    energy: 0,
+    energy: 30,
     sp: 0,
     use: (ctx, self, targets) => castSkill(ctx, self, targets, true),
   };
@@ -319,14 +321,10 @@ export function anaxaKit(char: CharacterData): Kit {
   const technique: Ability = {
     id: 'technique',
     kind: 'technique',
-    name: char.skills.technique?.name,
+    name: '瞳扉之彩',
     use: (ctx, self) => {
-      // The data carries only the generic 「攻擊」 placeholder (no multiplier or toughness).
-      // Modelled as a pre-battle AoE attack (80% ATK, 20 Toughness, like the generic attack
-      // techniques in characters.ts) — approximation. The community wiki describes his actual
-      // 瞳扉之彩 field technique (fear + weakness implant), which is not modelled here.
-      const enemies = ctx.enemiesOf(self);
-      if (enemies.length) ctx.attack(self, enemies, atkHit(el, 'technique', 0.8, 20), 'technique', char.skills.technique?.name);
+      stateOf(ctx, self).tech = true;
+      ctx.note('秘技·瞳扉之彩：進入戰鬥時為敵方全體添加進戰攻擊者屬性的弱點（3 回合）');
     },
   };
 
@@ -406,6 +404,21 @@ export function anaxaKit(char: CharacterData): Kit {
           }
           break;
         case 'battleStart': {
+          if (st.tech) {
+            st.tech = false;
+            const attackerIdx = ctx.st.techniquesCast.find((i) => ctx.def(i).techniqueType === 'attack') ?? self;
+            const implantEl = ctx.def(attackerIdx)?.element ?? el;
+            for (const t of ctx.enemiesOf(self)) {
+              const enemy = ctx.def(t).enemy;
+              if (enemy && !enemy.weaknesses.includes(implantEl)) {
+                ctx.implantWeakness(t, implantEl, self);
+                const map = (st.weak[String(t)] ??= {});
+                const rec = (map[implantEl] ??= { talent: 0, sublime: false });
+                rec.talent = Math.max(rec.talent, 3);
+                ctx.touch(t);
+              }
+            }
+          }
           if (eid(ctx, self) >= 2) for (const t of ctx.enemiesOf(self)) applyE2(ctx, self, t);
           recomputeAll(ctx, self);
           break;

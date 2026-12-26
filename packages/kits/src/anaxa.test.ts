@@ -163,11 +163,20 @@ describe('Anaxa (1405)', () => {
     take(b, 0, 'basic', [e]);
     expect(b.st.units[0].energy).toBeCloseTo(60, 6);
 
-    // 質性揭露 at turn start: no 30-Energy trace, only the Basic's 30 (and the extra Skill: 0).
+    // 質性揭露 at turn start: no 30-Energy trace, Basic 30 + Talent free extra Skill 30 = 60.
     const r = make([anaxa()], [enemy()], {}, (defs) => setWeak(defs, ALL7));
     const re = enemyIndices(r)[0];
     take(r, 0, 'basic', [re]);
-    expect(r.st.units[0].energy).toBeCloseTo(30, 6);
+    expect(r.st.units[0].energy).toBeCloseTo(60, 6);
+
+    // Normal Skill restores 30 Energy (not 6), and on a revealed target 30 + 30 = 60.
+    const sk = make([anaxa()], [enemy()], {}, (defs) => setWeak(defs, ALL7));
+    take(sk, 0, 'skill', [enemyIndices(sk)[0]]);
+    expect(sk.st.units[0].energy).toBeCloseTo(60, 6);
+
+    // Technique 瞳扉之彩 implants the initiator's element Weakness on all enemies for 3 turns.
+    const techB = make([anaxa({ technique: true }), { characterId: '1102', technique: true }], [enemy()], { techniques: true }, (defs) => setWeak(defs, ['Fire']));
+    expect(techB.ctx.unit(enemyIndices(techB)[0]).extraWeaknesses).toContain('Quantum');
 
     // A4: Anaxa alone → CRIT DMG +140% on himself; a second Erudition → DMG +50%.
     expect(b.ctx.stats(0).CD).toBeCloseTo(0.5 + 1.4, 6);

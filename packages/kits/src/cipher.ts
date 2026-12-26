@@ -15,7 +15,13 @@ interface CipherState {
   fuaActive: boolean;
   /** Set while the Ultimate's true-damage hits resolve (not recorded). */
   trueHit: boolean;
+  /** Set while the technique's opening attack resolves: its damage is recorded at 3× (穿靴子的貓 +200%). */
+  techHit?: boolean;
 }
+
+/** Technique 140607 穿靴子的貓: opening attack 100% ATK Quantum to all enemies; the record gained from it +200%. */
+const TECH_ATK = 1;
+const TECH_RECORD_MULT = 3;
 
 /**
  * 賽飛兒 Cipher (1406) — Nihility / Quantum. She marks one enemy as 【老主顧】 (the strongest
@@ -183,11 +189,19 @@ export function cipherKit(char: CharacterData): Kit {
   const technique: Ability = {
     id: 'technique',
     kind: 'technique',
-    name: char.skills.technique?.name,
+    name: '穿靴子的貓',
     use: (ctx, self) => {
-      // Attack technique: deal one physical attack before battle (the data lists the generic 攻擊).
+      // 140607 穿靴子的貓 (params [15, 2, 1, 50]): entering battle while the blessing lasts deals 100% ATK
+      // Quantum to all enemies; the record she gains from that damage is increased by 200%.
+      const st = stateOf(ctx, self);
       const enemies = ctx.enemiesOf(self);
-      if (enemies.length) ctx.attack(self, enemies, atkHit(el, 'technique', 1, 20), 'technique', char.skills.technique?.name);
+      if (!enemies.length) return;
+      st.techHit = true;
+      try {
+        ctx.attack(self, enemies, atkHit(el, 'technique', TECH_ATK, 20, { name: '穿靴子的貓' }), 'technique', '穿靴子的貓');
+      } finally {
+        st.techHit = false;
+      }
     },
   };
 
@@ -242,7 +256,7 @@ export function cipherKit(char: CharacterData): Kit {
         // Record non-true damage dealt by allies (Cipher included): talent rate against the 【老主顧】,
         // A4 8% against other enemies; E6 adds an extra 16% for the talent follow-up's damage.
         if (!ctx.alive(self) || ctx.def(event.source).side !== 'ally' || !ctx.isEnemy(event.target) || st.trueHit) return;
-        const mult = recordMult(ctx, self);
+        const mult = recordMult(ctx, self) * (st.techHit ? TECH_RECORD_MULT : 1);
         const base = recordBase(ctx, self);
         if (event.target === st.patron) {
           recordDamage(ctx, self, event.damage, base * mult);

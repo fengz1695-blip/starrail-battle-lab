@@ -6,6 +6,9 @@ import { dealSuperBreak } from './elation.ts';
 const PARTNER = 'dahlia:partner';
 const BARRIER = 'dahlia:barrier';
 const WILT = 'dahlia:wilt';
+/** Technique 132107: opening Toughness reduction on every enemy, converted into one 60% Super Break hit when already broken. */
+const TECH_TOUGHNESS = 30;
+const TECH_SUPER_BREAK_RATIO = 0.6;
 
 interface DahliaState {
   /** Remaining turns of the Skill's barrier (decremented at Dahlia's turn start). */
@@ -24,6 +27,8 @@ interface DahliaState {
   pending: Record<string, number[]>;
   /** E1: enemies whose once-per-target fixed-toughness proc has been spent. */
   e1Used: Record<string, boolean>;
+  /** Technique 心……是最好的墳塋 pending: immediately open the Skill's 3-turn barrier at battle start. */
+  tech?: boolean;
 }
 
 /**
@@ -106,6 +111,13 @@ export function dahliaKit(char: CharacterData): Kit {
     },
   };
 
+  const openBarrier = (ctx: Ctx, self: number): void => {
+    const st = stateOf(ctx, self);
+    const l = lv(ctx, self, 'skill');
+    st.barrier = sv(char, 'skill', l, 1);
+    for (const a of ctx.alliesOf(self)) if (ctx.alive(a)) ctx.apply(a, { id: BARRIER, name: '結界', kind: 'buff', stats: { BREAK_EFF: sv(char, 'skill', l, 2) }, durationLabel: '結界期間' }, self);
+  };
+
   const skill: Ability = {
     id: 'skill',
     kind: 'skill',
@@ -115,11 +127,9 @@ export function dahliaKit(char: CharacterData): Kit {
     use: (ctx, self, targets) => {
       const t = targets[0] ?? ctx.enemiesOf(self)[0];
       if (t === undefined) return;
-      const st = stateOf(ctx, self);
       const l = lv(ctx, self, 'skill');
       // Barrier: +50% Weakness Break Efficiency for the team, and Super Break against unbroken enemies.
-      st.barrier = sv(char, 'skill', l, 1);
-      for (const a of ctx.alliesOf(self)) if (ctx.alive(a)) ctx.apply(a, { id: BARRIER, name: '結界', kind: 'buff', stats: { BREAK_EFF: sv(char, 'skill', l, 2) }, durationLabel: '結界期間' }, self);
+      openBarrier(ctx, self);
       const mult = sv(char, 'skill', l, 0);
       ctx.attack(self, t, { element: el, kind: 'skill', scaling: { ATK: mult }, toughness: char.skills.skill?.toughness ?? 10, name: char.skills.skill?.name }, 'skill', char.skills.skill?.name);
       const adjacent = adjacentFoes(ctx, self, t).filter((a) => ctx.alive(a));
@@ -156,15 +166,18 @@ export function dahliaKit(char: CharacterData): Kit {
       const tough = char.skills.talent?.toughness ?? 3;
       // E4: enemies take +12% DMG for 2 turns.
       if (e >= 4) for (const t of ctx.enemiesOf(self)) ctx.apply(t, { id: 'dahlia:e4', name: '燼土葬禮', kind: 'debuff', stats: { VULN: 0.12 }, turns: 2 }, self);
+      let hitCount = 0;
       for (let i = 0; i < hits; i++) {
         const t = randomFoe(ctx, self);
         if (t < 0) break;
+        hitCount += 1;
         const brokenBefore = ctx.unit(t).broken;
         const dealt = ctx.attack(self, t, { element: el, kind: 'fua', scaling: { ATK: sv(char, 'talent', l, 0) }, toughness: tough, name: '誰在害怕康士坦絲？' }, 'fua', '誰在害怕康士坦絲？');
         // Each hit on an already-broken enemy converts its own toughness reduction into Super Break DMG.
         const effTough = dealt.reduce((sum, r) => sum + (r.toughness ?? 0), 0);
         if (brokenBefore && effTough > 0 && ctx.alive(t)) dealSuperBreak(ctx, self, t, effTough, sv(char, 'talent', l, 2), '誰在害怕康士坦絲？•超擊破', { fixedToughness: true });
       }
+      if (hitCount > 0) ctx.gainEnergy(self, (char.skills.talent?.energy ?? 2) * hitCount, '誰在害怕康士坦絲？');
       // A4: every second talent follow-up restores 1 Skill Point.
       st.fuas += 1;
       if (st.fuas % 2 === 0) ctx.changeSp(1, self);
@@ -179,10 +192,12 @@ export function dahliaKit(char: CharacterData): Kit {
   const technique: Ability = {
     id: 'technique',
     kind: 'technique',
-    name: char.skills.technique?.name,
+    name: '心……是最好的墳塋',
     use: (ctx, self) => {
-      // Attack technique: reduces the Toughness of every enemy on entering battle (multiplier not in the data).
-      for (const t of ctx.enemiesOf(self)) ctx.toughness(self, t, 30, el);
+      // 132107 心……是最好的墳塋 (field): entering battle immediately opens the Skill's barrier, and the opening
+      // Toughness reduction hits every enemy — enemies already Weakness-Broken take it as one 60% Super Break hit.
+      stateOf(ctx, self).tech = true;
+      ctx.note('秘技·心……是最好的墳塋：進入戰鬥後立即開啟戰技結界，並對全體敵人削韌');
     },
   };
 
@@ -215,6 +230,18 @@ export function dahliaKit(char: CharacterData): Kit {
         ctx.restoreEnergy(self, sv(char, 'talent', lv(ctx, self, 'talent'), 3), '誰在害怕康士坦絲？');
         assignPartner(ctx, self);
         applyFuneral(ctx, self, 1);
+        if (st.tech) {
+          st.tech = false;
+          openBarrier(ctx, self);
+          for (const t of ctx.enemiesOf(self)) {
+            if (!ctx.alive(t)) continue;
+            if (ctx.unit(t).broken) {
+              dealSuperBreak(ctx, self, t, TECH_TOUGHNESS, TECH_SUPER_BREAK_RATIO, '心……是最好的墳塋•超擊破', { fixedToughness: true });
+            } else {
+              ctx.toughness(self, t, TECH_TOUGHNESS, el);
+            }
+          }
+        }
         // E2: enemies entering the field are immediately inflicted with 敗謝 for 3 turns.
         if (eid(ctx, self) >= 2) for (const t of ctx.enemiesOf(self)) applyWilt(ctx, self, t, 3);
       } else if (event.type === 'waveStart' || event.type === 'enemyEnter') {

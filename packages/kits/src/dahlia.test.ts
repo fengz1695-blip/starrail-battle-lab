@@ -93,5 +93,17 @@ describe('The Dahlia (1321)', () => {
     focus(b, 1);
     act(b, 'basic', [e]);
     expect(b.st.sp).toBe(3);
+    // Battle-start 35 + 1st E4 FUA 20 = 55 → A6 restores +10 up to 50% cap (65) + 2nd E4 FUA 20 = 85 Energy.
+    expect(b.st.units[0].energy).toBeCloseTo(85, 6);
+
+    // Technique 心……是最好的墳塋 opens the Skill's barrier immediately at battle start.
+    // (冰鋒 1002012 is Fire-weak: the opening 30 Toughness reduction only applies to Weakness types.)
+    const tb = createSimulation(
+      { team: [dahlia({ technique: true }), { characterId: '1102', technique: false }], enemies: [{ enemyId: '1002012', level: 85, growth: 1, hpMult: 1000, atkMult: 0.02 }] },
+      { log: true, startSp: 3, startEnergyRatio: 0, techniques: true },
+    );
+    expect(tb.ctx.status(1, 'dahlia:barrier')?.stats?.BREAK_EFF).toBeCloseTo(0.5, 9);
+    const te = tb.defs.findIndex((x) => x.side === 'enemy');
+    expect(tb.st.units[te].toughness).toBeCloseTo(Math.max(0, (tb.defs[te].enemy?.maxToughness ?? 0) - 30), 6);
   });
 });

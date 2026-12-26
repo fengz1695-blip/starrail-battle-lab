@@ -71,7 +71,7 @@ export function archerKit(char: CharacterData): Kit {
       const st = stateOf(ctx, self);
       const mult = sv(char, 'skill', l, 0);
       const dmgBoost = st.active ? sv(char, 'skill', l, 1) * st.stacks : 0;
-      ctx.attack(self, t, { element: el, kind: 'skill', scaling: { ATK: mult }, toughness: char.skills.skill?.toughness ?? 10, dmgBoost, ...(eid(ctx, self) >= 6 ? { defIgnore: 0.2 } : {}) }, 'skill', char.skills.skill?.name);
+      ctx.attack(self, t, { element: el, kind: 'skill', scaling: { ATK: mult }, toughness: char.skills.skill?.toughness ?? 20, dmgBoost, ...(eid(ctx, self) >= 6 ? { defIgnore: 0.2 } : {}) }, 'skill', char.skills.skill?.name);
       if (!st.active) {
         st.active = true;
         st.stacks = 1;
@@ -103,18 +103,36 @@ export function archerKit(char: CharacterData): Kit {
         ctx.implantWeakness(t, 'Quantum', self);
         stateOf(ctx, self).e2Target = t;
       }
-      ctx.attack(self, t, { element: el, kind: 'ult', scaling: { ATK: sv(char, 'ult', l, 0) }, toughness: char.skills.ult?.toughness ?? 20, ...(eid(ctx, self) >= 4 ? { dmgBoost: 1.5 } : {}) }, 'ult', char.skills.ult?.name);
+      ctx.attack(self, t, { element: el, kind: 'ult', scaling: { ATK: sv(char, 'ult', l, 0) }, toughness: char.skills.ult?.toughness ?? 30, ...(eid(ctx, self) >= 4 ? { dmgBoost: 1.5 } : {}) }, 'ult', char.skills.ult?.name);
+    },
+  };
+
+  /** 101509 結束: exit 迴路連接 manually and end the turn. */
+  const endCircuit: Ability = {
+    id: 'endCircuit',
+    kind: 'skill',
+    name: '結束',
+    energy: 0,
+    sp: 0,
+    notSkill: true,
+    use: (ctx, self) => {
+      const st = stateOf(ctx, self);
+      st.active = false;
+      st.stacks = 0;
+      st.count = 0;
+      ctx.touch(self);
     },
   };
 
   const technique: Ability = {
     id: 'technique',
     kind: 'technique',
-    name: char.skills.technique?.name,
+    name: '千里眼',
     use: (ctx, self) => {
+      // 101507 千里眼 (params [2, 1]): 100% ATK Quantum to all enemies on entering battle, and gain 2 charge.
       const enemies = ctx.enemiesOf(self);
-      if (enemies.length) ctx.attack(self, enemies, { element: el, kind: 'technique', scaling: { ATK: 2.0 } }, 'technique', char.skills.technique?.name);
-      addCharge(ctx, self, 1);
+      if (enemies.length) ctx.attack(self, enemies, { element: el, kind: 'technique', scaling: { ATK: 1 }, name: '千里眼' }, 'technique', '千里眼');
+      addCharge(ctx, self, 2);
     },
   };
 
@@ -122,13 +140,18 @@ export function archerKit(char: CharacterData): Kit {
     id,
     name: char.name,
     createState: (): ArcherState => ({ charge: 0, active: false, stacks: 0, count: 0, justExited: false, e2Target: -1 }),
-    abilities: { basic, skill, ult, technique },
+    abilities: { basic, skill, endCircuit, ult, technique },
     options: (ctx, self) => {
       const enemies = ctx.enemiesOf(self);
       const st = stateOf(ctx, self);
       if (st.justExited) return enemies.map((t) => ({ ability: 'basic', targets: [t] }));
+      if (st.active) {
+        const out = ctx.st.sp >= 1 && st.count < 5 ? enemies.map((t) => ({ ability: 'skill', targets: [t] })) : [];
+        out.push({ ability: 'endCircuit', targets: [] });
+        return out;
+      }
       const out = enemies.map((t) => ({ ability: 'basic', targets: [t] }));
-      if (ctx.st.sp >= 1 && (!st.active || st.count < 5)) out.push(...enemies.map((t) => ({ ability: 'skill', targets: [t] })));
+      if (ctx.st.sp >= 1) out.push(...enemies.map((t) => ({ ability: 'skill', targets: [t] })));
       return out;
     },
     ultOptions: (ctx, self) => ctx.enemiesOf(self).map((t) => ({ ability: 'ult', targets: [t] })),
@@ -136,7 +159,11 @@ export function archerKit(char: CharacterData): Kit {
       const enemies = ctx.enemiesOf(self);
       if (!enemies.length) return { ability: 'basic', targets: [] };
       const st = stateOf(ctx, self);
-      if (!st.justExited && ctx.st.sp >= 1 && (!st.active || st.count < 5)) return { ability: 'skill', targets: [enemies[0]] };
+      if (st.active) {
+        if (ctx.st.sp >= 1 && st.count < 5) return { ability: 'skill', targets: [enemies[0]] };
+        return { ability: 'endCircuit', targets: [] };
+      }
+      if (!st.justExited && ctx.st.sp >= 1) return { ability: 'skill', targets: [enemies[0]] };
       return { ability: 'basic', targets: [enemies[0]] };
     },
     maxSp: () => 2,
@@ -165,7 +192,8 @@ export function archerKit(char: CharacterData): Kit {
         if (target < 0) return;
         st.charge -= 1;
         ctx.touch(self);
-        ctx.attack(self, target, { element: el, kind: 'fua', scaling: { ATK: sv(char, 'talent', lv(ctx, self, 'talent'), 0) }, toughness: 0 }, 'fua', '心眼（真）');
+        ctx.attack(self, target, { element: el, kind: 'fua', scaling: { ATK: sv(char, 'talent', lv(ctx, self, 'talent'), 0) }, toughness: char.skills.talent?.toughness ?? 10 }, 'fua', '心眼（真）');
+        ctx.gainEnergy(self, char.skills.talent?.energy ?? 5, '心眼（真）');
         ctx.changeSp(1, self);
       }
       if (event.type === 'unitDown' && ctx.isEnemy(event.unit) && ctx.enemiesOf(self).length === 0) exitState(ctx, self);
