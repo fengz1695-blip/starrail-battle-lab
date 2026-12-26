@@ -6,6 +6,7 @@ import { danhengPermansorSpiritDef } from './danhengPermansor.ts';
 import { qianyeCountdownDef } from './qianye.ts';
 import { mimiMemospriteDef } from './trailblazerRemembrance.ts';
 import { aglaeaCountdownDef, aglaeaGarmentDef } from './aglaea.ts';
+import { NEWBUD_CAP, castoriceNetherwingDef } from './castorice.ts';
 import { hasAnyShield, modState, sv } from './helpers.ts';
 import { buildEnemyUnit, type EnemyBuildOptions } from './enemies.ts';
 import { lightConeModules, lightConeStaticStats, relicModules } from './equipment.ts';
@@ -113,6 +114,7 @@ export const TECHNIQUE_TYPE_OVERRIDE: Record<string, 'attack' | 'field' | 'buff'
   '1317': 'attack', // 忍法•亂披奧義：攻擊敵人進戰才觸發削韌與擊破傷害
   '1404': 'attack', // 折戟臣服的監牢：主動攻擊被震懾敵人進戰才觸發全體傷害、嘲諷與 50 充能
   '1402': 'attack', // 披星百裂：主動攻擊進戰才召喚衣匠、回 30 能並攻擊全體
+  '1407': 'attack', // 悲鳴，賜死之先聲：主動攻擊進戰才召喚死龍、展開遺世冥域並消耗全體生命
   '1405': 'buff', // 瞳扉之彩：非領域互斥秘技；我方主動攻擊被恐懼的敵人進戰後為敵方添加攻擊者屬性弱點
   '1406': 'attack', // 穿靴子的貓：主動攻擊進戰才觸發全體量子傷害與紀錄值
   '1414': 'buff', // 地坼：非領域互斥秘技，進入戰鬥時自動對【同袍】施放 1 次無消耗戰技
@@ -167,7 +169,8 @@ export function buildAllyUnit(cfg: AllyBuildConfig, index: number): UnitDef {
       AGGRO: TAUNT_BY_PATH[char.path] ?? 1,
     },
     equipment,
-    maxEnergy: char.maxSp,
+    // Castorice's 新蕊 cap is not in the generated data (maxSp holds a placeholder 120).
+    maxEnergy: char.id === '1407' ? NEWBUD_CAP : char.maxSp,
     kit,
     modules,
     technique: cfg.technique ?? true,
@@ -853,6 +856,10 @@ export function buildTeamDefs(config: SimConfig): UnitDef[] {
       const char = getCharacter('1402')!;
       defs.push(aglaeaGarmentDef(i, 80, char));
       defs.push(aglaeaCountdownDef(i, 80, char));
+    }
+    // Castorice: the memosprite 死龍 is summoned by her Ultimate / technique.
+    if (cfg.characterId === '1407') {
+      defs.push(castoriceNetherwingDef(i, 80, getCharacter('1407')!));
     }
   }
   const sundayE6Aura = auras.find((m) => m.id === 'aura:1313e6');
