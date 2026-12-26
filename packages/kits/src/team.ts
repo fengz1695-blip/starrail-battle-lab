@@ -633,6 +633,25 @@ function teamAuraModules(team: AllyBuildConfig[]): Module[] {
       },
     });
   }
+  const lc49 = onPathWearer('23049');
+  if (lc49) {
+    // 23049 致長夜的星光: while a wearer holds 【夜色】, all allied memosprites' damage ignores sp(1) DEF (no stacking).
+    const value = scalingParam(getLightCone('23049')?.skill?.params, 1, lc49.superimposition ?? 1);
+    out.push({
+      id: 'aura:lc23049',
+      name: '致長夜的星光',
+      modifyMemospriteHit: (ctx, _self, _memo, mods) => {
+        if (value <= 0) return;
+        for (let i = 0; i < ctx.count(); i++) {
+          const d = ctx.def(i);
+          if (d.side === 'ally' && ctx.alive(i) && d.modules?.some((m) => m.id === 'lc:23049') && ctx.status(i, 'lc:23049:night')) {
+            mods.defIgnore += value;
+            return;
+          }
+        }
+      },
+    });
+  }
   const lc53 = onPathWearer('21053');
   if (lc53) {
     // 21053 願旅途永遠坦然: while a wearer is alive, allies holding a shield deal +sp(1) DMG.
