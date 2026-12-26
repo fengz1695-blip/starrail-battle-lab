@@ -3,7 +3,7 @@ import { advance, autoDriver, type Battle, type Driver, type StatKey } from '../
 import {
   CHARACTERS, CAVERN_SLOTS, ENEMIES, LIGHT_CONES, MAIN_STATS_5, MODES, RELIC_SETS,
   SCENARIOS, SCENARIO_MODES, SCENARIO_MODE_LABEL,
-  getCharacter, getLightCone, relicMainValue, relicSetCounts, computeEnemyStats, DATA_VERSION,
+  getCharacter, getLightCone, getEnemySkillSet, relicMainValue, relicSetCounts, computeEnemyStats, DATA_VERSION, ENEMY_SKILLS_VERSION,
   type EnemyData, type RelicLoadout, type RelicPiece, type RelicSlot, type ScenarioMode,
 } from '../../../packages/data/src/index.ts';
 import {
@@ -1945,11 +1945,15 @@ export function App() {
               <h3>目前場景敵人（{enemies.reduce((n, e) => n + e.count, 0)} 隻／{enemies.length} 組）</h3>
               <button className="hsr-btn small" onClick={() => setEnemies([...enemies, defaultEnemy()])}>＋ 新增敵人</button>
             </div>
+            {ENEMY_SKILLS_VERSION === 'not-crawled' && (
+              <div className="note info-box">尚未匯入遊戲原始敵方技能／AI 資料。於專案根目錄執行 `npm run crawl:enemy-skills`，再執行 `npm run build:data`，即可顯示逐技能參數、階段適用範圍與 AI 決策摘要。</div>
+            )}
             <div className="enemy-list">
               {enemies.map((e, i) => {
                 const info = ENEMIES[e.enemyId];
                 const set = (patch: Partial<EnemyDraft>) => setEnemies(enemies.map((x, k) => (k === i ? { ...x, ...patch } : x)));
                 const phaseCount = info?.phases?.length ?? 1;
+                const enemySkillSet = getEnemySkillSet(e.enemyId);
                 return (
                   <div key={i} className="enemy-row">
                     <div className="enemy-row-top">
@@ -1980,6 +1984,43 @@ export function App() {
                         {e.unitHp !== undefined && <span className="hp-hint">場景單體 HP {fmt(e.unitHp)}（{e.name ?? info.name}）</span>}
                         {phaseCount > 1 && <span className="phase-hint">{phaseCount} 階段（{info.phases!.map((p) => `${Math.round(p.phase_max_hp_ratio * 100)}%`).join(' + ')}；轉階段清狀態、重置韌性並立即行動）</span>}
                       </div>
+                    )}
+                    {!enemySkillSet && ENEMY_SKILLS_VERSION !== 'not-crawled' && (
+                      <div className="note">此敵人尚未關聯到目前匯入的原始技能資料；目前使用通用 AI 估算。</div>
+                    )}
+                    {enemySkillSet && (
+                      <details className="note fold-box enemy-skill-inspector">
+                        <summary>原始敵方技能資料（{enemySkillSet.skills.length} 項；遊戲資料版本 {enemySkillSet.id ? ENEMY_SKILLS_VERSION : '—'}）</summary>
+                        <div className="scenario-effect-row">
+                          <b>AI 配置</b>：{enemySkillSet.aiPath || '未指定獨立 AI 路徑'}；模板 {enemySkillSet.templateId || '—'}；技能序列 {enemySkillSet.overrideAiSkillSequence.length ? '敵人覆寫' : enemySkillSet.aiSkillSequence.length ? '模板序列' : '未提供'}。
+                        </div>
+                        {(enemySkillSet.sequenceSkillIds ?? []).length > 0 && (
+                          <div className="scenario-effect-row"><b>遊戲原生技能序列</b>：{(enemySkillSet.sequenceSkillIds ?? []).join(' → ')}（已對照本敵人 SkillList；僅單一 UseSequencedSkill 決策會按序列逐回合執行）。</div>
+                        )}
+                        {(enemySkillSet.aiDecisions ?? []).length > 0 && (
+                          <div className="scenario-effect-row">
+                            <b>原始 AI 決策（僅解析展示，尚未完整執行）</b>
+                            {(enemySkillSet.aiDecisions ?? []).map((decision, index) => (
+                              <div key={`${decision.decisionName}-${index}`} className="scenario-effect-row">
+                                <b>{decision.decisionName}</b> <small>權重 {decision.weight ?? '—'}・技能 {decision.skillNames.join(' / ') || (decision.sequenceBased ? '序列技能' : '未直接指定')}・任務 {decision.taskTypes.join(', ') || '—'}</small>
+                                {decision.axes.map((axis, axisIndex) => (
+                                  <small key={`${axis.type}-${axisIndex}`}>{axis.type || 'Axis'}{axis.skillName ? ` ${axis.skillName}` : ''}{axis.initialCd !== null || axis.cd !== null ? `・初始 CD ${axis.initialCd ?? '—'} / CD ${axis.cd ?? '—'}` : ''}{axis.checkScore !== null ? `・Check ${axis.checkScore}` : ''}{axis.successScore !== null ? `・成功分數 ${axis.successScore}` : ''}</small>
+                                ))}
+                                {decision.targetSelectors.length > 0 && <small>目標選擇器：{decision.targetSelectors.join('、')}</small>}
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                        {enemySkillSet.skills.map((skill) => (
+                          <div key={skill.id} className="scenario-effect-row">
+                            <b>{skill.name || `技能 ${skill.id}`}</b> <small>#{skill.id}・触发键 {skill.triggerKey || '—'}・{skill.tag || skill.attackType || '未分類'}・{skill.damageType || '无伤害属性'}・阶段 {skill.phaseList.length ? skill.phaseList.join('/') : '未限制'}</small>
+                            <div>{skill.desc || '暂无技能描述'}</div>
+                            <small>ParamList [{skill.paramList.join(', ')}]・削韧 {skill.spHitBase ?? '—'}・AI_CD {skill.aiCd ?? '—'} / AI_ICD {skill.aiIcd ?? '—'}{skill.directMultiplierCandidate !== null ? `・候选倍率 ${skill.directMultiplierCandidate}` : ''}・ModifierList ${skill.modifierList?.length ?? 0} 项・ExtraEffect ${skill.extraEffectIds.join('/') || '—'}</small>
+                            <small>{skill.multiplierEvidence}</small>
+                          </div>
+                        ))}
+                        <small>说明：候选倍率不等于已验证的实战倍率；多参数技能保留原始参数，不进行猜测。</small>
+                      </details>
                     )}
                   </div>
                 );

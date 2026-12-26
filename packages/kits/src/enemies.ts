@@ -1,5 +1,5 @@
 import type { Ability, Ctx, Element, Kit, UnitDef } from '../../engine/src/index.ts';
-import { computeEnemyStats, getEnemy, getEnemyWiki, type EnemyData, type EnemyWikiData } from '../../data/src/index.ts';
+import { computeEnemyStats, getEnemy, getEnemyWiki, getEnemySkillSet, type EnemyData, type EnemyWikiData, type EnemySkillRecordData } from '../../data/src/index.ts';
 import { atkHit, tryDebuff } from './helpers.ts';
 
 export interface EnemyBuildOptions {
@@ -28,11 +28,11 @@ const RANK_TYPE: Record<string, 'normal' | 'elite' | 'boss'> = {
 };
 
 type SkillLite = { name: string; tag: string; desc: string };
+type RuntimeEnemySkill = SkillLite & { raw?: EnemySkillRecordData };
 
 /**
- * Skill list in effect for the phase `phaseIndex` (0-based). Phase 1 uses the base skill list;
- * later phases use the wiki's 阶段N list when the page provides one (falling back to the newest
- * earlier phase, then to the base list).
+ * Skill list in effect for the phase `phaseIndex` (0-based). Raw game SkillList + PhaseList
+ * are authoritative when present; localized wiki descriptions are used only as enrichment or fallback.
  */
 function skillsAtPhase(wiki: EnemyWikiData | undefined, phaseIndex: number): SkillLite[] {
   if (!wiki) return [];
@@ -42,6 +42,56 @@ function skillsAtPhase(wiki: EnemyWikiData | undefined, phaseIndex: number): Ski
     if (entry.phase <= phaseNumber && (!chosen || entry.phase > chosen.phase)) chosen = entry;
   }
   return chosen ? chosen.skills : wiki.skills;
+}
+
+function normalizeSkillName(value: string): string {
+  return value.replace(/[\s·•・，,。！？!?：:「」【】]/g, '').toLowerCase();
+}
+
+function damageElement(value: string | undefined, fallback: Element): Element {
+  const key = value === 'Thunder' ? 'Lightning' : value;
+  return key === 'Physical' || key === 'Fire' || key === 'Ice' || key === 'Lightning' || key === 'Wind' || key === 'Quantum' || key === 'Imaginary'
+    ? key : fallback;
+}
+
+function isCombatSkill(skill: SkillLite): boolean {
+  if (/天赋|强化|被动|其他/.test(skill.tag)) return false;
+  return /单攻|扩散|群攻|妨害|攻击/.test(skill.tag) || /造成.{0,12}(伤害|属性伤害)/.test(skill.desc);
+}
+
+function skillsForPhase(enemy: EnemyData, wiki: EnemyWikiData | undefined, phaseIndex: number): RuntimeEnemySkill[] {
+  const wikiSkills = skillsAtPhase(wiki, phaseIndex).filter(isCombatSkill);
+  const skillSet = getEnemySkillSet(enemy.id);
+  const rawSkills = skillSet?.skills ?? [];
+  const phaseNumber = phaseIndex + 1;
+  // ConfigAI task nodes refer to skill trigger keys (e.g. Skill01/Skill02).
+  // Use those links to avoid treating passive/threat-only entries as normal AI actions.
+  const aiSkillNames = new Set((skillSet?.aiDecisions ?? []).flatMap((decision) => decision.skillNames));
+
+  // MonsterConfig.SkillList + MonsterSkillConfig.PhaseList are the game's own link and
+  // phase applicability data. Prefer this list over community-wiki skill sections whenever
+  // the raw table is available; the wiki is used to fill missing localized descriptions/tags.
+  const rawPhaseSkills = rawSkills.filter((raw) => {
+    if (raw.phaseList.length && !raw.phaseList.includes(phaseNumber)) return false;
+    if (aiSkillNames.size > 0 && raw.triggerKey && !aiSkillNames.has(raw.triggerKey)) return false;
+    if (!raw.damageType || /Passive|Talent/i.test(raw.attackType) || /天赋|被动|强化|其他/.test(raw.tag)) return false;
+    return true;
+  });
+  if (rawPhaseSkills.length > 0) {
+    return rawPhaseSkills.map((raw) => {
+      const normalized = normalizeSkillName(raw.name);
+      const wikiMatch = wikiSkills.find((candidate) => normalizeSkillName(candidate.name) === normalized);
+      return {
+        name: wikiMatch?.name || raw.name || `技能 ${raw.id}`,
+        tag: wikiMatch?.tag || raw.tag || '单攻',
+        desc: wikiMatch?.desc || raw.desc,
+        raw,
+      };
+    });
+  }
+
+  // Fallback for enemies not yet present in the current raw-game-data snapshot.
+  return wikiSkills;
 }
 
 interface PhaseFlags {
@@ -85,18 +135,19 @@ function pickAlly(ctx: Ctx, self: number): number {
 }
 
 /**
- * Enemy AI generated from what the game data and the wiki describe for the enemy: its attack
- * element, whether the current phase's kit has single-target / blast / AoE moves, and whether
- * that phase's skill text mentions slow or burn. Damage multipliers follow the standard enemy
- * attack budget (basic 100% ATK, AoE 75–90%, blast 70%/35%, heavy single 150%) because the
- * wikis publish only qualitative descriptions — see docs/VALIDATION.md.
+ * Hybrid enemy model. When imported game tables exist, skill IDs and PhaseList control phase
+ * eligibility, ConfigAI SkillName values are linked to SkillTriggerKey, and the simple native
+ * UseSequencedSkill policy is replayed. Other ConfigAI decision graphs remain metadata and use
+ * the documented generic cadence fallback; unverified/multi-parameter formulas are not guessed.
  */
 function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: Element, cfg: EnemyBuildOptions): Kit {
   const wiki = getEnemyWiki(enemy.name);
-  const flagsAt = (ctx: Ctx, self: number): PhaseFlags => flagsOf(skillsAtPhase(wiki, ctx.unit(self).phase));
+  const skillSet = getEnemySkillSet(enemy.id);
+  const sequenceSkillIds = skillSet?.sequenceSkillIds ?? [];
+  const usesNativeSkillSequence = Boolean(skillSet?.aiDecisions?.length === 1 && skillSet.aiDecisions[0].sequenceBased && sequenceSkillIds.length > 0);
   const cadence = type === 'boss' ? 2 : type === 'elite' ? 3 : 4;
-  const specialMult = type === 'boss' ? 0.9 : 0.75;
-  const heavyMult = type === 'boss' ? 1.8 : 1.5;
+  const fallbackAoeMult = type === 'boss' ? 0.9 : 0.75;
+  const fallbackHeavyMult = type === 'boss' ? 1.8 : 1.5;
 
   const single: Ability = {
     id: 'basic',
@@ -119,28 +170,79 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
     use: (ctx, self) => {
       const allies = ctx.enemiesOf(self);
       if (allies.length === 0) return;
-      const flags = flagsAt(ctx, self);
-      let targets: number[] = [];
-      if (flags.hasAoe) {
-        targets = allies;
-        ctx.attack(self, targets, atkHit(element, 'skill', specialMult, 0, { name: '全體攻擊' }), 'skill', '全體攻擊');
-      } else if (flags.hasBlast) {
-        const main = pickAlly(ctx, self);
-        // Blast: the main target plus its lineup neighbours on both sides.
-        const at = allies.indexOf(main);
-        const sides = [allies[at - 1], allies[at + 1]].filter((t): t is number => t !== undefined && t !== main);
-        targets = [main, ...sides];
-        ctx.attack(self, main, atkHit(element, 'skill', specialMult, 0, { name: '擴散攻擊' }), 'skill', '擴散攻擊');
-        for (const s of sides) if (ctx.alive(s)) ctx.attack(self, s, atkHit(element, 'skill', specialMult * 0.5, 0, { name: '擴散攻擊' }), 'skill', '擴散攻擊');
+      const phaseSkills = skillsForPhase(enemy, wiki, ctx.unit(self).phase);
+      const turns = Math.max(1, ctx.unit(self).turns);
+      const sequenceId = usesNativeSkillSequence ? sequenceSkillIds[(turns - 1) % sequenceSkillIds.length] : undefined;
+      let selected: RuntimeEnemySkill | undefined;
+
+      // If ConfigAI selects UseSequencedSkill and the sequence IDs are linked to this
+      // MonsterConfig row, follow that game's static sequence. Never replace a sequence
+      // utility/unknown move with a fabricated heavy hit: emit a visible note instead.
+      if (usesNativeSkillSequence && sequenceId) {
+        selected = phaseSkills.find((skill) => skill.raw?.id === sequenceId);
+        if (!selected) {
+          ctx.note(`遊戲 AI 序列要求技能 ${sequenceId}，但它在目前階段不是已建模的傷害技能；本回合保留未建模，不以猜測傷害代替。`);
+          return;
+        }
       } else {
-        const main = pickAlly(ctx, self);
-        targets = [main];
-        ctx.attack(self, main, atkHit(element, 'skill', heavyMult, 0, { name: '強力攻擊' }), 'skill', '強力攻擊');
+        if (phaseSkills.length === 0) {
+          const target = pickAlly(ctx, self);
+          if (target >= 0) ctx.attack(self, target, atkHit(element, 'skill', fallbackHeavyMult, 0, { name: '強力攻擊' }), 'skill', '強力攻擊');
+          return;
+        }
+        selected = phaseSkills[(Math.floor(turns / cadence) - 1 + phaseSkills.length) % phaseSkills.length];
       }
-      for (const t of targets) {
-        if (!ctx.alive(t)) continue;
-        if (flags.slows) tryDebuff(ctx, self, t, { id: 'enemy:slow', name: '減速', kind: 'debuff', stats: { SPD_P: -0.15 }, turns: 2 }, 1.0);
-        if (flags.burns) tryDebuff(ctx, self, t, { id: 'enemy:burn', name: '灼燒', kind: 'dot', turns: 2, dot: { element: 'Fire', name: '灼燒', scaling: { ATK: 0.5 } } }, 1.0);
+      if (!selected) {
+        ctx.note('目前階段沒有可執行的敵方傷害技能資料；本回合不以猜測倍率代替。');
+        return;
+      }
+      const raw = selected.raw;
+      const skillName = selected.name || '敵方特殊攻擊';
+      const skillElement = damageElement(raw?.damageType, element);
+      const targetKind = /群攻/.test(selected.tag) ? 'aoe' : /擴散/.test(selected.tag) ? 'blast' : 'single';
+      const fallbackMultiplier = targetKind === 'aoe' ? fallbackAoeMult : targetKind === 'blast' ? fallbackHeavyMult * 0.65 : fallbackHeavyMult;
+      // A single ParamList value is used only as a candidate when the importer found both
+      // a damage description and a damage element. Multi-parameter rows are never guessed.
+      const multiplier = raw?.directMultiplierCandidate ?? fallbackMultiplier;
+      const toughness = raw?.spHitBase ?? 0;
+      let targets: number[] = [];
+
+      if (targetKind === 'aoe') {
+        targets = allies;
+        ctx.attack(self, targets, atkHit(skillElement, 'skill', multiplier, toughness, { name: skillName }), 'skill', skillName);
+      } else if (targetKind === 'blast') {
+        const main = pickAlly(ctx, self);
+        if (main < 0) return;
+        const at = allies.indexOf(main);
+        const sides = [allies[at - 1], allies[at + 1]].filter((target): target is number => target !== undefined && target !== main);
+        targets = [main, ...sides];
+        ctx.attack(self, main, atkHit(skillElement, 'skill', multiplier, toughness, { name: skillName }), 'skill', skillName);
+        for (const side of sides) if (ctx.alive(side)) {
+          ctx.attack(self, side, atkHit(skillElement, 'skill', multiplier * 0.5, toughness, { name: skillName }), 'skill', skillName);
+        }
+      } else {
+        const target = pickAlly(ctx, self);
+        if (target < 0) return;
+        targets = [target];
+        ctx.attack(self, target, atkHit(skillElement, 'skill', multiplier, toughness, { name: skillName }), 'skill', skillName);
+      }
+
+      for (const target of targets) {
+        if (!ctx.alive(target)) continue;
+        if (/速度降低|减速|降低速度/.test(selected.desc)) {
+          tryDebuff(ctx, self, target, { id: 'enemy:slow', name: '減速', kind: 'debuff', stats: { SPD_P: -0.15 }, turns: 2 }, 1.0);
+        }
+        if (/灼烧/.test(selected.desc)) {
+          tryDebuff(ctx, self, target, { id: 'enemy:burn', name: '灼燒', kind: 'dot', turns: 2, dot: { element: 'Fire', name: '灼燒', scaling: { ATK: 0.5 } } }, 1.0);
+        }
+      }
+      if (/行动延后|行動延後|恐惧萦绕|恐懼縈繞|召唤|召喚/.test(selected.desc)) {
+        ctx.note(`「${skillName}」包含特殊效果；当前版本只模拟伤害/已识别的减速或灼烧，延后、控制或召唤部分尚未建模。`);
+      }
+      if (raw && raw.directMultiplierCandidate !== null) {
+        ctx.note(`倍率数据：${multiplier}（原始单参数候选值，尚未逐技能实战校准）`);
+      } else if (raw) {
+        ctx.note(`技能参数：ParamList [${raw.paramList.join(', ')}]；由于无法安全判定各参数的伤害语义，本次伤害使用通用估算倍率 ${fallbackMultiplier}。`);
       }
     },
   };
@@ -152,8 +254,11 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
     options: () => [{ ability: 'basic', targets: [] }, { ability: 'skill', targets: [] }],
     decide: (ctx: Ctx, self: number) => {
       const turns = ctx.unit(self).turns;
-      const flags = flagsAt(ctx, self);
-      const useSpecial = turns > 0 && turns % cadence === 0 && flags.count > 1;
+      const phaseSkills = skillsForPhase(enemy, wiki, ctx.unit(self).phase);
+      const hasScriptedPool = phaseSkills.length > 0;
+      const useSpecial = usesNativeSkillSequence
+        ? true
+        : turns > 0 && turns % cadence === 0 && (hasScriptedPool || (flagsOf(skillsAtPhase(wiki, ctx.unit(self).phase)).count > 1));
       return { ability: useSpecial ? 'skill' : 'basic', targets: [] };
     },
     modifyHit: (_ctx, _self, mods) => {

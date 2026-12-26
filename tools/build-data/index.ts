@@ -14,6 +14,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import path from 'node:path';
 import { ROOT, rawDir } from '../lib/paths.ts';
 import { buildScenarios } from './scenarios.ts';
+import { buildEnemySkillsDatabase } from './enemy-skills.ts';
 
 const outDir = path.join(ROOT, 'packages', 'data', 'src', 'generated');
 mkdirSync(outDir, { recursive: true });
@@ -538,6 +539,73 @@ for (const [pid, mon] of Object.entries<any>(monsters)) {
 measures.checks.push({ check: 'enemies: bilibili wiki page matched by name', value: enemyWikiMatched, of: Object.keys(enemies).length });
 
 // ---------------------------------------------------------------------------------------------
+// 5. enemy skill data: Dimbreath raw MonsterConfig + MonsterSkillConfig + TextMap
+// ---------------------------------------------------------------------------------------------
+const dimbreathRoot = rawDir('dimbreath');
+const dimbreathManifestPath = path.join(dimbreathRoot, 'manifest.json');
+let enemySkillsDatabase = {
+  version: 'not-crawled',
+  source: 'Dimbreath/TurnBasedGameData (run npm run crawl:enemy-skills)',
+  generatedAt: '',
+  enemies: {} as Record<string, any>,
+  aiProfiles: {} as Record<string, unknown>,
+};
+if (existsSync(dimbreathManifestPath)) {
+  try {
+    const dimManifest = readJson(dimbreathManifestPath) as { revision?: string };
+    const revision = dimManifest.revision;
+    if (revision) {
+      const revisionDir = path.join(dimbreathRoot, revision);
+      const required = [
+        'ExcelOutput/MonsterConfig.json',
+        'ExcelOutput/MonsterTemplateConfig.json',
+        'ExcelOutput/MonsterSkillConfig.json',
+        'TextMap/TextMapCHS.json',
+      ].map((relative) => path.join(revisionDir, relative));
+      if (required.every(existsSync)) {
+        enemySkillsDatabase = buildEnemySkillsDatabase({
+          monsterConfig: readJson(required[0]),
+          monsterTemplateConfig: readJson(required[1]),
+          monsterSkillConfig: readJson(required[2]),
+          textMapCHS: readJson(required[3]),
+          textMapCHT: existsSync(path.join(revisionDir, 'TextMap/TextMapCHT.json'))
+            ? readJson(path.join(revisionDir, 'TextMap/TextMapCHT.json'))
+            : {},
+          selectedEnemyIds: Object.keys(enemies),
+          aiConfigs: (() => {
+            const configs: Record<string, unknown> = {};
+            const monsterRows = Object.values(readJson(required[0])) as Record<string, any>[];
+            const templatesRaw = readJson(required[1]) as Record<string, any> | Record<string, any>[];
+            const templateRows = Array.isArray(templatesRaw) ? templatesRaw : Object.values(templatesRaw);
+            const templates = new Map<string, Record<string, any>>();
+            for (const row of templateRows) templates.set(String(row.MonsterTemplateID ?? row.ID ?? ''), row);
+            for (const row of monsterRows) {
+              const template = templates.get(String(row.MonsterTemplateID ?? '')) ?? {};
+              const aiPath = String(row.OverrideAIPath || template.AIPath || '').replace(/^\/+/, '').replace(/\\/g, '/');
+              if (!aiPath || !aiPath.startsWith('Config/ConfigAI/')) continue;
+              const file = path.join(revisionDir, aiPath);
+              if (existsSync(file) && !configs[aiPath]) configs[aiPath] = readJson(file);
+            }
+            return configs;
+          })(),
+          revision,
+        });
+        const missingIds = Object.keys(enemies).filter((id) => !enemySkillsDatabase.enemies[id]);
+        measures.checks.push({ check: 'enemy skills: raw config linked to generated enemy IDs', value: Object.keys(enemies).length - missingIds.length, of: Object.keys(enemies).length });
+        if (missingIds.length) measures.gaps.push(`enemy skill config missing for ${missingIds.length} generated enemy IDs (examples: ${missingIds.slice(0, 8).join(', ')})`);
+      } else {
+        measures.gaps.push('Dimbreath enemy skill crawl incomplete: MonsterConfig / MonsterSkillConfig / TextMapCHS missing');
+      }
+    }
+  } catch (error) {
+    measures.gaps.push(`Dimbreath enemy skill data could not be parsed: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+if (enemySkillsDatabase.version === 'not-crawled') {
+  measures.gaps.push('Enemy per-skill game config not imported; run npm run crawl:enemy-skills then npm run build:data');
+}
+
+// ---------------------------------------------------------------------------------------------
 // 5. scenario (endgame mode) metadata from the nanoka config tables
 // ---------------------------------------------------------------------------------------------
 const modes: JsonObj = {};
@@ -556,6 +624,7 @@ const sizes = {
   relicSets: writeJson('relicSets.json', { relicSets, mainAt15, mainBase: Object.fromEntries(Object.entries(MAIN_5).map(([key, [base, inc]]) => [key, { base, inc }])), slots, subRolls }),
   enemies: writeJson('enemies.json', { version: '4.8', enemies }),
   enemyWiki: writeJson('enemyWiki.json', { enemyWiki }),
+  enemySkills: writeJson('enemySkills.json', enemySkillsDatabase),
   enemyTables: writeJson('enemyTables.json', { hardTable, eliteTable }),
   modes: writeJson('modes.json', { modes }),
   provenance: writeJson('provenance.json', {
@@ -567,6 +636,7 @@ const sizes = {
       { id: 'miyoushe', name: '米游社·崩坏：星穹铁道WIKI（开拓者笔记）官方 wiki', license: '© miHoYo / HoYoverse; official wiki text with attribution', manifest: '.cache/raw/miyoushe/manifest.json', url: 'https://bbs.mihoyo.com/sr/wiki/' },
       { id: 'biligame', name: 'wiki.biligame.com/sr（Bilibili 崩坏：星穹铁道 WIKI）', license: '© Bilibili; community wiki with attribution', manifest: '.cache/raw/biligame/manifest.json', url: 'https://wiki.biligame.com/sr/' },
       { id: 'nanoka', name: 'static.nanoka.cc (game config tables, referenced by hsr-trend.cduyzh.top)', license: 'No license stated by the host; game config data © miHoYo / HoYoverse, republished by nanoka.cc', manifest: '.cache/raw/nanoka/nanoka-manifest.json', url: 'https://static.nanoka.cc/manifest.json' },
+      { id: 'dimbreath', name: 'Dimbreath/TurnBasedGameData (MonsterConfig, MonsterSkillConfig, TextMap)', license: 'Upstream does not state an explicit data licence; game configuration and localized text © miHoYo / HoYoverse; source attribution retained.', manifest: '.cache/raw/dimbreath/manifest.json', url: 'https://gitlab.com/Dimbreath/turnbasedgamedata' },
       { id: 'hsrtrend', name: 'hsr-trend.cduyzh.top (endgame statistics site; formula reference, no data copied)', url: 'https://hsr-trend.cduyzh.top/trends/fiction' },
     ],
     coverage: {
@@ -577,6 +647,11 @@ const sizes = {
       relicSets: Object.keys(relicSets).length,
       enemies: Object.keys(enemies).length,
       enemiesWithWiki: enemyWikiMatched,
+      enemySkillSets: Object.keys(enemySkillsDatabase.enemies).length,
+      enemySkillRecords: Object.values<any>(enemySkillsDatabase.enemies).reduce((sum, item) => sum + (item.skills?.length ?? 0), 0),
+      enemyAiProfiles: Object.keys(enemySkillsDatabase.aiProfiles).length,
+      enemyAiDecisions: Object.values<any>(enemySkillsDatabase.enemies).reduce((sum, item) => sum + (item.aiDecisions?.length ?? 0), 0),
+      enemiesWithNativeSkillSequence: Object.values<any>(enemySkillsDatabase.enemies).filter((item) => item.sequenceSkillIds?.length > 0).length,
     },
     gaps: measures.gaps,
   }),

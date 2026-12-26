@@ -5,6 +5,7 @@ import relicSetsJson from './generated/relicSets.json' with { type: 'json' };
 import enemiesJson from './generated/enemies.json' with { type: 'json' };
 import enemyWikiJson from './generated/enemyWiki.json' with { type: 'json' };
 import enemyTablesJson from './generated/enemyTables.json' with { type: 'json' };
+import enemySkillsJson from './generated/enemySkills.json' with { type: 'json' };
 import modesJson from './generated/modes.json' with { type: 'json' };
 import provenanceJson from './generated/provenance.json' with { type: 'json' };
 import scenariosJson from './generated/scenarios.json' with { type: 'json' };
@@ -124,6 +125,68 @@ export interface EnemyData {
   mods: EnemyMods;
 }
 
+export interface EnemySkillRecordData {
+  id: string;
+  name: string;
+  tag: string;
+  desc: string;
+  typeDesc: string;
+  attackType: string;
+  damageType: string;
+  skillEffect: string;
+  triggerKey: string;
+  aiCd: number | null;
+  aiIcd: number | null;
+  phaseList: number[];
+  paramList: number[];
+  simpleParamList: number[];
+  spHitBase: number | null;
+  delayRatio: number | null;
+  isThreat: boolean;
+  extraEffectIds: string[];
+  modifierList: unknown[];
+  directMultiplierCandidate: number | null;
+  multiplierEvidence: string;
+}
+
+export interface EnemyAIAxisData {
+  type: string;
+  skillName: string;
+  initialCd: number | null;
+  cd: number | null;
+  checkScore: number | null;
+  successScore: number | null;
+}
+
+export interface EnemyAIDecisionData {
+  decisionName: string;
+  weight: number | null;
+  skillNames: string[];
+  taskTypes: string[];
+  targetSelectors: string[];
+  axes: EnemyAIAxisData[];
+  sequenceBased: boolean;
+}
+
+export interface EnemySkillSetData {
+  id: string;
+  name: string;
+  skillIds: string[];
+  summonIds: string[];
+  templateId: string;
+  aiPath: string;
+  aiSkillSequence: unknown[];
+  overrideAiSkillSequence: unknown[];
+  sequenceSkillIds: string[];
+  monsterStrategy: unknown[];
+  overrideSkillParams: unknown[];
+  dynamicValues: unknown[];
+  customValues: unknown[];
+  customValueTags: string[];
+  aiDecisions: EnemyAIDecisionData[];
+  skills: EnemySkillRecordData[];
+}
+
 export interface EnemyWikiData {
   type: string;
   attackElement?: Element;
@@ -145,6 +208,9 @@ export const RELIC_SLOTS = relicSetsJson.slots as unknown as Record<'head' | 'ha
 export const SUB_ROLLS = relicSetsJson.subRolls as unknown as Record<string, number[]>;
 export const ENEMIES = enemiesJson.enemies as unknown as Record<string, EnemyData>;
 export const ENEMY_WIKI = enemyWikiJson.enemyWiki as unknown as Record<string, EnemyWikiData>;
+export const ENEMY_SKILLS_VERSION: string = enemySkillsJson.version;
+export const ENEMY_SKILLS = enemySkillsJson.enemies as unknown as Record<string, EnemySkillSetData>;
+export const ENEMY_SKILL_AI_PROFILES = (enemySkillsJson.aiProfiles ?? {}) as Record<string, unknown>;
 export const MAIN_STATS_5 = {
   head: ['HP'] as StatKey[],
   hands: ['ATK'] as StatKey[],
@@ -182,6 +248,9 @@ export function getEnemy(id: string): EnemyData | undefined {
 }
 export function getEnemyWiki(name: string): EnemyWikiData | undefined {
   return ENEMY_WIKI[name];
+}
+export function getEnemySkillSet(enemyId: string): EnemySkillSetData | undefined {
+  return ENEMY_SKILLS[enemyId];
 }
 
 /**
