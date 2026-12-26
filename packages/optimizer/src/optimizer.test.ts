@@ -88,7 +88,9 @@ describe('optimizer', () => {
   it('evaluates keep-turn chains (龍力自在 → enhanced basic) as one turn instead of pruning the setup actions', () => {
     const config: SimConfig = {
       team: [{ characterId: '1213', technique: false, relics: relics('102', '301', 'Imaginary_DMG', 'ATK_P') }],
-      enemies: [{ enemyId: '501211002', level: 85, growth: 1, hpMult: 0.5, count: 1 }],
+      // Keep the imported real 2.8× enemy Skill01 from dominating this optimizer
+      // regression: this test exercises the Imbibitor Lunae keep-turn chain, not enemy lethality.
+      enemies: [{ enemyId: '501211002', level: 85, growth: 1, hpMult: 0.5, atkMult: 0.05, count: 1 }],
     };
     const result = optimizeActions(config, { beamWidth: 8, maxDepth: 16 });
     expect(result.outcome).toBe('win');

@@ -13,7 +13,7 @@ function simulate(config: SimConfig, driver?: Driver, options: Parameters<typeof
 
 describe('Seele kit', () => {
   it('clears a weak enemy and triggers Resurgence (extra turn + Amplification)', () => {
-    const b = simulate({ team: [{ characterId: '1102', technique: false }], enemies: [{ enemyId: '501211002', level: 85, growth: 1, hpMult: 0.01 }] });
+    const b = simulate({ team: [{ characterId: '1102', technique: false }], enemies: [{ enemyId: '501211002', level: 85, growth: 1, hpMult: 0.01, atkMult: 0.05 }] });
     expect(b.st.outcome).toBe('win');
     const text = logText(b);
     expect(text).toContain('天賦【再現】觸發');
@@ -69,7 +69,7 @@ describe('Bronya kit', () => {
 describe('Tingyun kit', () => {
   it('grants Benediction and adds Lightning DMG when the blessed ally attacks', () => {
     const b = simulate(
-      { team: [{ characterId: '1202' }, { characterId: '1102', technique: false }], enemies: [{ enemyId: '501211002', level: 85, growth: 1, hpMult: 200 }] },
+      { team: [{ characterId: '1202' }, { characterId: '1102', technique: false }], enemies: [{ enemyId: '501211002', level: 85, growth: 1, hpMult: 200, atkMult: 0.05 }] },
       autoDriver({ ults: 'never' }),
       { maxSteps: 40 },
     );
@@ -119,9 +119,12 @@ describe('Asta kit', () => {
 });
 
 describe('Jing Yuan kit and Lightning-Lord', () => {
+  // With native enemy skills (enemySkills.json) a Lv85 pair hits for ~600: keep them weak so he lives to summon the Lightning-Lord.
+  const weakEnemies = [{ enemyId: '501211002', level: 85, growth: 1, hpMult: 200, count: 2, atkMult: 0.05 }];
+
   it('builds Lightning-Lord hits with the skill and lets it act', () => {
     const b = simulate(
-      { team: [{ characterId: '1204', technique: false }], enemies: [{ enemyId: '501211002', level: 85, growth: 1, hpMult: 200, count: 2 }] },
+      { team: [{ characterId: '1204', technique: false }], enemies: weakEnemies },
       autoDriver({ ults: 'never' }),
       { maxSteps: 80 },
     );
@@ -135,7 +138,7 @@ describe('Jing Yuan kit and Lightning-Lord', () => {
   it('empowers the Lightning-Lord with the 奇緣星魂 node', () => {
     const b = createSimulation({
       team: [{ characterId: '1204', extraEidolon: true, technique: false }],
-      enemies: [{ enemyId: '501211002', level: 85, growth: 1, hpMult: 500, count: 2 }],
+      enemies: [{ ...weakEnemies[0], hpMult: 500 }],
     });
     // Battle start: empowered for 4 turns
     expect(b.st.units[0].statuses.some((s) => s.id === 'jy:empowered')).toBe(true);

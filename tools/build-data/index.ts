@@ -13,6 +13,8 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { ROOT, rawDir } from '../lib/paths.ts';
+import { parseJsonPreservingHashIntegers } from '../lib/lossless-json.ts';
+import { PINNED_DATA_VERSION } from '../lib/version.ts';
 import { buildScenarios } from './scenarios.ts';
 import { buildEnemySkillsDatabase } from './enemy-skills.ts';
 
@@ -436,7 +438,7 @@ if (subRolls.SPD) subRolls.SPD = [2, 2.3, 2.6];
 // ---------------------------------------------------------------------------------------------
 // 4. enemies: game config tables (nanoka) + Bilibili wiki numeric fields
 // ---------------------------------------------------------------------------------------------
-const nk = rawDir('nanoka', 'hsr-4.8');
+const nk = rawDir('nanoka', `hsr-${PINNED_DATA_VERSION}`);
 const monsters = readJson(path.join(nk, 'monster.json'));
 const monsterValues = readJson(path.join(nk, 'monstervalue.json'));
 const hardLevel = readJson(path.join(nk, 'HardLevelGroup.json')) as JsonObj[];
@@ -563,19 +565,23 @@ if (existsSync(dimbreathManifestPath)) {
         'TextMap/TextMapCHS.json',
       ].map((relative) => path.join(revisionDir, relative));
       if (required.every(existsSync)) {
+        // Dimbreath TextMap references are unsigned 64-bit hashes. Preserve them as
+        // strings before JSON.parse can round them beyond Number.MAX_SAFE_INTEGER.
+        const readDimbreathJson = (file: string): any =>
+          parseJsonPreservingHashIntegers(readFileSync(file, 'utf8'));
         enemySkillsDatabase = buildEnemySkillsDatabase({
-          monsterConfig: readJson(required[0]),
-          monsterTemplateConfig: readJson(required[1]),
-          monsterSkillConfig: readJson(required[2]),
-          textMapCHS: readJson(required[3]),
+          monsterConfig: readDimbreathJson(required[0]) as any,
+          monsterTemplateConfig: readDimbreathJson(required[1]) as any,
+          monsterSkillConfig: readDimbreathJson(required[2]) as any,
+          textMapCHS: readDimbreathJson(required[3]) as Record<string, unknown>,
           textMapCHT: existsSync(path.join(revisionDir, 'TextMap/TextMapCHT.json'))
-            ? readJson(path.join(revisionDir, 'TextMap/TextMapCHT.json'))
+            ? readDimbreathJson(path.join(revisionDir, 'TextMap/TextMapCHT.json')) as Record<string, unknown>
             : {},
           selectedEnemyIds: Object.keys(enemies),
           aiConfigs: (() => {
             const configs: Record<string, unknown> = {};
-            const monsterRows = Object.values(readJson(required[0])) as Record<string, any>[];
-            const templatesRaw = readJson(required[1]) as Record<string, any> | Record<string, any>[];
+            const monsterRows = Object.values(readDimbreathJson(required[0]) as Record<string, any>) as Record<string, any>[];
+            const templatesRaw = readDimbreathJson(required[1]) as Record<string, any> | Record<string, any>[];
             const templateRows = Array.isArray(templatesRaw) ? templatesRaw : Object.values(templatesRaw);
             const templates = new Map<string, Record<string, any>>();
             for (const row of templateRows) templates.set(String(row.MonsterTemplateID ?? row.ID ?? ''), row);
@@ -584,7 +590,7 @@ if (existsSync(dimbreathManifestPath)) {
               const aiPath = String(row.OverrideAIPath || template.AIPath || '').replace(/^\/+/, '').replace(/\\/g, '/');
               if (!aiPath || !aiPath.startsWith('Config/ConfigAI/')) continue;
               const file = path.join(revisionDir, aiPath);
-              if (existsSync(file) && !configs[aiPath]) configs[aiPath] = readJson(file);
+              if (existsSync(file) && !configs[aiPath]) configs[aiPath] = readDimbreathJson(file);
             }
             return configs;
           })(),
@@ -618,17 +624,17 @@ for (const [key, file] of [['moc', 'maze.json'], ['fiction', 'maze_extra.json'],
 // 6. write outputs
 // ---------------------------------------------------------------------------------------------
 const sizes = {
-  characters: writeJson('characters.json', { version: '4.8', characters }),
+  characters: writeJson('characters.json', { version: PINNED_DATA_VERSION, characters }),
   scenarios: writeJson('scenarios.json', buildScenarios()),
-  lightCones: writeJson('lightCones.json', { version: '4.8', lightCones }),
+  lightCones: writeJson('lightCones.json', { version: PINNED_DATA_VERSION, lightCones }),
   relicSets: writeJson('relicSets.json', { relicSets, mainAt15, mainBase: Object.fromEntries(Object.entries(MAIN_5).map(([key, [base, inc]]) => [key, { base, inc }])), slots, subRolls }),
-  enemies: writeJson('enemies.json', { version: '4.8', enemies }),
+  enemies: writeJson('enemies.json', { version: PINNED_DATA_VERSION, enemies }),
   enemyWiki: writeJson('enemyWiki.json', { enemyWiki }),
   enemySkills: writeJson('enemySkills.json', enemySkillsDatabase),
   enemyTables: writeJson('enemyTables.json', { hardTable, eliteTable }),
   modes: writeJson('modes.json', { modes }),
   provenance: writeJson('provenance.json', {
-    version: '4.8',
+    version: PINNED_DATA_VERSION,
     builtAt: new Date().toISOString(),
     sources: [
       { id: 'mar7th', name: 'Mar-7th/StarRailRes (index_min/cht)', license: 'MIT', manifest: '.cache/raw/mar7th/manifest.json', url: 'https://github.com/Mar-7th/StarRailRes', commit: '03907e798b46f9eb109a1f882055cdf49ce3d374' },

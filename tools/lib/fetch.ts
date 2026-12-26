@@ -30,7 +30,9 @@ async function fetchOnce(url: string, timeoutMs: number, headers: Record<string,
     return new Uint8Array(await response.arrayBuffer());
   } catch (error) {
     if (error instanceof FetchError) throw error;
-    throw new FetchError(url, undefined, error instanceof Error ? `${error.name}: ${error.message}` : String(error));
+    // Every connection-level failure surfaces as "fetch failed"; the actual reason is only on `cause`.
+    const cause = error instanceof Error && error.cause instanceof Error ? ` (${(error.cause as { code?: string }).code ?? error.cause.message})` : '';
+    throw new FetchError(url, undefined, (error instanceof Error ? `${error.name}: ${error.message}` : String(error)) + cause);
   } finally {
     clearTimeout(timer);
   }

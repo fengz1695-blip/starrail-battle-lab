@@ -1,4 +1,5 @@
-import { appendFileSync, existsSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { BROWSER_UA, FetchError } from './fetch.ts';
 
@@ -24,8 +25,10 @@ export async function downloadResumable(url: string, targetPath: string, options
   const stallMs = options.stallMs ?? 45_000;
   const maxAttempts = options.maxAttempts ?? 60;
   const partPath = `${targetPath}.part`;
+  mkdirSync(path.dirname(targetPath), { recursive: true });
   let expected: number | undefined;
   let attempts = 0;
+  let lastError: unknown;
 
   while (attempts < maxAttempts) {
     attempts++;
@@ -69,6 +72,7 @@ export async function downloadResumable(url: string, targetPath: string, options
     } catch (error) {
       if (isPermanent(error)) throw error;
       // Transient (stall, reset, timeout): fall through and resume.
+      lastError = error;
     } finally {
       clearTimeout(stallTimer);
     }
@@ -80,7 +84,9 @@ export async function downloadResumable(url: string, targetPath: string, options
 
   const size = existsSync(partPath) ? statSync(partPath).size : 0;
   if (expected === undefined || size < expected) {
-    throw new FetchError(url, undefined, `incomplete download after ${attempts} attempts: ${size}/${expected ?? '?'} bytes`);
+    // Name the last failure: a reason that never changes across attempts is not a flaky link.
+    const reason = lastError instanceof Error ? `${lastError.name}: ${lastError.message}` : 'connection closed early';
+    throw new FetchError(url, undefined, `incomplete download after ${attempts} attempts: ${size}/${expected ?? '?'} bytes (last error: ${reason})`);
   }
   if (size > expected) {
     // More bytes than announced: the object changed mid-download. Start over once, cleanly.

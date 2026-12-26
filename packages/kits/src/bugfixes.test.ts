@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { advance, createBattle } from '../../engine/src/index.ts';
+import { advance, createBattle, type UnitDef } from '../../engine/src/index.ts';
 import type { RelicLoadout } from '../../data/src/index.ts';
 import {
   SIM_RULES,
@@ -467,5 +467,63 @@ describe('character and equipment regressions', () => {
     sol.ctx.hit(1, se, { element: 'Quantum', kind: 'skill', baseOverride: 1e9 });
     // Kafka A4 掠奪 (+5 Energy on Shocked enemy death) + 24003 Solitary Healing S1 (+4 Energy) = 9.
     expect(sol.st.units[0].energy).toBeCloseTo(9, 6);
+  });
+});
+
+
+describe('Hoolay raw ConfigAI replay', () => {
+  const trainingAlly = (): UnitDef => ({
+    key: 'test:training-dummy',
+    name: '训练靶',
+    side: 'ally',
+    order: 0,
+    element: 'Physical',
+    level: 80,
+    base: { HP: 100000, ATK: 100, DEF: 100, SPD: 100 },
+    trace: {},
+    equipment: {},
+    maxEnergy: 0,
+    kit: {
+      id: 'test:training-dummy',
+      abilities: { basic: { id: 'basic', kind: 'basic', use: () => {} } },
+    },
+  });
+
+  it('replays Hoolay phase-one AIFlag rotation and maps Skill02 main/adjacent parameters', () => {
+    const foe = buildEnemyUnit({ enemyId: '203401003', level: 85, unitHp: 100000 }, 1);
+    const b = createBattle([trainingAlly(), foe], { log: true });
+    const enemy = 1;
+    b.ctx.addShield(0, { id: 'test:shield', name: '测试护盾', amount: 1000000, source: 0 });
+    const skill = b.defs[enemy].kit.abilities.skill;
+    for (let i = 0; i < 4; i++) {
+      skill.use(b.ctx, enemy, []);
+      b.ctx.emit({ type: 'turnEnd', unit: enemy, extra: false });
+    }
+    const names = b.st.log
+      .filter((entry) => entry.kind === 'hit')
+      .map((entry) => String((entry.data as { name?: string } | undefined)?.name ?? ''));
+    expect(names).toEqual(['碎剑为牙', '斩铁成爪', '碎剑为牙', '雷动风咆，摧枯灭朽']);
+    expect(b.st.log.some((entry) => entry.text.includes('主目标 1.8 倍、相邻目标 1.5 倍'))).toBe(true);
+  });
+
+  it('models full Hoolay third-phase Moon Rage, Skill03 power stacks, and break removal', () => {
+    const foe = buildEnemyUnit({ enemyId: '2034012', level: 85, unitHp: 100000 }, 1);
+    const b = createBattle([trainingAlly(), foe], { log: true });
+    const enemy = 1;
+    const before = b.ctx.stats(enemy).SPD ?? 0;
+    b.st.units[enemy].phase = 2;
+    b.ctx.emit({ type: 'phaseChange', unit: enemy, phase: 2 });
+    expect(b.ctx.status(enemy, 'enemy:hoolay:moon-rage')).toBeTruthy();
+    expect(b.ctx.stats(enemy).SPD).toBeCloseTo(before * 1.3, 6);
+
+    b.ctx.addShield(0, { id: 'test:shield', name: '测试护盾', amount: 1000000, source: 0 });
+    const skill = b.defs[enemy].kit.abilities.skill;
+    skill.use(b.ctx, enemy, []); // phase 3: Skill04
+    b.ctx.emit({ type: 'turnEnd', unit: enemy, extra: false });
+    skill.use(b.ctx, enemy, []); // phase 3: Skill03
+    expect(b.ctx.stacks(enemy, 'enemy:hoolay:red-moon-power')).toBe(1);
+
+    b.ctx.emit({ type: 'break', target: enemy, source: 0, element: 'Physical' });
+    expect(b.ctx.status(enemy, 'enemy:hoolay:moon-rage')).toBeUndefined();
   });
 });

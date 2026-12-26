@@ -66,7 +66,14 @@ function skillsForPhase(enemy: EnemyData, wiki: EnemyWikiData | undefined, phase
   const phaseNumber = phaseIndex + 1;
   // ConfigAI task nodes refer to skill trigger keys (e.g. Skill01/Skill02).
   // Use those links to avoid treating passive/threat-only entries as normal AI actions.
-  const aiSkillNames = new Set((skillSet?.aiDecisions ?? []).flatMap((decision) => decision.skillNames));
+  // Only use AI SkillName -> SkillTriggerKey filtering when the profile identity matches
+  // the referenced template. Generic or mismatched upstream profiles remain visible metadata,
+  // but must not silently hide real skills from the enemy's native SkillList.
+  const aiSkillNames = new Set(
+    skillSet?.aiSkillLinkStatus === 'complete'
+      ? (skillSet.aiDecisions ?? []).flatMap((decision) => decision.skillNames)
+      : [],
+  );
 
   // MonsterConfig.SkillList + MonsterSkillConfig.PhaseList are the game's own link and
   // phase applicability data. Prefer this list over community-wiki skill sections whenever
@@ -74,7 +81,12 @@ function skillsForPhase(enemy: EnemyData, wiki: EnemyWikiData | undefined, phase
   const rawPhaseSkills = rawSkills.filter((raw) => {
     if (raw.phaseList.length && !raw.phaseList.includes(phaseNumber)) return false;
     if (aiSkillNames.size > 0 && raw.triggerKey && !aiSkillNames.has(raw.triggerKey)) return false;
-    if (!raw.damageType || /Passive|Talent/i.test(raw.attackType) || /天赋|被动|强化|其他/.test(raw.tag)) return false;
+    const hasDamageSemantics = Boolean(raw.damageType) || /造成.{0,16}(伤害|属性伤害)/.test(raw.desc);
+    if (!hasDamageSemantics || /Passive|Talent/i.test(raw.attackType) || /天赋|被动|强化|其他/.test(raw.tag)) return false;
+    // On an upstream identity mismatch, threat-flagged actions are often reactive/passive
+    // (e.g. Hoolay's Irate-triggered finisher); keep them in the inspector but don't inject
+    // them into the generic turn-by-turn rotation.
+    if (skillSet?.aiSkillLinkStatus === 'partial' && raw.isThreat) return false;
     return true;
   });
   if (rawPhaseSkills.length > 0) {
@@ -134,6 +146,21 @@ function pickAlly(ctx: Ctx, self: number): number {
   return pool[pool.length - 1];
 }
 
+
+interface HoolayRuntimeState { phaseTurns: number }
+
+function hoolayRuntimeState(ctx: Ctx, self: number): HoolayRuntimeState {
+  const current = ctx.unit(self).mods[0] as HoolayRuntimeState | null | undefined;
+  if (current && typeof current === 'object') return current;
+  const created = { phaseTurns: 0 };
+  ctx.unit(self).mods[0] = created;
+  return created;
+}
+
+function isHoolayFamily(enemy: EnemyData): boolean {
+  return enemy.id.startsWith('203401');
+}
+
 /**
  * Hybrid enemy model. When imported game tables exist, skill IDs and PhaseList control phase
  * eligibility, ConfigAI SkillName values are linked to SkillTriggerKey, and the simple native
@@ -145,6 +172,14 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
   const skillSet = getEnemySkillSet(enemy.id);
   const sequenceSkillIds = skillSet?.sequenceSkillIds ?? [];
   const usesNativeSkillSequence = Boolean(skillSet?.aiDecisions?.length === 1 && skillSet.aiDecisions[0].sequenceBased && sequenceSkillIds.length > 0);
+  const isHoolay = isHoolayFamily(enemy);
+  const isFullHoolay = isHoolay && (skillSet?.skills ?? []).some((skill) => skill.triggerKey === 'SkillP04' && /三阶段.*月狂|进入三阶段.*月狂/.test(skill.desc));
+  const hoolayCycles = isHoolay && skillSet?.aiSkillLinkStatus === 'complete'
+    && (skillSet.aiPath ?? '').includes('LycanKing')
+    ? skillSet.aiSkillCycles ?? []
+    : [];
+  const hasHoolayCycle = hoolayCycles.length > 0;
+  const hoolayCycleForPhase = (phaseIndex: number) => hoolayCycles.find((cycle) => cycle.phase === phaseIndex + 1);
   const cadence = type === 'boss' ? 2 : type === 'elite' ? 3 : 4;
   const fallbackAoeMult = type === 'boss' ? 0.9 : 0.75;
   const fallbackHeavyMult = type === 'boss' ? 1.8 : 1.5;
@@ -172,13 +207,29 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
       if (allies.length === 0) return;
       const phaseSkills = skillsForPhase(enemy, wiki, ctx.unit(self).phase);
       const turns = Math.max(1, ctx.unit(self).turns);
+      if ((skillSet?.aiProfileStatus === 'mismatch' || skillSet?.aiSkillLinkStatus === 'partial') && turns === 1) {
+        ctx.note(`AI 配置存在待核对项：${skillSet.aiProfileWarnings?.join('；') || `技能触发键关联状态为 ${skillSet.aiSkillLinkStatus}`}；技能过滤仅采用已验证的 SkillName/SkillTriggerKey 关联。`);
+      }
       const sequenceId = usesNativeSkillSequence ? sequenceSkillIds[(turns - 1) % sequenceSkillIds.length] : undefined;
+      const runtime = isHoolay ? hoolayRuntimeState(ctx, self) : { phaseTurns: 0 };
+      const hoolayCycle = hasHoolayCycle ? hoolayCycleForPhase(ctx.unit(self).phase) : undefined;
+      const cycleSkillName = hoolayCycle?.skills?.length
+        ? hoolayCycle.skills[runtime.phaseTurns % hoolayCycle.skills.length]
+        : undefined;
       let selected: RuntimeEnemySkill | undefined;
 
+      // Hoolay's ConfigAI uses an AIFlag state machine. For linked LycanKing
+      // profiles, replay the extracted phase-specific SkillName transitions.
+      if (cycleSkillName) {
+        selected = phaseSkills.find((skill) => skill.raw?.triggerKey === cycleSkillName);
+        if (!selected) {
+          ctx.note(`呼雷 AI 当前阶段要求 ${cycleSkillName}，但该技能未通过本阶段 SkillList/PhaseList 校验；本回合不以其他技能代替。`);
+          return;
+        }
       // If ConfigAI selects UseSequencedSkill and the sequence IDs are linked to this
       // MonsterConfig row, follow that game's static sequence. Never replace a sequence
       // utility/unknown move with a fabricated heavy hit: emit a visible note instead.
-      if (usesNativeSkillSequence && sequenceId) {
+      } else if (usesNativeSkillSequence && sequenceId) {
         selected = phaseSkills.find((skill) => skill.raw?.id === sequenceId);
         if (!selected) {
           ctx.note(`遊戲 AI 序列要求技能 ${sequenceId}，但它在目前階段不是已建模的傷害技能；本回合保留未建模，不以猜測傷害代替。`);
@@ -199,12 +250,21 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
       const raw = selected.raw;
       const skillName = selected.name || '敵方特殊攻擊';
       const skillElement = damageElement(raw?.damageType, element);
-      const targetKind = /群攻/.test(selected.tag) ? 'aoe' : /擴散/.test(selected.tag) ? 'blast' : 'single';
+      const targetKind = /群攻/.test(selected.tag) || /除自身外的所有目标|对我方全体|对我方所有目标/.test(selected.desc)
+        ? 'aoe' : /擴散|扩散/.test(selected.tag) ? 'blast' : 'single';
       const fallbackMultiplier = targetKind === 'aoe' ? fallbackAoeMult : targetKind === 'blast' ? fallbackHeavyMult * 0.65 : fallbackHeavyMult;
-      // A single ParamList value is used only as a candidate when the importer found both
-      // a damage description and a damage element. Multi-parameter rows are never guessed.
-      const multiplier = raw?.directMultiplierCandidate ?? fallbackMultiplier;
+      // Hoolay's Skill02 has explicit main/adjacent parameters. For multi-parameter
+      // Skill03/04, the first entry is retained as a candidate, not a fully verified formula.
+      const hoolayDamageCandidate = isHoolay && raw?.triggerKey !== 'Skill02'
+        && Boolean(raw?.paramList.length) && /造成.{0,16}(伤害|属性伤害)/.test(selected.desc)
+        ? raw!.paramList[0]
+        : null;
+      const multiplier = raw?.directMultiplierCandidate ?? hoolayDamageCandidate ?? fallbackMultiplier;
       const toughness = raw?.spHitBase ?? 0;
+      const hoolayBlastRatios = isHoolay && raw?.triggerKey === 'Skill02'
+        && /指定我方单体及相邻目标/.test(selected.desc) && raw.paramList.length === 2
+        ? raw.paramList
+        : null;
       let targets: number[] = [];
 
       if (targetKind === 'aoe') {
@@ -216,9 +276,14 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
         const at = allies.indexOf(main);
         const sides = [allies[at - 1], allies[at + 1]].filter((target): target is number => target !== undefined && target !== main);
         targets = [main, ...sides];
-        ctx.attack(self, main, atkHit(skillElement, 'skill', multiplier, toughness, { name: skillName }), 'skill', skillName);
+        const mainMultiplier = hoolayBlastRatios?.[0] ?? multiplier;
+        const sideMultiplier = hoolayBlastRatios?.[1] ?? multiplier * 0.5;
+        ctx.attack(self, main, atkHit(skillElement, 'skill', mainMultiplier, toughness, { name: skillName }), 'skill', skillName);
         for (const side of sides) if (ctx.alive(side)) {
-          ctx.attack(self, side, atkHit(skillElement, 'skill', multiplier * 0.5, toughness, { name: skillName }), 'skill', skillName);
+          ctx.attack(self, side, atkHit(skillElement, 'skill', sideMultiplier, toughness, { name: skillName }), 'skill', skillName);
+        }
+        if (hoolayBlastRatios) {
+          ctx.note(`已按呼雷原始技能参数分别计算主目标 ${mainMultiplier} 倍、相邻目标 ${sideMultiplier} 倍；参数语义由技能“指定单体及相邻目标”校验。`);
         }
       } else {
         const target = pickAlly(ctx, self);
@@ -236,12 +301,26 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
           tryDebuff(ctx, self, target, { id: 'enemy:burn', name: '灼燒', kind: 'dot', turns: 2, dot: { element: 'Fire', name: '灼燒', scaling: { ATK: 0.5 } } }, 1.0);
         }
       }
+      if (isFullHoolay && raw?.triggerKey === 'Skill03') {
+        // SkillP05 / 赤月之力: each Skill03 use increases Hoolay's outgoing damage by 5%.
+        ctx.apply(self, {
+          id: 'enemy:hoolay:red-moon-power',
+          name: '赤月之力',
+          kind: 'buff',
+          stats: { DMG_P: 0.05 },
+          maxStacks: 99,
+        }, self);
+        ctx.note('触发「赤月之力」：呼雷每次施放「雷动风咆，摧枯灭朽」后，造成的伤害提高 5%。');
+      }
       if (/行动延后|行動延後|恐惧萦绕|恐懼縈繞|召唤|召喚/.test(selected.desc)) {
-        ctx.note(`「${skillName}」包含特殊效果；当前版本只模拟伤害/已识别的减速或灼烧，延后、控制或召唤部分尚未建模。`);
+        ctx.note(`「${skillName}」包含特殊效果；当前版本只模拟伤害/已识别的减速或灼烧，延后、恐惧控制或召唤行动部分尚未完整建模。`);
+      }
+      if (hoolayDamageCandidate !== null) {
+        ctx.note(`呼雷技能参数拟合：使用 ParamList 首项 ${hoolayDamageCandidate} 作为伤害倍率候选；该多参数映射仍需逐技能实战校准。`);
       }
       if (raw && raw.directMultiplierCandidate !== null) {
         ctx.note(`倍率数据：${multiplier}（原始单参数候选值，尚未逐技能实战校准）`);
-      } else if (raw) {
+      } else if (raw && hoolayDamageCandidate === null && !hoolayBlastRatios) {
         ctx.note(`技能参数：ParamList [${raw.paramList.join(', ')}]；由于无法安全判定各参数的伤害语义，本次伤害使用通用估算倍率 ${fallbackMultiplier}。`);
       }
     },
@@ -250,15 +329,40 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
   return {
     id: `enemykit:${enemy.id}`,
     name: enemy.name,
+    ...(isHoolay ? {
+      createState: () => ({ phaseTurns: 0 }),
+      on: (event: import('../../engine/src/events.ts').GameEvent, ctx: Ctx, self: number) => {
+        const runtime = hoolayRuntimeState(ctx, self);
+        if (event.type === 'turnEnd' && event.unit === self) runtime.phaseTurns += 1;
+        if (event.type === 'phaseChange' && event.unit === self) {
+          runtime.phaseTurns = 0;
+          if (isFullHoolay && event.phase >= 2) {
+            ctx.apply(self, {
+              id: 'enemy:hoolay:moon-rage',
+              name: '月狂',
+              kind: 'buff',
+              stats: { SPD_P: 0.3 },
+            }, self);
+            ctx.note('呼雷进入第三阶段，触发「呼召」：立即进入月狂状态（速度提高 30%）；狼群行动加速尚未建模。');
+          }
+        }
+        if (event.type === 'break' && event.target === self && isFullHoolay) {
+          if (ctx.removeStatus(self, 'enemy:hoolay:moon-rage')) {
+            ctx.note('呼雷被击破，「月狂」状态结束。');
+          }
+        }
+      },
+    } : {}),
     abilities: { basic: single, skill: special },
     options: () => [{ ability: 'basic', targets: [] }, { ability: 'skill', targets: [] }],
     decide: (ctx: Ctx, self: number) => {
       const turns = ctx.unit(self).turns;
-      const phaseSkills = skillsForPhase(enemy, wiki, ctx.unit(self).phase);
+      const phaseIndex = ctx.unit(self).phase;
+      const phaseSkills = skillsForPhase(enemy, wiki, phaseIndex);
       const hasScriptedPool = phaseSkills.length > 0;
-      const useSpecial = usesNativeSkillSequence
+      const useSpecial = ((hasHoolayCycle && Boolean(hoolayCycleForPhase(phaseIndex))) || usesNativeSkillSequence)
         ? true
-        : turns > 0 && turns % cadence === 0 && (hasScriptedPool || (flagsOf(skillsAtPhase(wiki, ctx.unit(self).phase)).count > 1));
+        : turns > 0 && turns % cadence === 0 && (hasScriptedPool || (flagsOf(skillsAtPhase(wiki, phaseIndex)).count > 1));
       return { ability: useSpecial ? 'skill' : 'basic', targets: [] };
     },
     modifyHit: (_ctx, _self, mods) => {

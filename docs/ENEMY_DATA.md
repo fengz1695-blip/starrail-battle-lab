@@ -10,7 +10,7 @@ The enemy data crawler reads a pinned revision of Dimbreath's `TurnBasedGameData
 - `TextMap/TextMapCHS.json` and `TextMap/TextMapCHT.json`: localized skill names, tags and descriptions.
 - `Config/ConfigAI/*.json`: AI documents referenced by relevant enemy overrides/templates. By default the crawler follows templates used by the simulator's current enemy table and their listed summons. `--all-ai` follows every AI path in the source tables.
 
-The crawler records a full Git commit SHA and SHA-256 hashes in `.cache/raw/dimbreath/manifest.json`. Build the compact runtime dataset after crawling:
+The crawler records the full Git commit SHA, each file's git blob id and SHA-256 hashes in `.cache/raw/dimbreath/manifest.json`. Build the compact runtime dataset after crawling:
 
 ```bash
 npm run crawl:enemy-skills
@@ -30,7 +30,9 @@ To refresh files already in the cache at the same pinned revision:
 npm run crawl:enemy-skills -- --refresh
 ```
 
-A specific 40-character commit SHA may be supplied as the first argument to reproduce an earlier data snapshot.
+Files come over git, not HTTP. GitLab.com allows an unauthenticated IP only 60 API and web requests per hour and serves `/-/raw/` behind a Cloudflare challenge, so a crawl of several hundred files cannot be fetched one file at a time. The crawler keeps a blobless shallow clone in `.cache/raw/dimbreath/repo`, checks out only `Config/ConfigAI/` and the five tables through `git sparse-checkout` (one batched request), and verifies every copied file against the blob id in the commit's tree. `git` must therefore be installed, as for the StarRailRes crawl.
+
+Without an argument the crawler stays on the revision already recorded in the manifest, so an interrupted crawl resumes instead of restarting on a newer upstream commit; `--latest` moves to the newest commit on `main`. A specific 40-character commit SHA may be supplied as the first argument to reproduce an earlier data snapshot.
 
 ## How the simulator currently uses the imported data
 

@@ -3,6 +3,9 @@ import { advance, autoDriver, legalUlts, type Driver } from '../../engine/src/in
 import { createSimulation, type EnemyConfig, type SimConfig } from './index.ts';
 
 const logText = (b: { st: { log: { text: string }[] } }): string => b.st.log.map((e) => e.text).join('\n');
+/** An enemy attack on `target`: a generic 普通攻擊, or a native skill line once enemySkills.json carries the enemy. */
+const enemyHit = (b: { st: { log: { text: string }[] } }, target: string): boolean =>
+  new RegExp(`^[^\\n]+ → ${target}：`, 'm').test(logText(b));
 const enemyDef = (over: Partial<EnemyConfig> = {}): EnemyConfig => ({ enemyId: '501211002', level: 85, growth: 1, hpMult: 1000, atkMult: 0.1, ...over });
 const cfg = (team: SimConfig['team'], enemies: EnemyConfig[] = [enemyDef()]): SimConfig => ({ team, enemies });
 const basicDriver = (): Driver => ({ ults: () => [], action: (b, u) => ({ ability: 'basic', targets: b.ctx.isEnemy(u) ? [] : b.ctx.enemiesOf(u).slice(0, 1) }) });
@@ -334,7 +337,7 @@ describe('Clara kit (counter, counter marks, enhanced counters, aggro)', () => {
     expect(hit.breakdown.dmgReduction).toBeCloseTo(0.1, 9);
     const r = advance(b, autoDriver({ ults: 'never' }));
     expect(r).toMatchObject({ kind: 'action', unit: 1 }); // enemy (SPD 100) acts before Clara (SPD 90)
-    expect(logText(b)).toContain('普通攻擊 → 克拉拉');
+    expect(enemyHit(b, '克拉拉')).toBe(true);
     expect(logText(b)).toContain('史瓦羅的反擊');
     expect(b.ctx.status(1, 'clara:mark')).toBeTruthy();
     // Skill consumes the mark for an extra instance of 120% ATK (E1 keeps marks).
@@ -382,11 +385,11 @@ describe('Clara kit (counter, counter marks, enhanced counters, aggro)', () => {
         );
       const a = two();
       for (let k = 0; k < 2; k++) advance(a, autoDriver({ ults: 'never' }));
-      if (logText(a).includes('普通攻擊 → C')) normal += 1;
+      if (enemyHit(a, 'C')) normal += 1;
       const u = two();
       u.ctx.apply(1, { id: 'clara:ult', name: '是約定不是命令', kind: 'buff', stats: { AGGRO: 5 }, turns: 2 }, 1);
       for (let k = 0; k < 2; k++) advance(u, autoDriver({ ults: 'never' }));
-      if (logText(u).includes('普通攻擊 → C')) ult += 1;
+      if (enemyHit(u, 'C')) ult += 1;
     }
     expect(normal).toBeGreaterThan(20);
     expect(normal).toBeLessThan(50);

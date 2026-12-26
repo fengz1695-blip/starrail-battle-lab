@@ -12,6 +12,7 @@ import path from 'node:path';
 import { fetchText } from '../lib/fetch.ts';
 import { sha256Hex } from '../lib/hash.ts';
 import { rawDir, sleep } from '../lib/paths.ts';
+import { PINNED_DATA_VERSION } from '../lib/version.ts';
 
 const BASE = 'https://hsr-trend.cduyzh.top';
 const MODES = [
@@ -61,7 +62,7 @@ function writeManifest(entries: Entry[]): void {
   const byFile = new Map(manifest.map((entry) => [entry.file, entry]));
   const jobs: { mode: string; id: string }[] = [];
   for (const { mode, list } of MODES) {
-    const raw = JSON.parse(readFileSync(path.join(rawDir('nanoka', 'hsr-4.8'), list), 'utf8')) as Record<string, unknown>;
+    const raw = JSON.parse(readFileSync(path.join(rawDir('nanoka', `hsr-${PINNED_DATA_VERSION}`), list), 'utf8')) as Record<string, unknown>;
     for (const [key, value] of Object.entries(raw)) {
       const id = value && typeof value === 'object' && 'id' in value && (value as { id?: unknown }).id != null ? String((value as { id: unknown }).id) : key;
       if (/^\d+$/.test(id)) jobs.push({ mode, id });

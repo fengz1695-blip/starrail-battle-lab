@@ -4,6 +4,7 @@ import { fetchJson } from '../lib/fetch.ts';
 import { downloadResumable } from '../lib/download.ts';
 import { isFresh, readManifest, recordEntries, saveManifest, writeVerified } from '../lib/manifest.ts';
 import { rawDir } from '../lib/paths.ts';
+import { PINNED_DATA_VERSION } from '../lib/version.ts';
 
 /**
  * Crawl the static game-config tables that the community trend site (hsr-trend.cduyzh.top) reads,
@@ -16,6 +17,9 @@ import { rawDir } from '../lib/paths.ts';
  *
  * The link is slow from some networks, so files are downloaded with resume + length verification.
  * Usage: node tools/crawl/nanoka.ts [version]
+ *   (no argument)  the data version the build is pinned to (tools/lib/version.ts)
+ *   latest         upstream's newest package, which may describe a game build this project does not model yet
+ *   <version>      a specific package, e.g. 4.8.51
  */
 const CDN = 'https://static.nanoka.cc';
 const META = {
@@ -53,8 +57,11 @@ async function main(): Promise<void> {
     console.log(`[nanoka] manifest: hsr latest=${json.hsr.latest} live=${json.hsr.live} available=${(json.hsr.available ?? []).join(',')}`);
     saveManifest(manifestPath, manifest);
   }
-  const version = process.argv[2] ?? (JSON.parse(readFileSync(path.join(baseDir, 'nanoka-manifest.json'), 'utf8')) as { hsr: { latest: string } }).hsr.latest;
-  const revision = `${CDN}/manifest.json → hsr.latest=${version}`;
+  const requested = process.argv[2] ?? PINNED_DATA_VERSION;
+  const version = requested === 'latest'
+    ? (JSON.parse(readFileSync(path.join(baseDir, 'nanoka-manifest.json'), 'utf8')) as { hsr: { latest: string } }).hsr.latest
+    : requested;
+  const revision = `${CDN}/manifest.json → hsr version=${version}`;
 
   // 2. the tables of the requested version
   for (const table of TABLES) {

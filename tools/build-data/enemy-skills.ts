@@ -38,6 +38,14 @@ export interface EnemyAIAxisSummary {
   successScore: number | null;
 }
 
+export interface EnemyAISkillCycle {
+  /** One-based phase resolved from DecisionName and, when present, explicit PhaseFlag predicates. */
+  phase: number;
+  skills: string[];
+  transitions: { from: number; to: number; skillName: string }[];
+  loop: boolean;
+}
+
 export interface EnemyAIDecisionSummary {
   decisionName: string;
   weight: number | null;
@@ -48,6 +56,8 @@ export interface EnemyAIDecisionSummary {
   sequenceBased: boolean;
 }
 
+export type EnemyAIProfileStatus = 'matched' | 'generic' | 'mismatch' | 'missing';
+
 export interface EnemySkillSetRecord {
   id: string;
   name: string;
@@ -55,6 +65,13 @@ export interface EnemySkillSetRecord {
   summonIds: string[];
   templateId: string;
   aiPath: string;
+  /** Whether the AIName identity agrees with the template path; mismatches may be intentional reuse. */
+  aiProfileStatus: EnemyAIProfileStatus;
+  /** Whether the AI decisions' SkillName values all link to this monster's SkillTriggerKey values. */
+  aiSkillLinkStatus: 'complete' | 'partial' | 'none';
+  aiProfileWarnings: string[];
+  /** Linear/cyclic AIFlag -> UseSkill transitions extracted from simple ConfigAI decision graphs. */
+  aiSkillCycles: EnemyAISkillCycle[];
   aiSkillSequence: unknown[];
   overrideAiSkillSequence: unknown[];
   /** Skill IDs decoded from the template/enemy AISkillSequence hash-value pairs. */
@@ -68,10 +85,23 @@ export interface EnemySkillSetRecord {
   skills: EnemySkillRecord[];
 }
 
+export interface EnemySkillsCoverage {
+  enemyCount: number;
+  aiProfileCount: number;
+  skillRecordCount: number;
+  namedSkillCount: number;
+  describedSkillCount: number;
+  taggedSkillCount: number;
+  typedSkillCount: number;
+  identityWarningCount: number;
+  aiSkillCycleCount: number;
+}
+
 export interface EnemySkillsDatabase {
   version: string;
   source: string;
   generatedAt: string;
+  coverage: EnemySkillsCoverage;
   enemies: Record<string, EnemySkillSetRecord>;
   aiProfiles: Record<string, unknown>;
 }
@@ -194,8 +224,123 @@ function summarizeAiDecisions(aiConfig: JsonObject): EnemyAIDecisionSummary[] {
   });
 }
 
+function fixedNumber(value: unknown): number | null {
+  const entry = object(value);
+  return numberValue(entry.FixedValue ?? entry.fixedValue ?? value);
+}
+
+/** Extract simple deterministic ConfigAI transitions: AIFlag == n -> set m -> UseSkill(key). */
+function summarizeAiSkillCycles(aiConfig: JsonObject): EnemyAISkillCycle[] {
+  const decisions = Array.isArray(aiConfig.DecisionList) ? aiConfig.DecisionList : [];
+  const grouped = new Map<number, { from: number; to: number; skillName: string }[]>();
+  for (const value of decisions) {
+    const decision = object(value);
+    const phaseMatch = String(decision.DecisionName ?? '').match(/^Decision(\d+)-/);
+    if (!phaseMatch) continue;
+    let phase = Number(phaseMatch[1]);
+    const nodes: JsonObject[] = [];
+    walkObjects(decision.RootTask, (entry) => nodes.push(entry));
+    const skillName = nodes.find((node) => typeName(node.$type) === 'UseSkill')?.SkillName;
+    const assignment = nodes.find((node) => typeName(node.$type) === 'DefineDynamicValue'
+      && String(object(node.DynamicKey).Value ?? '') === 'AIFlag');
+    const to = assignment ? fixedNumber(object(assignment.ResetValue).FixedValue) : null;
+    const axes = Array.isArray(decision.ConsiderAxisList) ? decision.ConsiderAxisList : [];
+    const predicates: JsonObject[] = [];
+    for (const axis of axes) walkObjects(axis, (entry) => predicates.push(entry));
+    const aiFlagPredicate = predicates.find((node) => typeName(node.$type) === 'ByCompareDynamicValue'
+      && String(object(node.DynamicKey).Value ?? '') === 'AIFlag'
+      && String(node.CompareType ?? '') === 'Equal');
+    const from = aiFlagPredicate ? fixedNumber(nodeCompareValue(aiFlagPredicate)) : null;
+    // Some three-phase bosses reuse Decision2-* names but distinguish the actual
+    // second/third phase through a PhaseFlag predicate (Equal 1 / GreaterEqual 2).
+    // Prefer this explicit runtime condition over the DecisionName prefix.
+    const phasePredicate = predicates.find((node) => typeName(node.$type) === 'ByCompareDynamicValue'
+      && String(object(node.DynamicKey).Value ?? '') === 'PhaseFlag');
+    if (phasePredicate) {
+      const phaseValue = fixedNumber(nodeCompareValue(phasePredicate));
+      const compareType = String(phasePredicate.CompareType ?? '');
+      if (phaseValue !== null && Number.isInteger(phaseValue)) {
+        if (compareType === 'Equal' || compareType === 'GreaterEqual') phase = phaseValue + 1;
+      }
+    }
+    if (typeof skillName !== 'string' || from === null || to === null || !Number.isInteger(from) || !Number.isInteger(to)) continue;
+    const list = grouped.get(phase) ?? [];
+    list.push({ from, to, skillName });
+    grouped.set(phase, list);
+  }
+
+  const result: EnemyAISkillCycle[] = [];
+  for (const [phase, items] of grouped) {
+    const fromCounts = new Map<number, number>();
+    for (const item of items) fromCounts.set(item.from, (fromCounts.get(item.from) ?? 0) + 1);
+    // Multiple branches from the same AIFlag require predicate evaluation and are not a simple cycle.
+    const unique = items.filter((item) => fromCounts.get(item.from) === 1);
+    const byFrom = new Map(unique.map((item) => [item.from, item]));
+    if (byFrom.size < 2) continue;
+    const start = Math.min(...byFrom.keys());
+    let current = start;
+    const visited = new Set<number>();
+    const transitions: { from: number; to: number; skillName: string }[] = [];
+    let loop = false;
+    while (byFrom.has(current) && !visited.has(current)) {
+      visited.add(current);
+      const item = byFrom.get(current)!;
+      transitions.push(item);
+      current = item.to;
+      if (current === start) {
+        loop = true;
+        break;
+      }
+    }
+    if (transitions.length >= 2) {
+      result.push({ phase, skills: transitions.map((item) => item.skillName), transitions, loop });
+    }
+  }
+  return result.sort((a, b) => a.phase - b.phase);
+}
+
+function nodeCompareValue(node: JsonObject): unknown {
+  const compare = object(node.CompareValue);
+  return compare.FixedValue ?? compare;
+}
+
 function rowId(row: JsonObject, fallback: string): string {
   return String(row.MonsterID ?? row.SkillID ?? row.ID ?? fallback);
+}
+
+/**
+ * Validate that a named AI profile belongs to the template path that references it.
+ * Some upstream game-data snapshots contain copied AI files (e.g. a LycanKing path
+ * whose AIName still says Gepard). Generic template AIs are not treated as mismatches.
+ */
+function aiIdentity(value: string): string {
+  const match = value.match(/(?:^|[_/])(W\d+_[A-Za-z][A-Za-z0-9]*)_/i);
+  return match?.[1]?.toLowerCase() ?? '';
+}
+
+function validateAiProfile(aiPath: string, aiConfig: JsonObject): {
+  status: EnemyAIProfileStatus;
+  warnings: string[];
+} {
+  if (!aiPath || Object.keys(aiConfig).length === 0) {
+    return { status: 'missing', warnings: aiPath ? ['AI 配置文件未成功关联或为空。'] : ['敌人模板未指定独立 AI 配置路径。'] };
+  }
+  const expected = aiIdentity(aiPath.split('/').pop() ?? '');
+  const aiName = String(aiConfig.AIName ?? '');
+  const actual = aiIdentity(aiName);
+  if (expected && actual && expected !== actual) {
+    return {
+      status: 'mismatch',
+      warnings: [`AI 文件路径指向 ${expected}，但文件内部 AIName 指向 ${actual}（${aiName}）；这可能是上游复用模板，需另外核对 SkillName 与本敌人的 SkillTriggerKey。`],
+    };
+  }
+  if (!expected || !actual) {
+    return {
+      status: 'generic',
+      warnings: ['AI 身份字段为通用模板或缺少可核对的实体标识；保留原始决策摘要，但不将其作为已验证的技能过滤依据。'],
+    };
+  }
+  return { status: 'matched', warnings: [] };
 }
 
 const DAMAGE_WORDS = /(造成.{0,12}(伤害|物理|火|冰|雷|风|量子|虚数)|伤害.{0,8}(目标|敌方|我方)|deal.{0,18}damage|DMG)/i;
@@ -281,6 +426,7 @@ export function buildEnemySkillsDatabase(args: {
     const overrideAiPath = String(row.OverrideAIPath ?? '');
     const aiPath = (overrideAiPath || String(template.AIPath ?? '')).replace(/^\/+/, '').replace(/\\/g, '/');
     const aiConfig = object((args.aiConfigs ?? {})[aiPath]);
+    const aiValidation = validateAiProfile(aiPath, aiConfig);
     if (aiPath && Object.keys(aiConfig).length) aiProfiles[aiPath] = aiConfig;
     const overrideSequence = Array.isArray(row.OverrideAISkillSequence) ? row.OverrideAISkillSequence : [];
     const templateSequence = Array.isArray(template.AISkillSequence) ? template.AISkillSequence : [];
@@ -295,6 +441,16 @@ export function buildEnemySkillsDatabase(args: {
       summonIds: stringList(row.SummonIDList),
       templateId,
       aiPath,
+      aiProfileStatus: aiValidation.status,
+      aiSkillLinkStatus: (() => {
+        const aiNames = new Set(summarizeAiDecisions(aiConfig).flatMap((decision) => decision.skillNames));
+        const triggerKeys = new Set(attached.map((skill) => skill.triggerKey).filter(Boolean));
+        if (aiNames.size === 0 || triggerKeys.size === 0) return 'none' as const;
+        const linked = [...aiNames].filter((name) => triggerKeys.has(name)).length;
+        return linked === aiNames.size ? 'complete' as const : linked > 0 ? 'partial' as const : 'none' as const;
+      })(),
+      aiProfileWarnings: aiValidation.warnings,
+      aiSkillCycles: summarizeAiSkillCycles(aiConfig),
       aiSkillSequence: Array.isArray(template.AISkillSequence) ? template.AISkillSequence : [],
       overrideAiSkillSequence: overrideSequence,
       sequenceSkillIds: sequenceIds,
@@ -308,10 +464,24 @@ export function buildEnemySkillsDatabase(args: {
     };
   }
 
+  const allSkills = Object.values(enemies).flatMap((enemy) => enemy.skills);
+  const coverage: EnemySkillsCoverage = {
+    enemyCount: Object.keys(enemies).length,
+    aiProfileCount: Object.keys(aiProfiles).length,
+    skillRecordCount: allSkills.length,
+    namedSkillCount: allSkills.filter((skill) => Boolean(skill.name)).length,
+    describedSkillCount: allSkills.filter((skill) => Boolean(skill.desc)).length,
+    taggedSkillCount: allSkills.filter((skill) => Boolean(skill.tag)).length,
+    typedSkillCount: allSkills.filter((skill) => Boolean(skill.typeDesc)).length,
+    identityWarningCount: Object.values(enemies).filter((enemy) => enemy.aiProfileStatus === 'mismatch').length,
+    aiSkillCycleCount: Object.values(enemies).reduce((sum, enemy) => sum + enemy.aiSkillCycles.length, 0),
+  };
+
   return {
     version: args.revision,
     source: 'Dimbreath/TurnBasedGameData (ExcelOutput/MonsterConfig.json, MonsterSkillConfig.json, TextMapCHS/CHT.json)',
     generatedAt: new Date().toISOString(),
+    coverage,
     enemies,
     aiProfiles,
   };

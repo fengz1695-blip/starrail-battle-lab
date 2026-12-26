@@ -175,6 +175,10 @@ export interface EnemySkillSetData {
   summonIds: string[];
   templateId: string;
   aiPath: string;
+  aiProfileStatus?: 'matched' | 'generic' | 'mismatch' | 'missing';
+  aiSkillLinkStatus?: 'complete' | 'partial' | 'none';
+  aiProfileWarnings?: string[];
+  aiSkillCycles?: { phase: number; skills: string[]; transitions: { from: number; to: number; skillName: string }[]; loop: boolean }[];
   aiSkillSequence: unknown[];
   overrideAiSkillSequence: unknown[];
   sequenceSkillIds: string[];
@@ -209,6 +213,17 @@ export const SUB_ROLLS = relicSetsJson.subRolls as unknown as Record<string, num
 export const ENEMIES = enemiesJson.enemies as unknown as Record<string, EnemyData>;
 export const ENEMY_WIKI = enemyWikiJson.enemyWiki as unknown as Record<string, EnemyWikiData>;
 export const ENEMY_SKILLS_VERSION: string = enemySkillsJson.version;
+export const ENEMY_SKILLS_COVERAGE = (enemySkillsJson.coverage ?? null) as null | {
+  enemyCount: number;
+  aiProfileCount: number;
+  skillRecordCount: number;
+  namedSkillCount: number;
+  describedSkillCount: number;
+  taggedSkillCount: number;
+  typedSkillCount: number;
+  identityWarningCount: number;
+  aiSkillCycleCount: number;
+};
 export const ENEMY_SKILLS = enemySkillsJson.enemies as unknown as Record<string, EnemySkillSetData>;
 export const ENEMY_SKILL_AI_PROFILES = (enemySkillsJson.aiProfiles ?? {}) as Record<string, unknown>;
 export const MAIN_STATS_5 = {

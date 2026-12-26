@@ -3,7 +3,7 @@ import { advance, autoDriver, type Battle, type Driver, type StatKey } from '../
 import {
   CHARACTERS, CAVERN_SLOTS, ENEMIES, LIGHT_CONES, MAIN_STATS_5, MODES, RELIC_SETS,
   SCENARIOS, SCENARIO_MODES, SCENARIO_MODE_LABEL,
-  getCharacter, getLightCone, getEnemySkillSet, relicMainValue, relicSetCounts, computeEnemyStats, DATA_VERSION, ENEMY_SKILLS_VERSION,
+  getCharacter, getLightCone, getEnemySkillSet, relicMainValue, relicSetCounts, computeEnemyStats, DATA_VERSION, ENEMY_SKILLS_VERSION, ENEMY_SKILLS_COVERAGE,
   type EnemyData, type RelicLoadout, type RelicPiece, type RelicSlot, type ScenarioMode,
 } from '../../../packages/data/src/index.ts';
 import {
@@ -1991,15 +1991,35 @@ export function App() {
                     {enemySkillSet && (
                       <details className="note fold-box enemy-skill-inspector">
                         <summary>原始敵方技能資料（{enemySkillSet.skills.length} 項；遊戲資料版本 {enemySkillSet.id ? ENEMY_SKILLS_VERSION : '—'}）</summary>
+                        {ENEMY_SKILLS_COVERAGE && (
+                          <div className="scenario-effect-row">
+                            <b>本次匯入品質</b>：已解析 {ENEMY_SKILLS_COVERAGE.namedSkillCount}/{ENEMY_SKILLS_COVERAGE.skillRecordCount} 技能名稱、{ENEMY_SKILLS_COVERAGE.describedSkillCount}/{ENEMY_SKILLS_COVERAGE.skillRecordCount} 技能描述；AIName 与路径标识不同（可能复用）{ENEMY_SKILLS_COVERAGE.identityWarningCount} 个敌人。
+                          </div>
+                        )}
                         <div className="scenario-effect-row">
                           <b>AI 配置</b>：{enemySkillSet.aiPath || '未指定獨立 AI 路徑'}；模板 {enemySkillSet.templateId || '—'}；技能序列 {enemySkillSet.overrideAiSkillSequence.length ? '敵人覆寫' : enemySkillSet.aiSkillSequence.length ? '模板序列' : '未提供'}。
+                          {' '}<b>身份校验</b>：{enemySkillSet.aiProfileStatus === 'matched' ? '匹配' : enemySkillSet.aiProfileStatus === 'mismatch' ? 'AIName 指向其他实体（可能复用模板）' : enemySkillSet.aiProfileStatus === 'generic' ? '通用模板（未验证）' : '缺失'}；<b>技能键关联</b>：{enemySkillSet.aiSkillLinkStatus === 'complete' ? '完整' : enemySkillSet.aiSkillLinkStatus === 'partial' ? '部分匹配' : '无可用关联'}。
                         </div>
+                        {(enemySkillSet.aiSkillCycles ?? []).length > 0 && (
+                          <div className="scenario-effect-row">
+                            <b>解析出的 AIFlag 技能循环（仅简单状态链）</b>
+                            {(enemySkillSet.aiSkillCycles ?? []).map((cycle, cycleIndex) => (
+                              <small key={`ai-cycle-${cycle.phase}-${cycleIndex}`}>
+                                阶段 {cycle.phase}：{cycle.skills.join(' → ')}{cycle.loop ? '（循环）' : '（非循环分支）'}
+                              </small>
+                            ))}
+                            <small>当前模拟器已将呼雷的阶段循环接入行动；其他敌人的循环暂作可核查数据展示，条件决策仍需逐敌人验证。</small>
+                          </div>
+                        )}
+                        {(enemySkillSet.aiProfileWarnings ?? []).map((warning, warningIndex) => (
+                          <div className="scenario-effect-row warning" key={`ai-warning-${warningIndex}`}>⚠ {warning}</div>
+                        ))}
                         {(enemySkillSet.sequenceSkillIds ?? []).length > 0 && (
                           <div className="scenario-effect-row"><b>遊戲原生技能序列</b>：{(enemySkillSet.sequenceSkillIds ?? []).join(' → ')}（已對照本敵人 SkillList；僅單一 UseSequencedSkill 決策會按序列逐回合執行）。</div>
                         )}
                         {(enemySkillSet.aiDecisions ?? []).length > 0 && (
                           <div className="scenario-effect-row">
-                            <b>原始 AI 決策（僅解析展示，尚未完整執行）</b>
+                            <b>原始 AI 决策（用于核对权重、条件与技能选择；未接入的规则仅展示）</b>
                             {(enemySkillSet.aiDecisions ?? []).map((decision, index) => (
                               <div key={`${decision.decisionName}-${index}`} className="scenario-effect-row">
                                 <b>{decision.decisionName}</b> <small>權重 {decision.weight ?? '—'}・技能 {decision.skillNames.join(' / ') || (decision.sequenceBased ? '序列技能' : '未直接指定')}・任務 {decision.taskTypes.join(', ') || '—'}</small>

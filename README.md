@@ -4,6 +4,7 @@
 
 > 誠實聲明先講在前面：本專案**沒有**在遊戲內做過逐場對標，官方也不提供可讀取戰鬥日誌的 API。所謂「99% 準確」在本環境無法證明。
 > 哪些已對標（公式、官方數值、測試）、哪些是社群數值或近似、還缺什麼，全部列在 [docs/VALIDATION.md](docs/VALIDATION.md)；
+> 本次 V4 敵人資料精度修復與呼雷 AI 建模記錄見 [docs/RELEASE_NOTES_V4.md](docs/RELEASE_NOTES_V4.md)。
 > 已建模與未建模範圍列在 [docs/COVERAGE.md](docs/COVERAGE.md)；
 > 敵方行動、終局環境與其他機制的詳細缺口盤點與補完順序見 [docs/GAPS.md](docs/GAPS.md)。
 
@@ -11,13 +12,13 @@
 
 ```bash
 npm install
-npm test                    # 733 個測試（81 檔）：引擎公式、行動值、狀態、4.x 七屬性擊破、Boss 分階段、秘技規則（場地互斥／攻擊先手）、終局場景資料、護盾／HoT、逐件遺器與動態門檻條件、星魂等級加成、配速分析、角色腳本、尋優、回放與本輪 bug 回歸
+npm test                    # 757 個測試（83 檔；本次 V4 驗證）：引擎公式、行動值、狀態、4.x 七屬性擊破、Boss 分階段、秘技規則（場地互斥／攻擊先手）、終局場景資料、護盾／HoT、逐件遺器與動態門檻條件、星魂等級加成、配速分析、角色腳本、尋優、回放與本輪 bug 回歸
 npm run typecheck           # tsc --noEmit（全專案 strict）
 npm run dev                 # 啟動 Vite 開發伺服器（預設 http://localhost:5173）
 npm run build               # 產出 dist/web
 
-# 資料（.cache/raw 已被 .gitignore 忽略；要重建資料庫就重跑爬蟲）
-npm run crawl:all           # StarRailRes → 米遊社官方 Wiki → Bilibili Wiki → nanoka 設定表 → 終局場景（hsr-trend，103 期）
+# 資料（.cache/raw 已被 .gitignore 忽略；要重建資料庫就重跑爬蟲；需本機有 `git`：StarRailRes、fribbels、Dimbreath 三個來源以 sparse clone 取得）
+npm run crawl:all           # StarRailRes → fribbels → 米遊社官方 Wiki → Bilibili Wiki → nanoka 設定表 → 終局場景（hsr-trend，103 期）→ Dimbreath 敵人技能／AI
 npm run build:data          # 合併五來源 → packages/data/src/generated/*.json
 npm run validate:data       # 重驗所有下載檔 hash + 交叉校驗 → docs/data-report.json
 ```
