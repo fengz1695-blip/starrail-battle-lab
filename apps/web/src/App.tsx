@@ -7,7 +7,7 @@ import {
   type EnemyData, type RelicLoadout, type RelicPiece, type RelicSlot, type ScenarioMode,
 } from '../../../packages/data/src/index.ts';
 import {
-  SUPPORTED_CHARACTER_IDS, createSimulation, effectiveSkillLevel, effectiveTechniqueType, previewAllyStats, previewStatSources, speedBreakpoints, turnTimes, SPEED_EFFECTS, relicThresholdChecks,
+  SUPPORTED_CHARACTER_IDS, createSimulation, effectiveSkillLevel, effectiveTechniqueType, isTrailblazeFellowship, previewAllyStats, previewStatSources, speedBreakpoints, turnTimes, SPEED_EFFECTS, relicThresholdChecks,
   type AllyBuildConfig, type SimConfig,
 } from '../../../packages/kits/src/index.ts';
 import { optimizeActions, planDriver, type OptimizeResult } from '../../../packages/optimizer/src/index.ts';
@@ -59,6 +59,16 @@ const PATH_LABEL: Record<string, string> = { Destruction: '毀滅', Hunt: '巡�
 const elZh = (e: string): string => ELEMENT_LABEL[e] ?? e;
 const pathZh = (p: string): string => PATH_LABEL[p] ?? p;
 const TECH_LABEL: Record<string, string> = { attack: '攻擊開場', field: '場地', buff: '強化' };
+/** In-game kind of a summoned unit: 憖靈 for memosprites, 召喚物 for other summons, '' for characters and enemies. */
+const summonLabel = (u: UnitSnap): string => (u.memosprite ? '憖靈' : u.summon ? '召喚物' : '');
+/** Alternate forms of one character that cannot be in the same team: March 7th (Preservation / Hunt) and the Trailblazer's paths. */
+const SAME_CHARACTER_FORMS: string[][] = [['1001', '1224'], ['8001', '8002', '8003', '8004', '8005', '8006', '8007', '8008', '8009', '8010']];
+/** Every character id that is the same character as `id` (just `id` when it has no alternate forms). */
+function formIdsOf(id: string): string[] {
+  return SAME_CHARACTER_FORMS.find((group) => group.includes(id)) ?? [id];
+}
+/** Characters whose kit owns a summon / memosprite in battle (countdown timers excluded), for the summon checks of sets 318 / 323. */
+const SUMMON_OWNER_IDS = new Set(['1204', '1112', '1222', '1414', '8007', '8008']);
 
 // ---------------------------------------------------------------------------------------------
 // configuration drafts
@@ -162,6 +172,40 @@ const STANDARD_BUILD: Record<string, { set4: string; set2: string; mains: Partia
   '1302': { set4: '102', set2: '301', mains: { body: 'CR', feet: 'SPD', sphere: 'Physical_DMG', rope: 'ATK_P' } },
   '1221': { set4: '117', set2: '301', mains: { body: 'CR', feet: 'SPD', sphere: 'Physical_DMG', rope: 'ATK_P' } },
   '1314': { set4: '108', set2: '301', mains: { body: 'CR', feet: 'SPD', sphere: 'Quantum_DMG', rope: 'ATK_P' } },
+  // Later additions: common community builds (signature cone only where it is unambiguous).
+  '1014': { set4: '122', set2: '301', mains: { body: 'CD', feet: 'SPD', sphere: 'Wind_DMG', rope: 'ERR' } },
+  '1015': { set4: '115', set2: '326', mains: { body: 'CD', feet: 'SPD', sphere: 'Quantum_DMG', rope: 'ATK_P' } },
+  '1220': { set4: '120', set2: '306', mains: { body: 'CR', feet: 'SPD', sphere: 'Wind_DMG', rope: 'ATK_P' }, lightCone: '23031' },
+  '1225': { set4: '111', set2: '307', mains: { body: 'ATK_P', feet: 'SPD', sphere: 'Fire_DMG', rope: 'BE' }, lightCone: '23035' },
+  '1313': { set4: '121', set2: '317', mains: { body: 'CD', feet: 'SPD', sphere: 'ATK_P', rope: 'ERR' }, lightCone: '23034' },
+  '1315': { set4: '111', set2: '307', mains: { body: 'ATK_P', feet: 'SPD', sphere: 'Physical_DMG', rope: 'BE' }, lightCone: '23027' },
+  '1317': { set4: '111', set2: '307', mains: { body: 'ATK_P', feet: 'SPD', sphere: 'Imaginary_DMG', rope: 'BE' }, lightCone: '23033' },
+  '1321': { set4: '111', set2: '307', mains: { body: 'ATK_P', feet: 'SPD', sphere: 'Fire_DMG', rope: 'BE' } },
+  '1401': { set4: '122', set2: '301', mains: { body: 'CD', feet: 'SPD', sphere: 'Ice_DMG', rope: 'ERR' }, lightCone: '23037' },
+  '1403': { set4: '113', set2: '302', mains: { body: 'CD', feet: 'SPD', sphere: 'HP_P', rope: 'ERR' }, lightCone: '23038' },
+  '1404': { set4: '113', set2: '301', mains: { body: 'CD', feet: 'SPD', sphere: 'HP_P', rope: 'HP_P' }, lightCone: '23045' },
+  '1405': { set4: '122', set2: '301', mains: { body: 'CD', feet: 'SPD', sphere: 'Wind_DMG', rope: 'ATK_P' }, lightCone: '23041' },
+  '1406': { set4: '116', set2: '303', mains: { body: 'CD', feet: 'SPD', sphere: 'Quantum_DMG', rope: 'ERR' }, lightCone: '23043' },
+  '1408': { set4: '126', set2: '301', mains: { body: 'CD', feet: 'SPD', sphere: 'Physical_DMG', rope: 'ATK_P' }, lightCone: '23044' },
+  '1410': { set4: '116', set2: '303', mains: { body: 'EHR', feet: 'SPD', sphere: 'Physical_DMG', rope: 'ERR' }, lightCone: '23047' },
+  '1412': { set4: '114', set2: '301', mains: { body: 'CD', feet: 'SPD', sphere: 'Wind_DMG', rope: 'ERR' } },
+  '1414': { set4: '128', set2: '304', mains: { body: 'DEF_P', feet: 'SPD', sphere: 'DEF_P', rope: 'ERR' }, lightCone: '23051' },
+  '1501': { set4: '134', set2: '324', mains: { body: 'CD', feet: 'SPD', sphere: 'Fire_DMG', rope: 'ERR' }, lightCone: '23053' },
+  '1504': { set4: '115', set2: '306', mains: { body: 'CR', feet: 'SPD', sphere: 'Lightning_DMG', rope: 'ATK_P' } },
+  '1507': { set4: '132', set2: '302', mains: { body: 'CD', feet: 'SPD', sphere: 'HP_P', rope: 'HP_P' }, lightCone: '23059' },
+  '1508': { set4: '108', set2: '301', mains: { body: 'CD', feet: 'SPD', sphere: 'Quantum_DMG', rope: 'ERR' } },
+  '1509': { set4: '120', set2: '301', mains: { body: 'CD', feet: 'SPD', sphere: 'Lightning_DMG', rope: 'ERR' }, lightCone: '23062' },
+  '1510': { set4: '131', set2: '301', mains: { body: 'CD', feet: 'SPD', sphere: 'Fire_DMG', rope: 'ERR' }, lightCone: '23060' },
+  '8001': { set4: '102', set2: '301', mains: { body: 'CR', feet: 'SPD', sphere: 'Physical_DMG', rope: 'ATK_P' } },
+  '8002': { set4: '102', set2: '301', mains: { body: 'CR', feet: 'SPD', sphere: 'Physical_DMG', rope: 'ATK_P' } },
+  '8003': { set4: '103', set2: '304', mains: { body: 'DEF_P', feet: 'SPD', sphere: 'Fire_DMG', rope: 'ERR' } },
+  '8004': { set4: '103', set2: '304', mains: { body: 'DEF_P', feet: 'SPD', sphere: 'Fire_DMG', rope: 'ERR' } },
+  '8005': { set4: '111', set2: '307', mains: { body: 'ATK_P', feet: 'SPD', sphere: 'Imaginary_DMG', rope: 'BE' } },
+  '8006': { set4: '111', set2: '307', mains: { body: 'ATK_P', feet: 'SPD', sphere: 'Imaginary_DMG', rope: 'BE' } },
+  '8007': { set4: '123', set2: '323', mains: { body: 'CD', feet: 'SPD', sphere: 'Ice_DMG', rope: 'ERR' } },
+  '8008': { set4: '123', set2: '323', mains: { body: 'CD', feet: 'SPD', sphere: 'Ice_DMG', rope: 'ERR' } },
+  '8009': { set4: '129', set2: '325', mains: { body: 'CD', feet: 'SPD', sphere: 'Lightning_DMG', rope: 'ERR' } },
+  '8010': { set4: '129', set2: '325', mains: { body: 'CD', feet: 'SPD', sphere: 'Lightning_DMG', rope: 'ERR' } },
 };
 
 function equipStandardRelics(d: AllyDraft, withLightCone = false): AllyDraft {
@@ -266,6 +310,7 @@ interface UnitSnap {
   side: 'ally' | 'enemy';
   element: string;
   summon: boolean;
+  memosprite: boolean;
   hp: number;
   maxHp: number;
   energy: number;
@@ -298,6 +343,9 @@ interface Frame {
   t: number;
   sp: number;
   techniquePoints: number;
+  /** Elation (歡愉) resources: current 笑點 and whether 阿哈時刻 is resolving. */
+  punchlines: number;
+  ahaInstant: boolean;
   log: Battle['st']['log'];
   units: UnitSnap[];
   outcome?: string;
@@ -319,6 +367,7 @@ function snapshot(b: Battle): UnitSnap[] {
       side: d.side,
       element: d.element,
       summon: d.summon === true,
+      memosprite: d.memosprite === true,
       hp: u.hp,
       maxHp: u.maxHp || d.base.HP,
       energy: u.energy,
@@ -362,7 +411,7 @@ function runFrames(b: Battle, driver: Driver, maxSteps = 4000): Frame[] {
     const log = b.st.log.slice(before);
     const units = snapshot(b);
     if (r.kind === 'done') {
-      frames.push({ step: n, kind: 'done', label: `戰鬥結束：${r.reason}（${r.outcome === 'win' ? '勝利' : r.outcome === 'lose' ? '戰敗' : '未分勝負'}）`, avBefore, totalAv: b.st.totalAv, cycle, t, sp: b.st.sp, techniquePoints: b.st.techniquePoints, log, units, outcome: r.outcome });
+      frames.push({ step: n, kind: 'done', label: `戰鬥結束：${r.reason}（${r.outcome === 'win' ? '勝利' : r.outcome === 'lose' ? '戰敗' : '未分勝負'}）`, avBefore, totalAv: b.st.totalAv, cycle, t, sp: b.st.sp, techniquePoints: b.st.techniquePoints, punchlines: b.st.punchlines, ahaInstant: b.st.ahaInstantActive, log, units, outcome: r.outcome });
       break;
     }
     const def = b.defs[r.unit];
@@ -370,7 +419,7 @@ function runFrames(b: Battle, driver: Driver, maxSteps = 4000): Frame[] {
     const ability = r.kind === 'skip' ? undefined : r.ability;
     const targets = r.kind === 'action' || r.kind === 'ult' ? r.targets : undefined;
     const label = r.kind === 'skip' ? `${def.name} 無法行動（${r.reason}）` : cast ? cast.text : r.kind === 'ult' ? `${def.name} 終結技【${ability}】` : `${def.name}：${ability}`;
-    frames.push({ step: n, kind: r.kind, label, actor: r.unit, ability, targets, avBefore, totalAv: b.st.totalAv, cycle, t, sp: b.st.sp, techniquePoints: b.st.techniquePoints, log, units });
+    frames.push({ step: n, kind: r.kind, label, actor: r.unit, ability, targets, avBefore, totalAv: b.st.totalAv, cycle, t, sp: b.st.sp, techniquePoints: b.st.techniquePoints, punchlines: b.st.punchlines, ahaInstant: b.st.ahaInstantActive, log, units });
   }
   return frames;
 }
@@ -536,7 +585,7 @@ function statusStatText(stat: { key: string; value: number }): string {
 // ---------------------------------------------------------------------------------------------
 // team detail editor (basic / relics / stats tabs)
 // ---------------------------------------------------------------------------------------------
-interface TeamInfo { allyCount: number; samePathAllies: number; hasSummon: boolean; position: number; maxEnergy: number }
+interface TeamInfo { allyCount: number; samePathAllies: number; hasSummon: boolean; position: number; maxEnergy: number; isFellowship?: boolean; otherFellowshipAllies?: number }
 
 function AllyEditor({
   draft, onChange, onRemove, onSave, saved, teamInfo, blockedIds,
@@ -742,6 +791,7 @@ function AllyEditor({
                   </span>
                 );
               })}
+              {(stats.ELATION ?? 0) > 0 && <span className="statbox">歡愉度 <b>{((stats.ELATION ?? 0) * 100).toFixed(1)}%</b></span>}
             </div>
           )}
           {sources && (
@@ -766,6 +816,11 @@ function AllyEditor({
                   </tbody>
                 </table>
               </div>
+              {(sources.total.ELATION ?? 0) > 0 && (
+                <div className="muted" style={{ fontSize: 11 }}>
+                  歡愉度 {((sources.total.ELATION ?? 0) * 100).toFixed(1)}%：{sources.rows.filter((row) => Math.abs(row.stats.ELATION ?? 0) > 1e-12).map((row) => `${row.label} ${((row.stats.ELATION ?? 0) * 100).toFixed(1)}%`).join('＋')}（戰鬥中的歡愉度增益不列入面板）
+                </div>
+              )}
               <div className="muted" style={{ fontSize: 11 }}>
                 副詞條請輸入遊戲顯示值；遊戲內部值可能有更多小數，因此總計可能相差 0.1～1。光錐只自動計入「無條件」屬性（如暴擊率／攻擊％／擊破特攻）；條件式被動與觸發效果僅部分建模。
               </div>
@@ -1021,7 +1076,7 @@ function BattleUnitCard({ unit, active, onDetail }: { unit: UnitSnap; active: bo
         <div className="bu-meta">
           <div className="bu-name">
             {unit.name}
-            {unit.summon && <small>召喚物</small>}
+            {unit.summon && <small>{summonLabel(unit)}</small>}
             {unit.side === 'enemy' && unit.phaseCount > 1 && <small>階段 {unit.phase + 1}/{unit.phaseCount}</small>}
           </div>
           <div className="bu-element">
@@ -1083,7 +1138,7 @@ function UnitDetailDrawer({ frame, unit, onClose }: { frame: Frame; unit: UnitSn
             <div>
               <div className="eyebrow">UNIT DETAIL</div>
               <h2>{unit.name}</h2>
-              <div className="note">{unit.side === 'ally' ? '我方' : '敵方'}・{elZh(unit.element)}{unit.summon ? '・召喚物' : ''}{unit.side === 'enemy' ? `・階段 ${unit.phase + 1}/${unit.phaseCount}` : ''}</div>
+              <div className="note">{unit.side === 'ally' ? '我方' : '敵方'}・{elZh(unit.element)}{unit.summon ? `・${summonLabel(unit)}` : ''}{unit.side === 'enemy' ? `・階段 ${unit.phase + 1}/${unit.phaseCount}` : ''}</div>
             </div>
           </div>
           <button className="drawer-close" onClick={onClose}>✕</button>
@@ -1250,7 +1305,7 @@ function BattleView({
                 <UnitPortrait unit={u} size={46} />
                 <div className="order-meta">
                   <span className="order-name">{u.name}</span>
-                  <span className="order-sub">{u.side === 'ally' ? '我方' : '敵方'}{u.summon ? '・召喚物' : ''}</span>
+                  <span className="order-sub">{u.side === 'ally' ? '我方' : '敵方'}{u.summon ? `・${summonLabel(u)}` : ''}</span>
                 </div>
                 <span className="order-av">{u.index === frame.actor ? 'NOW' : Number.isFinite(u.av) ? Math.max(0, u.av).toFixed(0) : '∞'}</span>
               </button>
@@ -1260,6 +1315,7 @@ function BattleView({
             <span>輪次 {frame.cycle}</span>
             <span>戰技點 {frame.sp}</span>
             <span>秘技點 {frame.techniquePoints}</span>
+            {(frame.punchlines > 0 || frame.ahaInstant) && <span>笑點 {frame.punchlines}{frame.ahaInstant ? '・阿哈時刻' : ''}</span>}
           </div>
         </aside>
 
@@ -1480,7 +1536,7 @@ export function App() {
       try {
         const st = previewAllyStats(toAllyConfig(d));
         const spd = st?.SPD ?? 0;
-        rows.push({ name: getCharacter(d.characterId)?.name ?? d.characterId, spd, av: spd > 0 ? 10000 / spd : Number.POSITIVE_INFINITY, times: turnTimes(spd, 450), side: 'ally' });
+        rows.push({ name: displayCharName(d.characterId), spd, av: spd > 0 ? 10000 / spd : Number.POSITIVE_INFINITY, times: turnTimes(spd, 450), side: 'ally' });
       } catch { /* skip invalid draft */ }
     }
     for (const e of enemies) {
@@ -1528,15 +1584,16 @@ export function App() {
     }
     const saved = savedBuilds[id];
     const draft = useSaved && saved ? CLONE_DRAFT(saved) : defaultDraft(id);
-    // March 7th (Preservation 1001 / Hunt 1224) are alternate forms of the same character.
-    const otherForm = id === '1001' ? '1224' : id === '1224' ? '1001' : null;
-    const otherIdx = otherForm ? team.findIndex((x) => x.characterId === otherForm) : -1;
+    // Alternate forms of one character (March 7th Preservation / Hunt, the Trailblazer's paths) replace each other.
+    const forms = formIdsOf(id);
+    const otherIdx = team.findIndex((x) => x.characterId !== id && forms.includes(x.characterId));
     if (otherIdx >= 0) {
+      const otherForm = team[otherIdx].characterId;
       const next = team.slice();
       next[otherIdx] = draft;
       setTeam(next);
       setSelectedSlot(otherIdx);
-      toastMsg(`${displayCharName(id)} 與 ${displayCharName(otherForm!)} 為同一角色，已替換第 ${otherIdx + 1} 位隊員`);
+      toastMsg(`${displayCharName(id)} 與 ${displayCharName(otherForm)} 為同一角色，已替換第 ${otherIdx + 1} 位隊員`);
       return;
     }
     const existing = team.findIndex((x) => x.characterId === id);
@@ -1761,14 +1818,16 @@ export function App() {
                 blockedIds={new Set(
                   team
                     .filter((_, k) => k !== activeSlot)
-                    .flatMap((x) => (x.characterId === '1001' ? ['1001', '1224'] : x.characterId === '1224' ? ['1224', '1001'] : [x.characterId])),
+                    .flatMap((x) => formIdsOf(x.characterId)),
                 )}
                 teamInfo={{
                   allyCount: team.length,
                   samePathAllies: team.filter((x) => x !== selectedDraft && getCharacter(x.characterId)?.path === getCharacter(selectedDraft.characterId)?.path).length,
-                  hasSummon: ['1204', '1112', '1222'].includes(selectedDraft.characterId),
+                  hasSummon: SUMMON_OWNER_IDS.has(selectedDraft.characterId),
                   position: activeSlot,
                   maxEnergy: getCharacter(selectedDraft.characterId)?.maxSp ?? 0,
+                  isFellowship: isTrailblazeFellowship(selectedDraft.characterId),
+                  otherFellowshipAllies: team.filter((x) => x !== selectedDraft && isTrailblazeFellowship(x.characterId)).length,
                 }}
                 onChange={(next) => setTeam(team.map((x, k) => (k === activeSlot ? next : x)))}
                 onRemove={() => removeFromTeam(activeSlot)}
