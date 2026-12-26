@@ -10,6 +10,7 @@ import { NEWBUD_CAP, castoriceNetherwingDef } from './castorice.ts';
 import { hyacineIcaDef } from './hyacine.ts';
 import { evernightAllyAura, evernightMemospriteAura, evernightNightDef } from './evernight.ts';
 import { cyreneDemiurgeDef, cyreneTeamDmgAura } from './cyrene.ts';
+import { ROBIN_SUMMER_MEMO_KINDS, robinSummerettoCountdownDef, robinSummerettoMemoDef } from './robinSummeretto.ts';
 import { hasAnyShield, modState, sv } from './helpers.ts';
 import { buildEnemyUnit, type EnemyBuildOptions } from './enemies.ts';
 import { lightConeModules, lightConeStaticStats, relicModules } from './equipment.ts';
@@ -880,6 +881,12 @@ export function buildTeamDefs(config: SimConfig): UnitDef[] {
     // Cyrene: the memosprite 德謬歌 is summoned by her Ultimate.
     if (cfg.characterId === '1415') {
       defs.push(cyreneDemiurgeDef(i, 80, getCharacter('1415')!));
+    }
+    // Robin • Summeretto: three 晴空樂手 memosprites and the Fever countdown.
+    if (cfg.characterId === '1512') {
+      const char = getCharacter('1512')!;
+      for (const k of ROBIN_SUMMER_MEMO_KINDS) defs.push(robinSummerettoMemoDef(i, 80, char, k));
+      defs.push(robinSummerettoCountdownDef(i, 80, char));
     }
   }
   const sundayE6Aura = auras.find((m) => m.id === 'aura:1313e6');

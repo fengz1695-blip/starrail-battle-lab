@@ -31,6 +31,7 @@ import { castoriceKit } from './castorice.ts';
 import { hyacineKit } from './hyacine.ts';
 import { evernightKit } from './evernight.ts';
 import { cyreneKit } from './cyrene.ts';
+import { robinSummerettoKit } from './robinSummeretto.ts';
 import { acheronKit, arlanKit, argentiKit, astaKit, aventurineKit, bailuKit, blackswanKit, bladeKit, bronyaKit, claraKit, danhengILKit, danhengKit, fireflyKit, fuxuanKit, gallagherKit, gepardKit, guinaifenKit, hanyaKit, hertaKit, himekoKit, hookKit, huohuoKit, jadeKit, jiaoqiuKit, jingliuKit, jingyuanKit, kafkaKit, lingshaKit, luochaKit, lukaKit, lynxKit, march7thHuntKit, march7thKit, mishaKit, mozeKit, natashaKit, pelaKit, qingqueKit, ratioKit, robinKit, ruanmeiKit, sampoKit, seeleKit, servalKit, silverwolfKit, sparkleKit, sushangKit, tingyunKit, topazKit, weltKit, xueyiKit, yanqingKit, yukongKit, yunliKit } from './characters.ts';
 
 export type KitBuilder = (char: CharacterData) => Kit;
@@ -42,6 +43,7 @@ export const KIT_BUILDERS: Record<string, KitBuilder> = {
   '1409': hyacineKit,
   '1413': evernightKit,
   '1415': cyreneKit,
+  '1512': robinSummerettoKit,
   '1014': saberKit,
   '1015': archerKit,
   '1225': fugueKit,
@@ -169,6 +171,7 @@ export const EIDOLON_SKILL_LEVEL_BONUS: Record<string, { e3: Partial<Record<Leve
   '1409': { e3: { ult: 2, basic: 1 }, e5: { skill: 2, talent: 2 } },
   '1413': { e3: { skill: 2, basic: 1 }, e5: { ult: 2, talent: 2 } },
   '1415': { e3: { ult: 2, talent: 2 }, e5: { skill: 2, basic: 1 } },
+  '1512': { e3: { skill: 2, talent: 2 }, e5: { ult: 2, basic: 1 } },
   '8007': { e3: { skill: 2, talent: 2 }, e5: { ult: 2, basic: 1 } },
   '8008': { e3: { skill: 2, talent: 2 }, e5: { ult: 2, basic: 1 } },
   '8001': { e3: { skill: 2, talent: 2 }, e5: { ult: 2, basic: 1 } },
