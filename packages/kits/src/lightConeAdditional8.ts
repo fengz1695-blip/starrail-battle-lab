@@ -325,14 +325,14 @@ export function additionalLightConeModules8(lc: LightConeData, superimposition: 
         },
       ];
     }
-    // 21066 放個小假 (Elation): ELATION static; Elation DMG ignores sp(1) DEF.
+    // 21066 放個小假 (Elation): ELATION static; while casting an Elation Skill, ignore sp(1) DEF.
     case '21066': {
       return [
         {
           id: 'lc:21066',
           name: lc.name,
-          modifyHit: (_ctx, _self, mods, _target, hit) => {
-            if (hit.kind === 'elation') mods.defIgnore += sp(1);
+          modifyHit: (ctx, self, mods) => {
+            if (ctx.st.elationSkillActor === self) mods.defIgnore += sp(1);
           },
         },
       ];

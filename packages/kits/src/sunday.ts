@@ -18,9 +18,24 @@ interface SundayState {
 function activeSummonOf(ctx: Ctx, master: number): number {
   for (let i = 0; i < ctx.count(); i++) {
     const d = ctx.def(i);
-    if (d.summon && d.master === master && isActiveSummon(ctx, i)) return i;
+    if (d.summon && ctx.masterOf(i) === master && isActiveSummon(ctx, i)) return i;
   }
   return -1;
+}
+
+/** Pick Sunday's preferred carry target: active blessed ally, else highest-ATK non-Harmony ally, else highest-ATK teammate, else self. */
+function pickSundayCarry(ctx: Ctx, self: number, blessedTarget: number): number {
+  const allies = ctx.alliesOf(self);
+  if (blessedTarget >= 0 && blessedTarget !== self && allies.includes(blessedTarget)) return blessedTarget;
+  const others = allies.filter((a) => a !== self);
+  const nonHarmony = others.filter((a) => getCharacter(ctx.def(a).key.split(':')[0])?.path !== 'Harmony');
+  const pool = nonHarmony.length ? nonHarmony : others;
+  if (!pool.length) return self;
+  return [...pool].sort((a, b) => {
+    const sumDiff = Number(activeSummonOf(ctx, b) >= 0) - Number(activeSummonOf(ctx, a) >= 0);
+    if (sumDiff !== 0) return sumDiff;
+    return (ctx.stats(b).ATK ?? 0) - (ctx.stats(a).ATK ?? 0);
+  })[0];
 }
 
 export function sundayKit(char: CharacterData): Kit {
@@ -161,16 +176,38 @@ export function sundayKit(char: CharacterData): Kit {
       const enemies = ctx.enemiesOf(self);
       return [...enemies.map((t) => ({ ability: 'basic', targets: [t] })), ...ctx.alliesOf(self).map((t) => ({ ability: 'skill', targets: [t] }))];
     },
-    ultOptions: (ctx, self) => ctx.alliesOf(self).map((t) => ({ ability: 'ult', targets: [t] })),
+    ultOptions: (ctx, self) => {
+      const st = stateOf(ctx, self);
+      const preferred = pickSundayCarry(ctx, self, st.blessedTarget);
+      const allies = ctx.alliesOf(self);
+      const ordered = [preferred, ...allies.filter((t) => t !== preferred)];
+      return ordered.map((t) => ({ ability: 'ult', targets: [t] }));
+    },
     decide: (ctx, self) => {
       const enemies = ctx.enemiesOf(self);
       if (!enemies.length) return { ability: 'basic', targets: [] };
-      if (ctx.st.sp >= 1) return { ability: 'skill', targets: [self] };
+      const st = stateOf(ctx, self);
+      if (ctx.st.sp >= 1) return { ability: 'skill', targets: [pickSundayCarry(ctx, self, st.blessedTarget)] };
       return { ability: 'basic', targets: [enemies[0]] };
+    },
+    statsFrom: (ctx, self, pool) => {
+      // Fallback for standalone battles without `aura:1313e6` when Sunday buffs himself at E6.
+      if (eid(ctx, self) < 6 || ctx.def(self).modules?.some((m) => m.id === 'aura:1313e6')) return undefined;
+      if (!ctx.status(self, 'sunday:talent')) return undefined;
+      const cr = pool.CR ?? 0;
+      return cr > 1 ? { CD: 2 * (cr - 1) } : undefined;
     },
     on: (event, ctx, self) => {
       const st = stateOf(ctx, self);
       if (event.type === 'battleStart') ctx.restoreEnergy(self, 25, '崇高拂塵');
+      if (event.type === 'memospriteSummon' && st.blessedLeft > 0 && event.master === st.blessedTarget && ctx.alive(self)) {
+        const l = lv(ctx, self, 'ult');
+        const cd = (ctx.stats(self).CD ?? 0) * sv(char, 'ult', l, 1) + sv(char, 'ult', l, 3);
+        const stats: Stats = { CD: cd };
+        if (eid(ctx, self) >= 2) stats.DMG_P = 0.3;
+        ctx.apply(event.unit, { id: 'sunday:blessed', name: '蒙福者', kind: 'buff', stats, durationLabel: `${st.blessedLeft} 回合（星期日回合開始遞減）` }, self);
+        st.blessedSummon = event.unit;
+      }
       if (event.type === 'turnStart' && event.unit === self) {
         if (eid(ctx, self) >= 4) ctx.restoreEnergy(self, 8, '雕塑的卷首語');
         if (st.blessedLeft > 0) {

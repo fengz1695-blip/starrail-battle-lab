@@ -66,4 +66,31 @@ describe('Sunday (1313)', () => {
     expect(b.st.units[1].av).toBeCloseTo(0, 6);
     expect(b.st.units[ll].av).toBeCloseTo(0, 6);
   });
+
+  it('auto decide targets the main carry instead of self, E6 converts CR above 100% into 2x CD, and late memosprite receives 蒙福者', () => {
+    const b = make([{ characterId: '1313', technique: false, eidolon: 6 }, { characterId: '1102', technique: false }]);
+    expect(b.defs[0].kit.decide!(b.ctx, 0)).toEqual({ ability: 'skill', targets: [1] });
+    // Give Seele 90% extra CR so base 5% + Sunday E6 Lv12 Talent (+22% per stack) exceeds 100%.
+    b.ctx.apply(1, { id: 'test:cr', name: 'CR', kind: 'buff', stats: { CR: 0.9 } }, 1);
+    const cdBefore = b.ctx.stats(1).CD!;
+    b.st.units[0].av = 0;
+    b.st.units[1].av = 999;
+    b.st.units[2].av = 999;
+    advance(b, { ults: () => [], action: () => ({ ability: 'skill', targets: [1] }) });
+    const crAfter = b.ctx.stats(1).CR!;
+    expect(crAfter).toBeGreaterThan(1);
+    expect(b.ctx.stats(1).CD! - cdBefore).toBeCloseTo(2 * (crAfter - 1), 6);
+
+    // Sunday Ult on Remembrance TB before 迷迷 is summoned: when 迷迷 is summoned later, it gets 蒙福者.
+    const m = make([{ characterId: '1313', technique: false }, { characterId: '8007', technique: false }]);
+    const mimi = m.defs.findIndex((d) => d.memosprite);
+    m.st.units[0].energy = 130;
+    advance(m, { ults: () => [{ unit: 0, ability: 'ult', targets: [1] }], action: () => { throw new Error('x'); } });
+    expect(m.ctx.alive(mimi)).toBe(false);
+    m.st.units[1].av = 0;
+    for (let i = 0; i < m.defs.length; i++) if (i !== 1) m.st.units[i].av = 999;
+    advance(m, { ults: () => [], action: () => ({ ability: 'skill', targets: [] }) });
+    expect(m.ctx.alive(mimi)).toBe(true);
+    expect(m.ctx.status(mimi, 'sunday:blessed')?.stats?.CD).toBeGreaterThan(0.3);
+  });
 });

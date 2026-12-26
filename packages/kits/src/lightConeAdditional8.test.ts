@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Battle } from '../../engine/src/index.ts';
-import { createSimulation, type SimConfig } from './index.ts';
+import { createSimulation, invokeElationSkill, type SimConfig } from './index.ts';
 
 const enemy = { enemyId: '501211002', level: 85, growth: 1, hpMult: 1000, atkMult: 0.02 };
 const sim = (team: SimConfig['team'], enemies = 1) =>
@@ -135,9 +135,18 @@ describe('4-star conditional light cones (batch 9)', () => {
     g.ctx.emit({ type: 'elationSkill', unit: 0, ability: 'elationSkill', punchlines: 0, targets: [], allyTargeted: false });
     expect(g.ctx.status(0, 'lc:21065:el')?.stacks).toBe(2);
     const p = pair('8009', '21066');
-    const a = p.withCone.ctx.hit(0, foe(p.withCone), { element: 'Lightning', kind: 'elation', elationScaling: 1, punchlines: 0 })[0].breakdown;
-    const c = p.base.ctx.hit(0, foe(p.base), { element: 'Lightning', kind: 'elation', elationScaling: 1, punchlines: 0 })[0].breakdown;
-    expect(ignoreOf(p.withCone, foe(p.withCone), a.defMulti) - ignoreOf(p.base, foe(p.base), c.defMulti)).toBeCloseTo(0.08, 6);
+    // Outside an Elation Skill cast, Elation DMG does NOT get the DEF ignore.
+    const outWith = p.withCone.ctx.hit(0, foe(p.withCone), { element: 'Lightning', kind: 'elation', elationScaling: 1, punchlines: 0 })[0].breakdown;
+    const outBase = p.base.ctx.hit(0, foe(p.base), { element: 'Lightning', kind: 'elation', elationScaling: 1, punchlines: 0 })[0].breakdown;
+    expect(ignoreOf(p.withCone, foe(p.withCone), outWith.defMulti) - ignoreOf(p.base, foe(p.base), outBase.defMulti)).toBeCloseTo(0, 6);
+    // During `invokeElationSkill`, hits ignore 8% DEF at S1.
+    p.withCone.options.log = true;
+    p.base.options.log = true;
+    invokeElationSkill(p.withCone.ctx, 0, 5, { inAhaInstant: false, extraAhaTurn: false });
+    invokeElationSkill(p.base.ctx, 0, 5, { inAhaInstant: false, extraAhaTurn: false });
+    const hitWith = p.withCone.st.log.find((l) => l.kind === 'hit')!.data as { defMulti: number };
+    const hitBase = p.base.st.log.find((l) => l.kind === 'hit')!.data as { defMulti: number };
+    expect(ignoreOf(p.withCone, foe(p.withCone), hitWith.defMulti) - ignoreOf(p.base, foe(p.base), hitBase.defMulti)).toBeCloseTo(0.08, 6);
   });
 
   it('22001/22002/22003/22004: Skill OHB, Ult DMG, HP-change CD, weakness-count DMG', () => {

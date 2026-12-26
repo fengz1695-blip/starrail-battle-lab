@@ -8,7 +8,8 @@ import { mimiMemospriteDef } from './trailblazerRemembrance.ts';
 import { hasAnyShield, modState, sv } from './helpers.ts';
 import { buildEnemyUnit, type EnemyBuildOptions } from './enemies.ts';
 import { lightConeModules, lightConeStaticStats, relicModules } from './equipment.ts';
-import { ahaCountdownDef } from './elation.ts';
+import { ahaCountdownDef, ELATION_TRACE_BONUS, getAhaAscension } from './elation.ts';
+import { decimationSkillCd } from './himekoNova.ts';
 import { KIT_BUILDERS, SUPPORTED_CHARACTER_IDS } from './registry.ts';
 
 export interface AllyBuildConfig {
@@ -103,14 +104,23 @@ export const TECHNIQUE_TYPE_OVERRIDE: Record<string, 'attack' | 'field' | 'buff'
   '1108': 'attack', // 盲從：主動攻擊被盲從的敵人進戰才觸發全體延後 25%
   '1213': 'attack', // 掣空如虹 enters 蟠躍 and only triggers when DHIL himself initiates the battle
   '1223': 'attack', // 隱身：魅力狀態下由貊澤主動攻擊進戰才獲得增傷
+  '1207': 'attack', // 雲鳶逐風：衝刺狀態下主動攻擊進戰才獲得鳴弦號令
   '1302': 'attack', // 純粹高潔宣言：攻擊被暈眩敵人進戰才觸發全體傷害與回能
+  '1310': 'attack', // Δ指令-焦土隕擊：下落攻擊進戰才附加火弱點並造成全體火傷
   '1314': 'attack', // 獵手的視界：攻擊盲從敵人進戰才觸發全體傷害與當品
   '1225': 'attack', // 攻擊暈眩敵人進戰才觸發自身拉條 40% 與全體防禦降低
   '1317': 'attack', // 忍法•亂披奧義：攻擊敵人進戰才觸發削韌與擊破傷害
   '1404': 'attack', // 折戟臣服的監牢：主動攻擊被震懾敵人進戰才觸發全體傷害、嘲諷與 50 充能
+  '1405': 'buff', // 瞳扉之彩：非領域互斥秘技；我方主動攻擊被恐懼的敵人進戰後為敵方添加攻擊者屬性弱點
+  '1406': 'attack', // 穿靴子的貓：主動攻擊進戰才觸發全體量子傷害與紀錄值
+  '1414': 'buff', // 地坼：非領域互斥秘技，進入戰鬥時自動對【同袍】施放 1 次無消耗戰技
+  '1501': 'attack', // 流量變現：主動攻擊被封鎖敵人進戰才觸發全體火傷與恢復 2 點戰技點
+  '1504': 'attack', // 吃吧，可憎的手：主動攻擊被暈眩敵人進戰才觸發全體雷傷與充能
   '1507': 'attack', // 十方無赦：主動攻擊進戰才觸發全體嘲諷與減傷
+  '1510': 'attack', // 拓星巡航：主動攻擊進戰才生效，每個波次開始時立即施放 1 次戰技
   '1408': 'attack', // 終結之始：主動攻擊進戰才觸發全體傷害與全隊增益
 };
+
 
 export function effectiveTechniqueType(charId: string, rawType: string | undefined): 'attack' | 'field' | 'buff' {
   return TECHNIQUE_TYPE_OVERRIDE[charId] ?? (rawType === 'attack' || rawType === 'field' || rawType === 'buff' ? rawType : 'buff');
@@ -149,6 +159,7 @@ export function buildAllyUnit(cfg: AllyBuildConfig, index: number): UnitDef {
     // Every character has base 5% CRIT Rate / 50% CRIT DMG; traces and combat buffs add on top.
     trace: {
       ...char.traces,
+      ...(ELATION_TRACE_BONUS[char.id] ? { ELATION: (char.traces.ELATION ?? 0) + ELATION_TRACE_BONUS[char.id] } : {}),
       CR: (char.traces.CR ?? 0) + char.stats['CRIT Rate'],
       CD: (char.traces.CD ?? 0) + char.stats['CRIT DMG'],
       AGGRO: TAUNT_BY_PATH[char.path] ?? 1,
@@ -512,20 +523,65 @@ function teamAuraModules(team: AllyBuildConfig[]): Module[] {
       },
     });
   }
-  // --- Phainon (1408) 時墟鐵墓: while the domain is open, other allies cannot act ---
+  // --- Phainon (1408) 時墟鐵墓: while the domain is open, other teammates leave the field and cannot act ---
   if (ids.has('1408')) {
+    const phainonDomainOpen = (ctx: { count(): number; def(i: number): UnitDef; status(i: number, id: string): unknown }, self: number): boolean => {
+      const d = ctx.def(self);
+      if (d.side !== 'ally' || d.countdown || d.kit.id === 'char:1408') return false;
+      for (let i = 0; i < ctx.count(); i++) if (ctx.def(i).kit.id === 'char:1408' && ctx.status(i, 'phainon:domain')) return true;
+      return false;
+    };
     out.push({
       id: 'aura:1408domain',
       name: '白厄•時墟鐵墓',
-      cannotAct: (ctx, self) => {
-        const d = ctx.def(self);
-        if (d.side !== 'ally' || d.summon || d.kit.id === 'char:1408') return false;
-        for (let i = 0; i < ctx.count(); i++) if (ctx.def(i).kit.id === 'char:1408' && ctx.status(i, 'phainon:domain')) return true;
-        return false;
+      offField: (ctx, self) => phainonDomainOpen(ctx, self),
+      cannotAct: (ctx, self) => phainonDomainOpen(ctx, self),
+    });
+  }
+  // --- Sparxie (1501) 歡愉萬相★兔子戲法: while Aha Path Ascension is active, all allies ignore 15% (E2 Aha: 20%) DEF ---
+  if (ids.has('1501')) {
+    out.push({
+      id: 'aura:1501asc',
+      name: '歡愉萬相★兔子戲法',
+      modifyHit: (ctx, _self, mods, target) => {
+        if (!ctx.isEnemy(target)) return;
+        let sparxieAlive = false;
+        for (let i = 0; i < ctx.count(); i++) {
+          if (ctx.def(i).kit.id === 'char:1501' && ctx.alive(i)) {
+            sparxieAlive = true;
+            break;
+          }
+        }
+        if (!sparxieAlive) return;
+        const tier = getAhaAscension(ctx);
+        if (tier > 0) mods.defIgnore += tier >= 2 ? 0.2 : 0.15;
+      },
+    });
+  }
+  // --- Himeko • Nova (1510) 同行協議：殲破: while active, all allies' Skill CRIT DMG increases ---
+  if (ids.has('1510')) {
+    const novaChar = getCharacter('1510')!;
+    out.push({
+      id: 'aura:1510protocol',
+      name: '姬子•啟行·同行協議：殲破',
+      modifyHit: (ctx, _self, mods, target, hit) => {
+        if (hit.kind !== 'skill' || !ctx.isEnemy(target)) return;
+        for (let i = 0; i < ctx.count(); i++) {
+          const d = ctx.def(i);
+          if (d.kit.id === 'char:1510' && ctx.alive(i)) {
+            const st = modState<{ decimation?: boolean }>(ctx, i, 'char:1510');
+            if (st.decimation) {
+              mods.critDmg += decimationSkillCd(skillLevel(novaChar, 'talent', d.skillLevels?.talent) + ((d.eidolon ?? 0) >= 5 ? 2 : 0));
+            }
+            break;
+          }
+        }
       },
     });
   }
   // --- Light cones with team-wide conditional effects ---
+  const onPathWearer = (lcId: string) =>
+    team.find((a) => a.lightConeId === lcId && getLightCone(lcId)?.path === getCharacter(a.characterId)?.path);
   const lcWearerAlive = (ctx: { count(): number; def(i: number): { side: string; modules?: { id: string }[]; summon?: boolean }; alive(i: number): boolean }, moduleId: string): boolean => {
     for (let i = 0; i < ctx.count(); i++) {
       const d = ctx.def(i);
@@ -533,7 +589,7 @@ function teamAuraModules(team: AllyBuildConfig[]): Module[] {
     }
     return false;
   };
-  if (team.some((a) => a.lightConeId === '21036')) {
+  if (onPathWearer('21036')) {
     // 21036 美夢小鎮大冒險: the wearer's latest Basic/Skill/Ultimate raises all allies' DMG of that type.
     out.push({
       id: 'aura:lc21036',
@@ -548,7 +604,7 @@ function teamAuraModules(team: AllyBuildConfig[]): Module[] {
       },
     });
   }
-  const lc48 = team.find((a) => a.lightConeId === '23048');
+  const lc48 = onPathWearer('23048');
   if (lc48) {
     // 23048 金血銘刻的時代: a Skill on an ally marks it; the target's Skill DMG +sp(3) while the mark lasts.
     const value = scalingParam(getLightCone('23048')?.skill?.params, 3, lc48.superimposition ?? 1);
@@ -560,7 +616,7 @@ function teamAuraModules(team: AllyBuildConfig[]): Module[] {
       },
     });
   }
-  const lc53 = team.find((a) => a.lightConeId === '21053');
+  const lc53 = onPathWearer('21053');
   if (lc53) {
     // 21053 願旅途永遠坦然: while a wearer is alive, allies holding a shield deal +sp(1) DMG.
     const value = scalingParam(getLightCone('21053')?.skill?.params, 1, lc53.superimposition ?? 1);
@@ -572,7 +628,7 @@ function teamAuraModules(team: AllyBuildConfig[]): Module[] {
       },
     });
   }
-  const lc55 = team.find((a) => a.lightConeId === '21055');
+  const lc55 = onPathWearer('21055');
   if (lc55) {
     // 21055 直到明天的明天: while a wearer is alive, allies at ≥sp(1) HP deal +sp(2) DMG.
     const params = getLightCone('21055')?.skill?.params;
@@ -696,6 +752,18 @@ function teamAuraModules(team: AllyBuildConfig[]): Module[] {
       },
     });
   }
+  // --- Sunday (1313) E6: while holding sunday:talent, CRIT Rate above 100% converts 1% → +2% CRIT DMG ---
+  if (team.some((a) => a.characterId === '1313' && (a.eidolon ?? 0) >= 6)) {
+    out.push({
+      id: 'aura:1313e6',
+      name: '星期日·群星喧譁之始',
+      statsFrom: (ctx, self, pool) => {
+        if (!ctx.status(self, 'sunday:talent')) return undefined;
+        const cr = pool.CR ?? 0;
+        return cr > 1 ? { CD: 2 * (cr - 1) } : undefined;
+      },
+    });
+  }
   // --- Luocha (1203) E1: while the 結界 field is active, all allies gain +20% ATK ---
   if (ids.has('1203')) {
     out.push({
@@ -777,6 +845,14 @@ export function buildTeamDefs(config: SimConfig): UnitDef[] {
     // Trailblazer • Remembrance: the memosprite 迷迷 is defined up front and summoned mid-battle.
     if (cfg.characterId === '8007' || cfg.characterId === '8008') {
       defs.push(mimiMemospriteDef(i, 80, getCharacter(cfg.characterId)!));
+    }
+  }
+  const sundayE6Aura = auras.find((m) => m.id === 'aura:1313e6');
+  if (sundayE6Aura) {
+    for (const d of defs) {
+      if (d.side === 'ally' && d.summon && !d.countdown) {
+        d.modules = [...(d.modules ?? []), sundayE6Aura];
+      }
     }
   }
 
@@ -868,7 +944,10 @@ export function previewStatSources(cfg: AllyBuildConfig): { rows: StatSourceRow[
       ? `光錐基礎：生命 ${lc.stats.HP.toFixed(1)}／攻擊 ${lc.stats.ATK.toFixed(1)}／防禦 ${lc.stats.DEF.toFixed(1)}（計入百分比基礎）${lc.path !== char.path ? '；命途不符，光錐被動不生效' : ''}`
       : undefined,
   });
-  rows.push({ label: '行跡', stats: sourceEffective(char.traces, base) });
+  const tracesWithElation: Stats = ELATION_TRACE_BONUS[char.id]
+    ? { ...char.traces, ELATION: (char.traces.ELATION ?? 0) + ELATION_TRACE_BONUS[char.id] }
+    : char.traces;
+  rows.push({ label: '行跡', stats: sourceEffective(tracesWithElation, base) });
   if (lc && lc.path === char.path) {
     const passive = lightConeStaticStats(lc, cfg.superimposition ?? 1);
     if (Object.keys(passive).length) rows.push({ label: '光錐無條件被動', stats: sourceEffective(passive, base) });

@@ -179,7 +179,14 @@ export function invokeElationSkill(
   if (!ctx.alive(unit)) return;
   const fn = ctx.def(unit).kit.elationSkill;
   if (!fn) return;
-  const res = fn(ctx, unit, punchlines, info);
+  const prevActor = ctx.st.elationSkillActor ?? -1;
+  ctx.st.elationSkillActor = unit;
+  let res: ReturnType<typeof fn>;
+  try {
+    res = fn(ctx, unit, punchlines, info);
+  } finally {
+    ctx.st.elationSkillActor = prevActor;
+  }
   const ability = res?.id ?? 'elationSkill';
   const targets = res?.targets ?? [];
   const allyTargeted = res?.allyTargeted ?? false;

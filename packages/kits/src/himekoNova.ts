@@ -69,6 +69,10 @@ const DECIMATION_PARAMS: number[][] = [
   [0.75, 9, 0.75], [0.8125, 9, 0.8125], [0.875, 9, 0.875], [0.9375, 9, 0.9375], [1, 9, 1],
   [1.05, 9, 1.05], [1.1, 9, 1.1], [1.15, 9, 1.15], [1.2, 9, 1.2], [1.25, 9, 1.25],
 ];
+/** 同行協議：殲破: Skill CRIT DMG bonus at Talent level `l` (also read by the team aura in `team.ts`). */
+export function decimationSkillCd(l: number): number {
+  return DECIMATION_PARAMS[Math.min(DECIMATION_PARAMS.length, Math.max(1, l)) - 1][2];
+}
 /**
  * Which 開拓同行 character grants which protocol (wiki table 「开拓，与你同行」 / miyoushe 適用角色):
  * 裁決 — 開拓者•記憶, 丹恆, 丹恆•飲月, 丹恆•騰荒, 星期日; 殲破 — 三月七•存護, 三月七•巡獵, 長夜月, 瓦爾特, 姬子.
@@ -454,9 +458,11 @@ export function himekoNovaKit(char: CharacterData): Kit {
       if (e >= 6 && assist) mods.dmgBoost += 0.75;
       // 同行協議：裁決: her Ultimate DMG additionally up (the all-type part is the status).
       if (st.verdict && hit.kind === 'ult') mods.dmgBoost += param(VERDICT_PARAMS, lv(ctx, self, 'talent'), 2);
-      // 同行協議：殲破: Skill CRIT DMG additionally up. APPROXIMATION: only Nova's own Skill-kind
-      // damage (the Assist Skill) gets it; teammates' Skills would need a team aura (team.ts).
-      if (st.decimation && assist) mods.critDmg += param(DECIMATION_PARAMS, lv(ctx, self, 'talent'), 2);
+      // 同行協議：殲破: all allies' Skill CRIT DMG additionally up via `aura:1510protocol` in `team.ts`
+      // (keep fallback when running outside `buildTeamDefs`).
+      if (st.decimation && hit.kind === 'skill' && !ctx.def(self).modules?.some((m) => m.id === 'aura:1510protocol')) {
+        mods.critDmg += param(DECIMATION_PARAMS, lv(ctx, self, 'talent'), 2);
+      }
     },
     on: (event, ctx, self) => {
       const st = stateOf(ctx, self);

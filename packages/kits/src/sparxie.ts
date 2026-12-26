@@ -1,7 +1,7 @@
 import type { Ability, Ctx, Kit, StatKey, Stats } from '../../engine/src/index.ts';
 import { getCharacter, type CharacterData } from '../../data/src/index.ts';
 import { adjacentFoes, eid, modState, randomFoe, skLevel, sv, svp, type SkillKind } from './helpers.ts';
-import { certifiedBangerOf, charIdOf, ELATION_TRACE_BONUS, getAhaAscension } from './elation.ts';
+import { certifiedBangerOf, charIdOf, getAhaAscension } from './elation.ts';
 
 /**
  * 火花 Sparxie (1501, Elation, Fire) — version 4.0.
@@ -310,6 +310,7 @@ export function sparxieKit(char: CharacterData): Kit {
     energy: 0,
     sp: 0,
     keepTurn: true,
+    notSkill: true,
     use: (ctx, self) => {
       const st = stateOf(ctx, self);
       st.streaming = true;
@@ -325,6 +326,7 @@ export function sparxieKit(char: CharacterData): Kit {
     energy: 0,
     sp: 0,
     keepTurn: true,
+    notSkill: true,
     use: (ctx, self) => farm(ctx, self),
   };
 
@@ -414,12 +416,8 @@ export function sparxieKit(char: CharacterData): Kit {
     name: char.name,
     createState: (): SparxieState => ({ streaming: false, traps: 0, thrill: 0 }),
     abilities: { basic, basicEnh, skill, trap, ult, technique },
-    // Minor traces 歡愉度強化 4% + 4% + 6% + 6% + 8% = 28% (not part of the generated `traces`); E6: All-Type RES PEN +20%.
-    stats: (ctx, self): Stats => {
-      const out: Stats = { ELATION: ELATION_TRACE_BONUS[char.id] ?? 0 };
-      if (eid(ctx, self) >= 6) out.RES_PEN = E6_RES_PEN;
-      return out;
-    },
+    // E6: All-Type RES PEN +20% (minor Elation traces are in UnitDef.trace via ELATION_TRACE_BONUS).
+    stats: (ctx, self): Stats | undefined => (eid(ctx, self) >= 6 ? { RES_PEN: E6_RES_PEN } : undefined),
     // A2 甜蜜！笑點簽售會: for every 100 ATK above 2000, this unit's Elation +5%, up to +80%.
     statsFrom: (ctx, self, pool) => {
       const base = ctx.def(self).base.ATK;
@@ -428,9 +426,10 @@ export function sparxieKit(char: CharacterData): Kit {
       const steps = Math.min(A2.cap / A2.perStep, Math.floor((atk - A2.threshold + 1e-6) / A2.step));
       return steps > 0 ? { ELATION: steps * A2.perStep } : undefined;
     },
-    // 歡愉萬相★兔子戲法 (Path Ascension): only Sparxie's own DEF ignore is modelled here; the same DEF ignore for
-    // the other allies needs a team aura (team.ts) and is omitted.
-    modifyHit: (ctx, _self, mods, target) => {
+    // 歡愉萬相★兔子戲法 (Path Ascension): team-wide DEF ignore is applied via `aura:1501asc` in `team.ts`;
+    // keep a fallback for standalone `createBattle` tests that bypass `buildTeamDefs`.
+    modifyHit: (ctx, self, mods, target) => {
+      if (ctx.def(self).modules?.some((m) => m.id === 'aura:1501asc')) return;
       const tier = getAhaAscension(ctx);
       if (tier > 0 && ctx.isEnemy(target)) mods.defIgnore += ASCENSION_TABLE[tier - 1][0];
     },
