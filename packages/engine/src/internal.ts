@@ -15,6 +15,10 @@ export interface ResolvedOptions {
   maxSteps: number;
   /** Stop once this much action value has elapsed. */
   maxAv: number;
+  /** End the battle once this many cycles have been used up (0: unlimited). */
+  maxCycles: number;
+  /** Outcome recorded when the cycle limit ends an uncleared battle. */
+  cycleLimitOutcome: 'lose' | 'limit';
   startSp: number;
   /** Technique points available before battle (one per technique used). */
   techniquePoints: number;

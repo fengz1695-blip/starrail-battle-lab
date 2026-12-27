@@ -49,6 +49,17 @@ export interface BattleOptions {
   maxSteps?: number;
   /** Stop once this much action value has elapsed. */
   maxAv?: number;
+  /**
+   * Cycle limit of a timed challenge (混沌回憶 / 虛構敘事 / 異相仲裁): once the limit is used up and the
+   * field is still not cleared, the battle ends. A field cleared by the turn that paid for the
+   * last cycle still counts as a win.
+   */
+  maxCycles?: number;
+  /**
+   * How reaching `maxCycles` with the field uncleared is recorded: `lose` (default; 混沌回憶 /
+   * 異相仲裁 end the challenge) or `limit` (虛構敘事 only stops the clock and settles the score).
+   */
+  cycleLimitOutcome?: 'lose' | 'limit';
   /** Technique points available before battle (default 5, capped by `rules.techniquePointsMax`). */
   techniquePoints?: number;
   /** Unit index of the attack-type technique that starts the battle (default: first attack-type ally). */
@@ -91,6 +102,8 @@ function resolveOptions(options: BattleOptions): ResolvedOptions {
     log: options.log ?? true,
     maxSteps: options.maxSteps ?? 4000,
     maxAv: options.maxAv ?? Number.POSITIVE_INFINITY,
+    maxCycles: options.maxCycles ?? 0,
+    cycleLimitOutcome: options.cycleLimitOutcome ?? 'lose',
     techniquePoints: options.techniquePoints ?? 5,
     techniqueInitiator: options.techniqueInitiator,
     startSp: options.startSp ?? 3,
@@ -641,6 +654,8 @@ function endTurn(b: Battle, i: number): void {
     }
   }
 
+  // Cycle boundaries this turn's action value crossed; "每個輪開始時" effects fire once the wheel is reconciled.
+  let cyclesCrossed = 0;
   if (u.deployed) {
     // Taking a turn consumes its place on the action-value wheel even if a turn-start effect
     // (most notably a lethal DoT) defeated the actor before it could choose an action.
@@ -657,6 +672,7 @@ function endTurn(b: Battle, i: number): void {
       rem -= st.cycleAvLeft;
       st.cyclesUsed += 1;
       st.cycleAvLeft = laterAv;
+      cyclesCrossed += 1;
     }
     st.cycleAvLeft = Math.max(0, st.cycleAvLeft - rem);
     resync(b);
@@ -683,6 +699,19 @@ function endTurn(b: Battle, i: number): void {
   }
   st.current = -1;
   st.currentIsExtra = false;
+  // A cycle boundary settles a timed challenge first: everything the paying turn defeated counts, so
+  // only a field still uncleared when the limit is used up ends the battle.
+  if (cyclesCrossed > 0 && b.options.maxCycles > 0 && st.cyclesUsed + 1 > b.options.maxCycles && !checkOutcome(b)) {
+    finish(b, b.options.cycleLimitOutcome, `超過輪數上限 ${b.options.maxCycles}（第 ${st.cyclesUsed + 1} 輪開始）`);
+  }
+  // A new cycle opens after the turn that paid for it has fully ended: every action bar is already
+  // reconciled, and the cycle-start effects (extra turns, advances, 記憶紊流 hits…) settle before
+  // the next actor is chosen and the outcome is checked.
+  for (let k = cyclesCrossed - 1; k >= 0 && !st.outcome; k--) {
+    const cycle = st.cyclesUsed + 1 - k;
+    push(b, 'info', `第 ${cycle} 輪開始`, { data: { cycle, av: st.totalAv } });
+    emit(b, { type: 'cycleStart', cycle });
+  }
   checkOutcome(b);
   chooseNext(b);
   if (!st.outcome) st.phase = 'window';

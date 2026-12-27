@@ -102,7 +102,7 @@ describe('endgame environment effects', () => {
     expect(getStats(b, 0).RES_PEN).toBeCloseTo(0.2, 9);
   });
 
-  it('applies the supported part of MoC #1037 Dark Echo without inventing Memory Turbulence damage', () => {
+  it('moves MoC #1037 Dark Echo into the Memory of Chaos module and needs the stage row for the volley damage', () => {
     const effect = {
       name: '漆黑残响',
       desc: '我方全体目标造成的普攻伤害提高50%，我方角色施放普攻后为【记忆紊流】增加1段攻击段数，最多增加15段。每个轮开始时，【记忆紊流】的每段攻击对随机敌方目标造成1次真实伤害。',
@@ -113,14 +113,17 @@ describe('endgame environment effects', () => {
       scenario: { mode: 'moc', effects: [effect] },
     }, { log: false, techniques: false, battleStart: false });
 
-    const module = findEnvironmentModule(b)!;
+    expect(findEnvironmentModule(b)).toBeUndefined();
+    const module = b.mods[0].find((candidate) => candidate.id === 'scenario:moc')!;
     const basic = emptyHitMods();
     module.modifyHit?.(b.ctx, 0, basic, 1, { kind: 'basic', element: 'Quantum', scaling: { ATK: 1 } });
     expect(basic.dmgBoost).toBeCloseTo(0.5, 9);
     const skill = emptyHitMods();
     module.modifyHit?.(b.ctx, 0, skill, 1, { kind: 'skill', element: 'Quantum', scaling: { ATK: 1 } });
     expect(skill.dmgBoost).toBe(0);
+    // Without a stage selection the per-segment ratios are not available: partial, and never guessed.
     expect(getScenarioEffectSupport(effect).status).toBe('partial');
+    expect(getScenarioEffectSupport(effect, { mode: 'moc', seasonId: 1037, stageId: 5612 }).status).toBe('full');
   });
 
   it('grants 5 Punchlines for each ally ultimate under MoC #1036 Natural Selection', () => {
@@ -138,7 +141,7 @@ describe('endgame environment effects', () => {
     b.ctx.emit({ type: 'ult', unit: 0, targets: [] });
     b.ctx.emit({ type: 'ult', unit: 1, targets: [] });
     expect(b.st.punchlines).toBe(15);
-    expect(getScenarioEffectSupport(effect).status).toBe('partial');
+    expect(getScenarioEffectSupport(effect).status).toBe('full');
   });
 
   it('reports unknown effects as unmodeled rather than guessing from their descriptions', () => {

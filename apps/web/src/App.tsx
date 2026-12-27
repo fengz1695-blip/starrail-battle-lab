@@ -4,11 +4,12 @@ import {
   CHARACTERS, CAVERN_SLOTS, ENEMIES, LIGHT_CONES, MAIN_STATS_5, MODES, RELIC_SETS,
   SCENARIO_MODES, SCENARIO_MODE_LABEL, loadScenarioCatalog,
   getCharacter, getLightCone, getEnemySkillSet, relicMainValue, relicSetCounts, computeEnemyStats, DATA_VERSION, ENEMY_SKILLS_VERSION, ENEMY_SKILLS_COVERAGE, loadEnemyDataForIds, loadEnemyWikiData, isEnemyDataLoaded,
-  type EnemyData, type RelicLoadout, type RelicPiece, type RelicSlot, type ScenarioMode,
+  type EnemyData, type RelicLoadout, type RelicPiece, type RelicSlot, type ScenarioMode, type ScenarioGroup,
 } from '../../../packages/data/src/index.ts';
 import {
   SUPPORTED_CHARACTER_IDS, loadCharacterKits, createSimulation, effectiveSkillLevel, effectiveTechniqueType, getScenarioEffectSupport, isTrailblazeFellowship, previewAllyStats, previewStatSources, speedBreakpoints, turnTimes, SPEED_EFFECTS, relicThresholdChecks,
-  type AllyBuildConfig, type SimConfig,
+  PEAK_HARD_KEY, peakChain, peakCycleLimit, peakSelection, peakStars, resolvePeakMechanics, scenarioContextOf, scenarioGauges,
+  type AllyBuildConfig, type SimConfig, type ScenarioConfig, type ScenarioGaugeRow,
 } from '../../../packages/kits/src/index.ts';
 import type { OptimizeResult } from '../../../packages/optimizer/src/index.ts';
 
@@ -358,6 +359,8 @@ interface Frame {
   /** Elation (歡愉) resources: current 笑點 and whether 阿哈時刻 is resolving. */
   punchlines: number;
   ahaInstant: boolean;
+  /** Live readouts of the mode mechanics (記憶紊流 segments, 戰意值…); empty outside those modes. */
+  gauges: ScenarioGaugeRow[];
   log: Battle['st']['log'];
   units: UnitSnap[];
   outcome?: string;
@@ -423,7 +426,7 @@ function runFrames(b: Battle, driver: Driver, maxSteps = 4000): Frame[] {
     const log = b.st.log.slice(before);
     const units = snapshot(b);
     if (r.kind === 'done') {
-      frames.push({ step: n, kind: 'done', label: `戰鬥結束：${r.reason}（${r.outcome === 'win' ? '勝利' : r.outcome === 'lose' ? '戰敗' : '未分勝負'}）`, avBefore, totalAv: b.st.totalAv, cycle, t, sp: b.st.sp, techniquePoints: b.st.techniquePoints, punchlines: b.st.punchlines, ahaInstant: b.st.ahaInstantActive, log, units, outcome: r.outcome });
+      frames.push({ step: n, kind: 'done', label: `戰鬥結束：${r.reason}（${r.outcome === 'win' ? '勝利' : r.outcome === 'lose' ? '戰敗' : r.reason.includes('輪數上限') ? '輪數用盡' : '未分勝負'}）`, avBefore, totalAv: b.st.totalAv, cycle, t, sp: b.st.sp, techniquePoints: b.st.techniquePoints, punchlines: b.st.punchlines, ahaInstant: b.st.ahaInstantActive, gauges: scenarioGauges(b.ctx), log, units, outcome: r.outcome });
       break;
     }
     const def = b.defs[r.unit];
@@ -431,7 +434,7 @@ function runFrames(b: Battle, driver: Driver, maxSteps = 4000): Frame[] {
     const ability = r.kind === 'skip' ? undefined : r.ability;
     const targets = r.kind === 'action' || r.kind === 'ult' ? r.targets : undefined;
     const label = r.kind === 'skip' ? `${def.name} 無法行動（${r.reason}）` : cast ? cast.text : r.kind === 'ult' ? `${def.name} 終結技【${ability}】` : `${def.name}：${ability}`;
-    frames.push({ step: n, kind: r.kind, label, actor: r.unit, ability, targets, avBefore, totalAv: b.st.totalAv, cycle, t, sp: b.st.sp, techniquePoints: b.st.techniquePoints, punchlines: b.st.punchlines, ahaInstant: b.st.ahaInstantActive, log, units });
+    frames.push({ step: n, kind: r.kind, label, actor: r.unit, ability, targets, avBefore, totalAv: b.st.totalAv, cycle, t, sp: b.st.sp, techniquePoints: b.st.techniquePoints, punchlines: b.st.punchlines, ahaInstant: b.st.ahaInstantActive, gauges: scenarioGauges(b.ctx), log, units });
   }
   return frames;
 }
@@ -444,11 +447,15 @@ interface Summary {
   steps: number;
   techniquePointsLeft: number;
   damage: { name: string; dmg: number }[];
+  /** Anomaly Arbitration only: stars of a cleared level by its ProgressValueList (candidate reading). */
+  stars?: number;
 }
 
-function summarize(b: Battle): Summary {
+function summarize(b: Battle, scenario?: ScenarioConfig): Summary {
+  const level = scenario?.mode === 'peak' ? peakSelection(scenarioContextOf(scenario)) : undefined;
   return {
     outcome: b.st.outcome ?? 'limit',
+    stars: level ? peakStars(level.level.progress, b.st.outcome === 'win', b.st.cyclesUsed) : undefined,
     cycles: b.st.cyclesUsed + 1,
     totalAv: b.st.totalAv,
     t: b.st.cyclesUsed,
@@ -456,6 +463,18 @@ function summarize(b: Battle): Summary {
     techniquePointsLeft: b.st.techniquePoints,
     damage: b.defs.map((d, i) => ({ name: d.name, dmg: b.st.units[i].damageDealt })).filter((x) => x.dmg > 0).sort((a, b2) => b2.dmg - a.dmg),
   };
+}
+
+/** One level of an Anomaly Arbitration chain run. */
+interface ChainRow {
+  title: string;
+  hard: boolean;
+  outcome: string;
+  reason: string;
+  cycles: number;
+  limit: number;
+  stars: number;
+  remaining: number;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1292,6 +1311,7 @@ function BattleView({
               <span className="stat-pill">總行動值 <b>{summary.totalAv.toFixed(1)}</b></span>
               <span className="stat-pill">輪次 <b>{summary.cycles}</b></span>
               <span className="stat-pill">決策步數 <b>{summary.steps}</b></span>
+              {summary.stars !== undefined && <span className="stat-pill gold" title="依關卡 ProgressValueList 推定：3 輪內 ★★★、5 輪內 ★★、通關 ★">通關星數 <b>{'★'.repeat(summary.stars)}{'☆'.repeat(3 - summary.stars)}</b>（候選）</span>}
               <span className="stat-pill">剩餘秘技點 <b>{summary.techniquePointsLeft}</b></span>
             </>
           )}
@@ -1329,6 +1349,19 @@ function BattleView({
             <span>秘技點 {frame.techniquePoints}</span>
             {(frame.punchlines > 0 || frame.ahaInstant) && <span>笑點 {frame.punchlines}{frame.ahaInstant ? '・阿哈時刻' : ''}</span>}
           </div>
+          {frame.gauges.length > 0 && (
+            <div className="gauge-list">
+              {frame.gauges.map((g) => (
+                <div key={g.id} className="gauge-row" title={g.text}>
+                  <span className="gauge-label">{g.label}</span>
+                  {g.max > 1 ? (
+                    <span className="gauge-track"><span className="gauge-fill" style={{ width: `${Math.min(100, (g.value / g.max) * 100)}%` }} /></span>
+                  ) : null}
+                  <span className="gauge-text">{g.text}</span>
+                </div>
+              ))}
+            </div>
+          )}
         </aside>
 
         <main className="battle-main">
@@ -1515,6 +1548,10 @@ export function App() {
   const [scStageKey, setScStageKey] = useState('');
   const [scGroupKey, setScGroupKey] = useState('');
   const [scenarioNote, setScenarioNote] = useState<string | null>(null);
+  const [chainRows, setChainRows] = useState<ChainRow[] | null>(null);
+  /** Cycle length overrides (Anomaly Arbitration lengthens its first cycle; the value is not in the crawl). Empty = engine defaults. */
+  const [scFirstCycleAv, setScFirstCycleAv] = useState('');
+  const [scLaterCycleAv, setScLaterCycleAv] = useState('');
   const [beamWidth, setBeamWidth] = useState(24);
   const [maxDepth, setMaxDepth] = useState(40);
   const [allyDmgBoost, setAllyDmgBoost] = useState(0);
@@ -1613,6 +1650,11 @@ export function App() {
   const scStage = scStages.find((st) => st.key === scStageKey) ?? scStages[0];
   const scGroups = scStage?.groups ?? [];
   const scGroup = scGroups.find((g) => g.key === scGroupKey) ?? scGroups[0];
+  // The stage row of the selection supplies the numbers the effect texts leave out.
+  const scScenarioCtx = scenarioContextOf({ mode: scMode, seasonId: scSeason?.id, stageId: scStage?.key, peak: { hard: scStage?.key === PEAK_HARD_KEY } });
+  const scPeak = scMode === 'peak' ? peakSelection(scScenarioCtx) : undefined;
+  const scPeakMechanics = scPeak ? resolvePeakMechanics(scPeak) : undefined;
+  const bossTitle = scPeak ? (peakSelection({ mode: 'peak', seasonId: scSeason?.id, stageId: String(scPeak.group.bossLevelId) })?.level.title ?? '王棋') : '';
 
   const teamIds = team.map((d) => d.characterId);
   const selectedDraft = team[Math.min(selectedSlot, Math.max(0, team.length - 1))];
@@ -1693,11 +1735,11 @@ export function App() {
     toastMsg(`已刪除「${CHARACTERS[id]?.name ?? id}」的保存配置`);
   }
 
-  function loadScenario() {
-    if (!scSeason || !scStage || !scGroup) return;
+  /** The roster of a crawled node as simulator enemies; monsters missing from the enemy table are skipped and named. */
+  function rosterOf(group: ScenarioGroup): { list: EnemyDraft[]; missing: string[] } {
     const list: EnemyDraft[] = [];
     const missing: string[] = [];
-    for (const w of [...scGroup.waves].sort((a, b) => a.waveIndex - b.waveIndex)) {
+    for (const w of [...group.waves].sort((a, b) => a.waveIndex - b.waveIndex)) {
       for (const m of w.monsters) {
         if (!ENEMIES[m.id]) {
           missing.push(`${m.name}(${m.id})`);
@@ -1709,6 +1751,20 @@ export function App() {
         });
       }
     }
+    return { list, missing };
+  }
+
+  const enemyConfig = (e: EnemyDraft): SimConfig['enemies'][number] => ({
+    enemyId: e.enemyId, level: e.level, growth: e.growth, count: e.count, wave: e.wave, hpMult: e.hpMult,
+    ...(e.unitHp !== undefined ? { unitHp: e.unitHp } : {}),
+    ...(e.name && e.name !== ENEMIES[e.enemyId]?.name ? { name: e.name } : {}),
+    ...(e.hardGroup !== undefined ? { hardGroup: e.hardGroup } : {}),
+    ...(e.eliteGroup !== undefined ? { eliteGroup: e.eliteGroup } : {}),
+  });
+
+  function loadScenario() {
+    if (!scSeason || !scStage || !scGroup) return;
+    const { list, missing } = rosterOf(scGroup);
     if (list.length === 0) {
       setError('此節點沒有可載入的敵人');
       return;
@@ -1725,17 +1781,15 @@ export function App() {
   function buildConfig(): SimConfig {
     return {
       team: team.map(toAllyConfig),
-      enemies: enemies.map((e) => ({
-        enemyId: e.enemyId, level: e.level, growth: e.growth, count: e.count, wave: e.wave, hpMult: e.hpMult,
-        ...(e.unitHp !== undefined ? { unitHp: e.unitHp } : {}),
-        ...(e.name && e.name !== ENEMIES[e.enemyId]?.name ? { name: e.name } : {}),
-        ...(e.hardGroup !== undefined ? { hardGroup: e.hardGroup } : {}),
-        ...(e.eliteGroup !== undefined ? { eliteGroup: e.eliteGroup } : {}),
-      })),
+      enemies: enemies.map(enemyConfig),
       scenario: {
         mode: scMode, allyDmgBoost, allyDmgReduction, enemyHpMult, enemyDmgBoost,
         // Only activate season effects after an actual scenario node has been loaded.
         effects: scenarioNote && scSeason ? scSeason.effects : [],
+        // The loaded season / stage selects the crawled row behind the effects.
+        ...(scenarioNote && scSeason ? { seasonId: scSeason.id, stageId: scStage?.key, peak: { hard: scStage?.key === PEAK_HARD_KEY } } : {}),
+        ...(Number(scFirstCycleAv) > 0 ? { firstCycleAv: Number(scFirstCycleAv) } : {}),
+        ...(Number(scLaterCycleAv) > 0 ? { laterCycleAv: Number(scLaterCycleAv) } : {}),
       },
     };
   }
@@ -1757,13 +1811,62 @@ export function App() {
       const fs = runFrames(b, autoDriver());
       setFrames(fs);
       setFrameIdx(0);
-      setSummary(summarize(b));
+      setSummary(summarize(b, cfg.scenario));
       setPlan(null);
       setResultMode('auto');
       setDetailUnit(null);
       setView('battle');
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  /**
+   * Anomaly Arbitration runs as a chain: the three knight levels with the current team, then the
+   * king level and its 絕境 difficulty. Each level is one battle on the stage's first node.
+   */
+  /** The levels a chain run covers: those of the season whose stage has a node to load. */
+  function chainLevels(): { key: string; hard: boolean }[] {
+    if (!scPeak || !scSeason) return [];
+    return [...peakChain(scPeak).map((id) => ({ key: String(id), hard: false })), { key: PEAK_HARD_KEY, hard: true }].filter((level) => scSeason!.stages.some((st) => st.key === level.key));
+  }
+
+  async function handleRunChain() {
+    if (!scSeason || !scPeak) return;
+    setError(null);
+    setBusy(true);
+    try {
+      const stages = (key: string) => scSeason!.stages.find((st) => st.key === key);
+      const levels = [
+        ...peakChain(scPeak).map((id) => ({ id, key: String(id), hard: false })),
+        { id: scPeak.group.bossLevelId, key: PEAK_HARD_KEY, hard: true },
+      ].filter((level) => stages(level.key)?.groups[0]);
+      const rosters = levels.map((level) => rosterOf(stages(level.key)!.groups[0]!).list);
+      await Promise.all([
+        loadCharacterKits(team.map((d) => d.characterId)),
+        loadEnemyDataForIds(rosters.flat().map((e) => e.enemyId)),
+        loadEnemyWikiData(),
+      ]);
+      const rows: ChainRow[] = [];
+      for (const [k, level] of levels.entries()) {
+        const info = peakSelection({ mode: 'peak', seasonId: scSeason!.id, stageId: level.key, peak: { hard: level.hard } })!;
+        const scenario: ScenarioConfig = { mode: 'peak', seasonId: scSeason!.id, stageId: level.key, peak: { hard: level.hard }, effects: scSeason!.effects };
+        const b = createSimulation({ team: team.map(toAllyConfig), enemies: rosters[k]!.map(enemyConfig), scenario }, { ...battleOptions(), log: false, maxSteps: 4000 });
+        const driver = autoDriver();
+        for (let n = 0; n < 4000; n++) if (advance(b, driver).kind === 'done') break;
+        const cleared = b.st.outcome === 'win';
+        rows.push({
+          title: `${info.level.title}${level.hard ? '・絕境' : ''}`, hard: level.hard, outcome: b.st.outcome ?? 'limit', reason: b.st.outcomeReason,
+          cycles: b.st.cyclesUsed, limit: peakCycleLimit(info), stars: peakStars(info.level.progress, cleared, b.st.cyclesUsed),
+          remaining: b.st.units.filter((_, i) => b.defs[i].side === 'enemy' && b.st.units[i].deployed).reduce((n, u) => n + Math.max(0, u.hp), 0),
+        });
+      }
+      setChainRows(rows);
+      toastMsg(`連續挑戰完成：${rows.length} 個關卡`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -1975,15 +2078,66 @@ export function App() {
                   </select>
                 </label>
                 <button className="hsr-btn gold" onClick={loadScenario} disabled={!scenarioCatalogLoaded || !scGroup}>載入此節點為場景</button>
+                <label title="行動值預算：預設首輪 150、後續每輪 100。異相仲裁會加長首輪，但具體數值不在匯入資料中。">首輪行動值
+                  <input type="number" min={1} placeholder="150" value={scFirstCycleAv} onChange={(e) => setScFirstCycleAv(e.target.value)} />
+                </label>
+                <label title="留空使用預設值 100。">後續輪行動值
+                  <input type="number" min={1} placeholder="100" value={scLaterCycleAv} onChange={(e) => setScLaterCycleAv(e.target.value)} />
+                </label>
               </div>
               {scenarioNote && <div className="loaded-note">✓ 已載入：{scenarioNote}</div>}
               {scSeason && scSeason.effects.length > 0 && (
                 <details className="note fold-box">
                   <summary>本期環境／buff 效果（{scSeason.effects.length} 項；依項目顯示建模狀態）</summary>
                   {scSeason.effects.map((ef, k) => {
-                    const support = getScenarioEffectSupport(ef);
+                    const support = getScenarioEffectSupport(ef, scScenarioCtx);
                     return <div key={k} className="scenario-effect-row"><b>{ef.name}</b> <span className={`scenario-effect-status status-${support.status}`}>{support.label}</span>：{ef.desc}<small>{support.note}</small></div>;
                   })}
+                </details>
+              )}
+              {scMode === 'peak' && scPeak && (
+                <details className="note fold-box" open>
+                  <summary>關卡結構與機制（{scPeak.group.title}：{scPeak.group.preLevelIds.length} 個騎士關卡 → {bossTitle}{scPeak.hard ? '・絕境' : ''}；本關輪數上限 {peakCycleLimit(scPeak)}）</summary>
+                  <div className="peak-chain">
+                    {[...peakChain(scPeak).map((id) => ({ key: String(id), hard: false })), { key: PEAK_HARD_KEY, hard: true }].map((level) => {
+                      const info = peakSelection({ mode: 'peak', seasonId: scSeason.id, stageId: level.key, peak: { hard: level.hard } })!;
+                      const resolved = resolvePeakMechanics(info);
+                      const active = (scStage?.key === level.key);
+                      return (
+                        <button key={level.key} className={`peak-chain-step ${active ? 'active' : ''} ${level.hard ? 'hard' : ''}`}
+                          title={`輪數上限 ${peakCycleLimit(info)}・已建模 ${resolved.mechanics.length}／未建模 ${resolved.unmodelled.length} 項機制`}
+                          onClick={() => { setScStageKey(level.key); setScGroupKey(''); setScenarioNote(null); }}>
+                          <b>{info.level.title}{level.hard ? '・絕境' : ''}</b>
+                          <small>上限 {peakCycleLimit(info)} 輪・機制 {resolved.mechanics.length}/{resolved.mechanics.length + resolved.unmodelled.length}</small>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {scPeakMechanics && (
+                    <>
+                      {scPeakMechanics.mechanics.map((m) => <div key={m.id} className="scenario-effect-row"><b>{m.name}</b> <span className="scenario-effect-status status-full">已建模</span>：{m.desc}</div>)}
+                      {scPeakMechanics.unmodelled.map((m) => <div key={m.id} className="scenario-effect-row"><b>{m.name}</b> <span className="scenario-effect-status status-none">未建模</span>：{m.desc}</div>)}
+                      {scPeakMechanics.mechanics.length === 0 && scPeakMechanics.unmodelled.length === 0 && <div className="scenario-effect-row">此關卡沒有關卡機制。</div>}
+                    </>
+                  )}
+                  <div className="note">星數規則為候選推定（依關卡 ProgressValueList）：3 輪內通關 ★★★、5 輪內 ★★、其餘通關 ★。首輪行動值加長的具體數值未在匯入資料中，可在下方「首輪／後續輪行動值」覆寫。</div>
+                  <button className="hsr-btn gold" onClick={handleRunChain} disabled={busy || chainLevels().length === 0}>以目前隊伍連續挑戰 {chainLevels().length} 個關卡</button>
+                  {chainRows && (
+                    <table className="chain-table">
+                      <thead><tr><th>關卡</th><th>結果</th><th>用時</th><th>星數</th><th>敵方剩餘 HP</th></tr></thead>
+                      <tbody>
+                        {chainRows.map((row) => (
+                          <tr key={row.title} className={row.outcome}>
+                            <td>{row.title}</td>
+                            <td title={row.reason}>{row.outcome === 'win' ? '通關' : row.outcome === 'lose' ? '失敗' : '未分勝負'}</td>
+                            <td>{row.cycles} / {row.limit} 輪</td>
+                            <td>{'★'.repeat(row.stars)}{'☆'.repeat(3 - row.stars)}</td>
+                            <td>{fmt(row.remaining)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
                 </details>
               )}
               {scGroup?.invasion && <div className="note info-box">節點污染：{scGroup.invasion.name} Lv.{scGroup.invasion.level}（比例 {Math.round(scGroup.invasion.ratio * 100)}%，共 {scGroup.invasion.totalCount} 隻）— 機制未建模，HP 以場景表為準。</div>}

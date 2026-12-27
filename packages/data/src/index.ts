@@ -305,6 +305,12 @@ export const MAIN_STATS_5 = {
 export const MODES = modesJson.modes as unknown as Record<string, { id: string; name: string; nameEn: string; begin: string; end: string }[]>;
 
 // ---------------------------------------------------------------------------------------------
+// endgame mode config (Dimbreath stage tables: MoC / Pure Fiction / Apocalyptic Shadow / Peak)
+// ---------------------------------------------------------------------------------------------
+export { ENDGAME, getEndgameBuff, getEndgameStages, getEndgameBuffsForSeason } from './endgame.ts';
+export type { EndgameData, EndgameMode, EndgameStage, EndgameBuff, EndgameMocStage, EndgameFictionStage, EndgameDoomStage, EndgamePeakLevel, EndgamePeakGroup, EndgamePeakBoss } from './endgame.ts';
+
+// ---------------------------------------------------------------------------------------------
 // endgame scenario presets (crawled from hsr-trend.cduyzh.top prerender-state)
 // ---------------------------------------------------------------------------------------------
 export interface ScenarioMonster { id: string; name: string; level: number; count: number; unitHp: number; hpMultiplier: number; waveMultiplier: number; hardLevelGroup: number; eliteGroup: number; spd: number; toughness: number; weak: Element[]; resist: Element[] }

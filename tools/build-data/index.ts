@@ -17,6 +17,7 @@ import { parseJsonPreservingHashIntegers } from '../lib/lossless-json.ts';
 import { PINNED_DATA_VERSION } from '../lib/version.ts';
 import { buildScenarios } from './scenarios.ts';
 import { buildEnemySkillsDatabase } from './enemy-skills.ts';
+import { buildEndgame, type EndgameData } from './endgame.ts';
 
 const outDir = path.join(ROOT, 'packages', 'data', 'src', 'generated');
 mkdirSync(outDir, { recursive: true });
@@ -719,6 +720,60 @@ if (enemySkillsDatabase.version === 'not-crawled') {
 }
 
 // ---------------------------------------------------------------------------------------------
+// 6. endgame mode config: Dimbreath stage + MazeBuff tables (MoC / Pure Fiction / Doom / Peak)
+// ---------------------------------------------------------------------------------------------
+let endgameData: EndgameData = {
+  version: 'not-crawled',
+  source: { project: 'Dimbreath / TurnBasedGameData', revision: '', url: 'https://gitlab.com/Dimbreath/turnbasedgamedata', license: '' },
+  generatedAt: '',
+  buffs: [],
+  stages: { moc: [], fiction: [], doom: [] },
+  peak: { levels: [], groups: [], bosses: [], consts: { mobTurnLimit: 0, bossTurnLimit: 0, hardBossTurnLimit: 0 } },
+  invasions: [],
+};
+if (existsSync(dimbreathManifestPath)) {
+  try {
+    const revision = (readJson(dimbreathManifestPath) as { revision?: string }).revision;
+    if (revision) {
+      const revisionDir = path.join(dimbreathRoot, revision);
+      const tableNames = [
+        'MazeBuff', 'ChallengeMazeConfig', 'ChallengeStoryMazeConfig', 'ChallengeStoryMazeExtra',
+        'ChallengeBossMazeConfig', 'ChallengeBossMazeExtra', 'ChallengePeakConfig',
+        'ChallengePeakGroupConfig', 'ChallengePeakBossConfig', 'ChallengePeakCommonConst', 'StageInvasionBuff',
+      ];
+      const required = [...tableNames.map((name) => `ExcelOutput/${name}.json`), 'TextMap/TextMapCHS.json']
+        .map((relative) => path.join(revisionDir, relative));
+      if (required.every(existsSync)) {
+        // Same lossless hash parsing as the enemy skill tables: TextMap references are uint64.
+        const readDimbreathJson = (file: string): any => parseJsonPreservingHashIntegers(readFileSync(file, 'utf8'));
+        endgameData = buildEndgame({
+          mazeBuff: readDimbreathJson(required[0]),
+          challengeMazeConfig: readDimbreathJson(required[1]),
+          challengeStoryMazeConfig: readDimbreathJson(required[2]),
+          challengeStoryMazeExtra: readDimbreathJson(required[3]),
+          challengeBossMazeConfig: readDimbreathJson(required[4]),
+          challengeBossMazeExtra: readDimbreathJson(required[5]),
+          challengePeakConfig: readDimbreathJson(required[6]),
+          challengePeakGroupConfig: readDimbreathJson(required[7]),
+          challengePeakBossConfig: readDimbreathJson(required[8]),
+          challengePeakCommonConst: readDimbreathJson(required[9]),
+          stageInvasionBuff: readDimbreathJson(required[10]),
+          textMapCHS: readDimbreathJson(required[11]) as Record<string, unknown>,
+          revision,
+        });
+      } else {
+        measures.gaps.push('Dimbreath endgame crawl incomplete: run npm run crawl:endgame');
+      }
+    }
+  } catch (error) {
+    measures.gaps.push(`Dimbreath endgame tables could not be parsed: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+if (endgameData.version === 'not-crawled') {
+  measures.gaps.push('Endgame mode config tables not imported; run npm run crawl:endgame then npm run build:data');
+}
+
+// ---------------------------------------------------------------------------------------------
 // 5. scenario (endgame mode) metadata from the nanoka config tables
 // ---------------------------------------------------------------------------------------------
 const modes: JsonObj = {};
@@ -746,6 +801,7 @@ const sizes = {
   enemySkillShards: enemySkillShardBytes,
   enemyTables: writeJson('enemyTables.json', { hardTable, eliteTable }),
   modes: writeJson('modes.json', { modes }),
+  endgame: writeJson('endgame.json', endgameData),
   provenance: writeJson('provenance.json', {
     version: PINNED_DATA_VERSION,
     builtAt: new Date().toISOString(),

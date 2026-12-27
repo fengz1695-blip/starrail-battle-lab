@@ -494,3 +494,146 @@ describe('cloning, determinism, search hooks', () => {
     expect(waves.st.wave).toBe(1);
   });
 });
+
+// ---------------------------------------------------------------------------------------------
+// cycle boundaries and stage (environment) damage
+// ---------------------------------------------------------------------------------------------
+describe('cycle start', () => {
+  /** 100 SPD on both sides: the ally's turn pays 100 AV, so the first cycle (150 AV) ends during its second turn. */
+  function race(modules: Module[], rules: Partial<Rules> = {}): Battle {
+    return createBattle(
+      [unit({ key: 'ally', side: 'ally', spd: 100, hp: 1e9, modules }, 0), unit({ key: 'enemy', side: 'enemy', spd: 100, hp: 1e9 }, 1)],
+      { log: false, techniques: false },
+      { firstCycleAv: 150, laterCycleAv: 100, ...rules },
+    );
+  }
+
+  it('fires once per boundary, after the paying turn has ended and before the next actor is chosen', () => {
+    const cycles: number[] = [];
+    const currentAtEmit: number[] = [];
+    const b = race([{ id: 'watcher', on: (e, ctx) => { if (e.type === 'cycleStart') { cycles.push(e.cycle); currentAtEmit.push(ctx.st.current); } } }]);
+    expect(cycleOf(b)).toBe(1);
+    advance(b, holdUlt);
+    advance(b, holdUlt);
+    expect(cycles).toEqual([]);
+    advance(b, holdUlt);
+    expect(cycles).toEqual([2]);
+    expect(currentAtEmit).toEqual([-1]);
+    expect(cycleOf(b)).toBe(2);
+    near(b.st.cycleAvLeft, 50);
+  });
+
+  it('emits one event for each boundary a single long turn crosses, oldest cycle first', () => {
+    const cycles: number[] = [];
+    const b = createBattle(
+      [unit({ key: 'slow', side: 'ally', spd: 50, hp: 1e9, modules: [{ id: 'watcher', on: (e) => { if (e.type === 'cycleStart') cycles.push(e.cycle); } }] }, 0), unit({ key: 'enemy', side: 'enemy', spd: 50, hp: 1e9 }, 1)],
+      { log: false, techniques: false },
+      { firstCycleAv: 150, laterCycleAv: 40 },
+    );
+    advance(b, holdUlt); // a 200 AV turn crosses 150 (cycle 2) and then another 40 (cycle 3)
+    expect(cycles).toEqual([2, 3]);
+    expect(cycleOf(b)).toBe(3);
+    near(b.st.cycleAvLeft, 30);
+  });
+
+  it('lets a cycle-start effect grant an extra turn that resolves before the queued actor', () => {
+    const extraTurns: boolean[] = [];
+    const b = race([{
+      id: 'grantor',
+      on: (e, ctx) => {
+        if (e.type === 'cycleStart') ctx.extraTurn(0);
+        if (e.type === 'turnStart' && e.unit === 0) extraTurns.push(e.extra);
+      },
+    }]);
+    advance(b, holdUlt);
+    advance(b, holdUlt);
+    advance(b, holdUlt); // pays the last 50 AV of cycle 1 → cycle 2 → the ally is granted an extra turn
+    expect(advance(b, holdUlt)).toMatchObject({ kind: 'action', unit: 0 });
+    expect(extraTurns).toEqual([false, false, true]);
+  });
+
+  it('ends a cycle-limited battle as a loss once the limit is used up, unless the field is already clear', () => {
+    const cycles: number[] = [];
+    const fixed: Kit = {
+      id: 'fixed',
+      abilities: { basic: { id: 'basic', kind: 'basic', energy: 0, use: (ctx, self, targets) => { for (const t of targets) ctx.hit(self, t, { element: 'Fire', kind: 'basic', flat: 40, trueDamage: true }); } } },
+    };
+    const limited = (enemyHp: number): Battle => createBattle(
+      [unit({ key: 'ally', side: 'ally', spd: 100, hp: 1e9, kit: fixed, modules: [{ id: 'watcher', on: (e) => { if (e.type === 'cycleStart') cycles.push(e.cycle); } }] }, 0), unit({ key: 'enemy', side: 'enemy', spd: 100, hp: enemyHp }, 1)],
+      { log: false, techniques: false, maxCycles: 1 },
+      { firstCycleAv: 150, laterCycleAv: 100 },
+    );
+    // The ally's second turn pays the last 50 AV of cycle 1 and opens cycle 2: a 80 HP enemy dies to its
+    // second 40-damage basic on that very turn (a win); anything sturdier outlives the limit (a loss).
+    const won = limited(80);
+    for (let n = 0; n < 3; n++) advance(won, basics);
+    expect(won.st.outcome).toBe('win');
+    expect(cycleOf(won)).toBe(2);
+
+    const lost = limited(1e9);
+    for (let n = 0; n < 3; n++) advance(lost, basics);
+    expect(lost.st.outcome).toBe('lose');
+    expect(lost.st.outcomeReason).toContain('輪數上限 1');
+    expect(cycles).toEqual([]); // neither battle reaches the cycle-start effects of cycle 2
+  });
+
+  it('records the same battle as `limit` instead of a loss when the mode only stops the clock (Pure Fiction)', () => {
+    const fixed: Kit = {
+      id: 'fixed',
+      abilities: { basic: { id: 'basic', kind: 'basic', energy: 0, use: () => {} } },
+    };
+    const b = createBattle(
+      [unit({ key: 'ally', side: 'ally', spd: 100, hp: 1e9, kit: fixed }, 0), unit({ key: 'enemy', side: 'enemy', spd: 100, hp: 1e9 }, 1)],
+      { log: false, techniques: false, maxCycles: 1, cycleLimitOutcome: 'limit' },
+      { firstCycleAv: 150, laterCycleAv: 100 },
+    );
+    for (let n = 0; n < 3; n++) advance(b, basics);
+    expect(b.st.outcome).toBe('limit');
+    expect(b.st.outcomeReason).toContain('輪數上限 1');
+  });
+});
+
+describe('environment damage', () => {
+  it('removes HP exactly, past shields, DEF and RES, without crediting any unit', () => {
+    const { module, events } = recorder();
+    const b = duel({ hp: 1e9, modules: [module] }, { hp: 1e9, def: 9999, enemy: { maxToughness: 1e6, res: { Fire: 0.9 } } });
+    b.ctx.addShield(1, { id: 's', name: 's', amount: 5000 });
+    events.length = 0;
+    const hpBefore = b.st.units[1].hp;
+    const dealtBefore = b.st.units[0].damageDealt;
+    expect(b.ctx.environmentHit(1, 1234.5, { name: '記憶紊流' })).toBeCloseTo(1234.5, 9);
+    expect(b.st.units[1].hp).toBeCloseTo(hpBefore - 1234.5, 9);
+    expect(b.ctx.status(1, 's')?.shield).toBe(5000);
+    expect(b.st.units[0].damageDealt).toBe(dealtBefore);
+    expect(events.map((e) => e.type)).toEqual(['hpLoss', 'environmentDamage']);
+    expect(b.ctx.environmentHit(1, 0)).toBe(0);
+  });
+
+  it('defeats the target with source −1 and grants nobody kill Energy', () => {
+    const events: GameEvent[] = [];
+    const b = duel({ hp: 1e9, modules: [{ id: 'rec', on: (e) => void events.push(e) }] }, { hp: 1000 });
+    b.st.units[0].energy = 50;
+    expect(b.ctx.environmentHit(1, 9999, { name: '爆裂' })).toBe(1000);
+    expect(b.st.units[1].alive).toBe(false);
+    expect(b.st.units[0].energy).toBe(50);
+    expect(events.find((e) => e.type === 'unitDown')).toMatchObject({ unit: 1, source: -1 });
+    expect(b.ctx.environmentHit(1, 100)).toBe(0);
+  });
+
+  it('moves a multi-phase boss to its next bar instead of defeating it', () => {
+    const b = duel({ hp: 1e9 }, { hp: 8000, enemy: { phases: [8000, 3000] } });
+    expect(b.ctx.environmentHit(1, 8000)).toBe(8000);
+    expect(b.st.units[1].phase).toBe(1);
+    expect(b.st.units[1].hp).toBe(3000);
+    expect(b.st.units[1].alive).toBe(true);
+  });
+
+  it('still gives an ally death-prevention hook its chance', () => {
+    let prevented = 0;
+    const b = duel({ hp: 8000, modules: [{ id: 'guard', preventDeath: (ctx, self) => { prevented++; ctx.unit(self).hp = 4000; return true; } }] }, { hp: 1e9 });
+    b.ctx.environmentHit(0, 99999);
+    expect(prevented).toBe(1);
+    expect(b.st.units[0].alive).toBe(true);
+    expect(b.st.units[0].hp).toBe(4000);
+  });
+});

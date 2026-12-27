@@ -1,6 +1,6 @@
 import type { Battle, BattleOptions, Kit, Module, Rules, Stats, UnitDef } from '../../engine/src/index.ts';
 import { addStats, createBattle } from '../../engine/src/index.ts';
-import { getCharacter, getEnemy, getEnemySkillSet, getLightCone, relicPieceStats, relicSetCounts, relicSetStats, relicStats, scalingParam, skillLevel, type CharacterData, type RelicLoadout } from '../../data/src/index.ts';
+import { getCharacter, getEnemy, getEnemySkillSet, getLightCone, relicPieceStats, relicSetCounts, relicSetStats, relicStats, scalingParam, skillLevel, type CharacterData, type EndgameFictionStage, type EndgameMocStage, type RelicLoadout } from '../../data/src/index.ts';
 import { TEAM_FEATURE_MODULES, TEAM_SUMMON_BUILDERS } from './registry.ts';
 
 export const JY_TALENT_LL_ID = 'jingyuan-ll';
@@ -18,6 +18,8 @@ import { buildEnemyUnit, type EnemyBuildOptions } from './enemies.ts';
 import { lightConeModules, lightConeStaticStats, relicModules } from './equipment.ts';
 import { ahaCountdownDef, ELATION_TRACE_BONUS, getAhaAscension } from './elation.ts';
 import { applyScenarioEnvironment, type ScenarioEffectEntry } from './scenarioEffects.ts';
+import { endgameStageOf, type DoomOptions, type FictionOptions, type PeakOptions, type ScenarioContext } from './scenarioEndgame.ts';
+import { peakScenarioLimits } from './scenarioPeak.ts';
 import { KIT_BUILDERS, SUPPORTED_CHARACTER_IDS } from './registry.ts';
 
 export interface AllyBuildConfig {
@@ -46,6 +48,21 @@ export interface ScenarioConfig {
   name?: string;
   /** Endgame mode; Memory of Chaos resets cycles at each wave. */
   mode?: 'moc' | 'fiction' | 'doom' | 'peak';
+  /**
+   * Season (the hsr-trend season id, which equals the game's group id) and stage key of the loaded
+   * node. They select the crawled stage row, the source of the numbers the effect texts leave out
+   * (記憶紊流 damage ratios, 【堅防守備】 holders, cycle limits, 異相仲裁 stage mechanics).
+   */
+  seasonId?: string | number;
+  stageId?: string | number;
+  /**
+   * Cycle limit of the timed challenge. Defaults to the stage row (MoC ChallengeCountDown, PF
+   * TurnLimit) or to the mode constants of 異相仲裁; 0 or undefined leaves the battle unlimited.
+   */
+  cycleLimit?: number;
+  /** Action-value budget of the first / of each later cycle (異相仲裁 lengthens the first one; the value is not in the crawl). */
+  firstCycleAv?: number;
+  laterCycleAv?: number;
   /** Flat DMG bonus / reduction / SPD for every ally (stage buffs). */
   allyDmgBoost?: number;
   allyDmgReduction?: number;
@@ -57,6 +74,11 @@ export interface ScenarioConfig {
   enemyDmgReduction?: number;
   /** Selected endgame season effects; only explicitly scripted entries are applied. */
   effects?: ScenarioEffectEntry[];
+  /** `'none'` leaves 記憶紊流 at counting segments without the inferred max-HP damage. */
+  turbulenceDamage?: 'byRank' | 'none';
+  fiction?: FictionOptions;
+  doom?: DoomOptions;
+  peak?: PeakOptions;
 }
 
 export interface SimConfig {
@@ -1126,15 +1148,52 @@ export function buildTeamDefs(config: SimConfig): UnitDef[] {
   }
   // Environment rules are attached after all summons/enemies exist so team-wide effects can
   // consistently include eligible characters and memosprites, and enemy-side modifiers.
-  applyScenarioEnvironment(defs, scenario.effects);
+  applyScenarioEnvironment(defs, scenario);
   return defs;
+}
+
+/** The mode modules' view of the scenario configuration. */
+export function scenarioContextOf(scenario?: ScenarioConfig): ScenarioContext {
+  return {
+    mode: scenario?.mode ?? 'peak',
+    seasonId: scenario?.seasonId,
+    stageId: scenario?.stageId,
+    turbulenceDamage: scenario?.turbulenceDamage,
+    fiction: scenario?.fiction,
+    doom: scenario?.doom,
+    peak: scenario?.peak,
+  };
+}
+
+/**
+ * Cycle limit of the scenario: an explicit `cycleLimit`, else the stage row (MoC ChallengeCountDown,
+ * PF TurnLimit) or the mode constants of 異相仲裁. 虛構敘事 only stops the clock when the limit is
+ * used up (`limit`); the other modes end the challenge (`lose`).
+ */
+export function scenarioCycleLimit(scenario?: ScenarioConfig): { maxCycles: number; outcome: 'lose' | 'limit' } | undefined {
+  const mode = scenario?.mode;
+  if (!mode) return undefined;
+  const ctx = scenarioContextOf(scenario);
+  let fromStage = 0;
+  if (mode === 'moc') fromStage = (endgameStageOf('moc', ctx) as EndgameMocStage | undefined)?.cycleLimit ?? 0;
+  else if (mode === 'fiction') fromStage = (endgameStageOf('fiction', ctx) as EndgameFictionStage | undefined)?.turnLimit ?? 0;
+  else if (mode === 'peak') fromStage = peakScenarioLimits(ctx)?.cycleLimit ?? 0;
+  const maxCycles = scenario?.cycleLimit ?? fromStage;
+  return maxCycles > 0 ? { maxCycles, outcome: mode === 'fiction' ? 'limit' : 'lose' } : undefined;
 }
 
 /** Build a ready-to-run battle from a configuration. Uses expected-value crits by default. */
 export function createSimulation(config: SimConfig, options: BattleOptions = {}): Battle {
   const defs = buildTeamDefs(config);
-  const rules = config.scenario?.mode === 'moc' ? { ...SIM_RULES, waveResetsCycle: true } : SIM_RULES;
-  return createBattle(defs, { critMode: 'expectation', seed: 1, log: true, maxSteps: 4000, ...options }, rules);
+  const scenario = config.scenario;
+  const rules: Partial<Rules> = { ...SIM_RULES };
+  // Memory of Chaos restarts the cycle count at each wave; 異相仲裁 / 虛構敘事 carry it over.
+  if (scenario?.mode === 'moc') rules.waveResetsCycle = true;
+  if (scenario?.firstCycleAv !== undefined) rules.firstCycleAv = scenario.firstCycleAv;
+  if (scenario?.laterCycleAv !== undefined) rules.laterCycleAv = scenario.laterCycleAv;
+  const limit = options.maxCycles !== undefined ? undefined : scenarioCycleLimit(scenario);
+  const timed = limit ? { maxCycles: limit.maxCycles, cycleLimitOutcome: options.cycleLimitOutcome ?? limit.outcome } : {};
+  return createBattle(defs, { critMode: 'expectation', seed: 1, log: true, maxSteps: 4000, ...options, ...timed }, rules);
 }
 
 

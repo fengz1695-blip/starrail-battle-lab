@@ -3,11 +3,8 @@
  * Besides skill multipliers, this follows MonsterConfig.OverrideAIPath and
  * MonsterTemplateConfig.AIPath so the build step can retain actual enemy AI files.
  *
- * Transport is git, not HTTP. GitLab.com serves an unauthenticated IP at most 60 API and web
- * requests per hour (a full crawl is ~400 files) and answers `/-/raw/` with a Cloudflare
- * challenge, so per-file downloads cannot complete. A blobless shallow clone costs a handful of
- * requests instead: trees arrive with the clone, `git sparse-checkout` pulls every wanted blob in
- * one batch, and `git ls-tree` names the blob id each file is verified against before it is copied.
+ * Transport is git, not HTTP (rationale and shared helpers in tools/lib/dimbreath.ts): a blobless
+ * shallow clone, one `git sparse-checkout` batch, and `git ls-tree` blob-id verification per file.
  *
  * Usage: node tools/crawl/enemy-skills.ts [commit] [--latest] [--refresh] [--all-ai]
  *   (no argument)  stay on the revision already in the manifest; newest commit on main otherwise
@@ -16,17 +13,13 @@
  *   --refresh      re-copy files even when the cached copy still matches the manifest
  *   --all-ai       take every monster's AI file, not only the generated enemy list's
  */
-import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
+import { DIMBREATH_GIT_URL, DIMBREATH_LICENSE, DIMBREATH_PROJECT_URL, DIMBREATH_SOURCE, SHA_PATTERN, cloneIfMissing, remoteHead, runGit, treeShas } from '../lib/dimbreath.ts';
 import { gitBlobSha } from '../lib/hash.ts';
 import { isFresh, type ProvenanceEntry, readManifest, recordEntries, saveManifest, writeVerified } from '../lib/manifest.ts';
 import { ROOT, rawDir } from '../lib/paths.ts';
 
-const PROJECT_URL = 'https://gitlab.com/Dimbreath/turnbasedgamedata';
-const GIT_URL = `${PROJECT_URL}.git`;
-const SOURCE = 'Dimbreath / TurnBasedGameData';
-const LICENSE = 'Upstream does not state an explicit data licence in the repository. Game configuration and text are © miHoYo / HoYoverse; retained for local non-commercial simulation and source attribution.';
 const AI_DIR = 'Config/ConfigAI';
 const BASE_FILES = [
   'ExcelOutput/MonsterConfig.json',
@@ -37,41 +30,8 @@ const BASE_FILES = [
 ] as const;
 /** Sparse-checkout patterns: the whole AI folder (small files, and `--all-ai` wants them all) plus the tables. */
 const SPARSE_PATTERNS = [`/${AI_DIR}/`, ...BASE_FILES.map((file) => `/${file}`)];
-const SHA_PATTERN = /^[0-9a-f]{40}$/i;
 
 type JsonRow = Record<string, any>;
-
-/** Run git without prompts and return stdout. stderr is passed through so clone / fetch progress stays visible. */
-function runGit(args: string[]): string {
-  return execFileSync('git', args, {
-    encoding: 'utf8',
-    maxBuffer: 256 * 1024 * 1024,
-    stdio: ['ignore', 'pipe', 'inherit'],
-    env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
-  }).trim();
-}
-
-function cloneIfMissing(repoDir: string): void {
-  if (existsSync(path.join(repoDir, '.git'))) return;
-  // Trees only: the blobs are pulled later, in one batch, for the sparse paths alone.
-  runGit(['clone', '--depth', '1', '--filter=blob:none', '--no-checkout', GIT_URL, repoDir]);
-}
-
-function remoteHead(): string {
-  const sha = runGit(['ls-remote', GIT_URL, 'refs/heads/main']).split(/\s+/)[0];
-  return SHA_PATTERN.test(sha) ? sha : '';
-}
-
-/** repo path → git blob id, read straight from the tree of `revision` (no blob content needed). */
-function treeShas(repoDir: string, revision: string, pathspecs: string[]): Map<string, string> {
-  const shas = new Map<string, string>();
-  for (const line of runGit(['-C', repoDir, 'ls-tree', '-r', revision, '--', ...pathspecs]).split('\n')) {
-    const [meta, file] = line.split('\t');
-    const [, type, sha] = meta.split(' ');
-    if (type === 'blob') shas.set(file, sha);
-  }
-  return shas;
-}
 
 function parseJsonFile(file: string): Record<string, JsonRow> {
   const parsed = JSON.parse(readFileSync(file, 'utf8')) as unknown;
@@ -98,7 +58,7 @@ function normalizeRepoPath(value: unknown): string | null {
 function main(): void {
   const baseDir = rawDir('dimbreath');
   const manifestPath = path.join(baseDir, 'manifest.json');
-  const manifest = readManifest(manifestPath, { source: SOURCE, license: LICENSE });
+  const manifest = readManifest(manifestPath, { source: DIMBREATH_SOURCE, license: DIMBREATH_LICENSE });
   const args = process.argv.slice(2);
   const refresh = args.includes('--refresh');
   const allAi = args.includes('--all-ai');
@@ -140,7 +100,7 @@ function main(): void {
     if (actual !== sha) throw new Error(`hash mismatch for ${relative}: tree says ${sha}, checked out ${actual}`);
     const parsed: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(data));
     if (!parsed || typeof parsed !== 'object') throw new Error(`Unexpected JSON root for ${relative}`);
-    const entry = writeVerified(target, data, { url: `${PROJECT_URL}/-/raw/${revision}/${relative}`, servedBy: GIT_URL, gitBlobSha: sha, relativeTo: baseDir });
+    const entry = writeVerified(target, data, { url: `${DIMBREATH_PROJECT_URL}/-/raw/${revision}/${relative}`, servedBy: DIMBREATH_GIT_URL, gitBlobSha: sha, relativeTo: baseDir });
     recordEntries(manifest, [entry]);
     byFile.set(manifestKey, entry);
     return 'copied';

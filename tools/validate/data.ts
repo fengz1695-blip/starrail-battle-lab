@@ -52,9 +52,38 @@ for (const [source, manifestName] of manifests) {
 // 2. coverage
 const gen = path.join(ROOT, 'packages', 'data', 'src', 'generated');
 const characters = readJson(path.join(gen, 'characters.json')).characters as Record<string, any>;
+// eidolon / detail data lives in the characterDetailShards; merge them the way the runtime loader
+// does (loadCharacterDataForIds): descriptions and eidolons come from the shard, while the index
+// keeps its skill parameters — the shard copies of `skills` carry only the description texts.
+const characterMeta = readJson(path.join(gen, 'characterDetails.meta.json')) as { shardCount?: number };
+for (let i = 0; i < (characterMeta.shardCount ?? 0); i++) {
+  const shardFile = path.join(gen, 'characterDetailShards', `${String(i).padStart(2, '0')}.json`);
+  if (!existsSync(shardFile)) continue;
+  for (const [id, details] of Object.entries<any>(readJson(shardFile).characters ?? {})) {
+    const character = characters[id];
+    if (!character) continue;
+    for (const [kind, text] of Object.entries<any>(details.skills ?? {})) {
+      const skill = character.skills?.[kind];
+      if (skill) { skill.desc = text.desc; skill.descZhTw = text.descZhTw; }
+    }
+    character.bonusAbilities = details.bonusAbilities;
+    character.eidolons = details.eidolons;
+    character.extraEidolon = details.extraEidolon;
+    character.enhanced = details.enhanced;
+  }
+}
 const lightCones = readJson(path.join(gen, 'lightCones.json')).lightCones as Record<string, any>;
 const relicSets = readJson(path.join(gen, 'relicSets.json')).relicSets as Record<string, any>;
 const enemies = readJson(path.join(gen, 'enemies.json')).enemies as Record<string, any>;
+// mods / weaknesses / base stats live in the enemyDataShards; merge them like the runtime loader does.
+const enemyMeta = readJson(path.join(gen, 'enemyData.meta.json')) as { shardCount?: number };
+for (let i = 0; i < (enemyMeta.shardCount ?? 0); i++) {
+  const shardFile = path.join(gen, 'enemyDataShards', `${String(i).padStart(2, '0')}.json`);
+  if (!existsSync(shardFile)) continue;
+  for (const [id, details] of Object.entries<any>(readJson(shardFile).enemies ?? {})) {
+    Object.assign(enemies[id] ?? (enemies[id] = { id }), details);
+  }
+}
 const enemyWiki = readJson(path.join(gen, 'enemyWiki.json')).enemyWiki as Record<string, any>;
 const chars = Object.values(characters);
 report.coverage = {

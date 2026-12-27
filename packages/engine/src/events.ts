@@ -4,6 +4,13 @@ export type GameEvent =
   | { type: 'battleStart' }
   /** A new enemy wave has been deployed. */
   | { type: 'waveStart'; wave: number }
+  /**
+   * A new cycle (轮) began: the turn whose action-value cost crossed the cycle boundary has fully
+   * ended and every action bar is reconciled. Fired once per boundary crossed, before the next
+   * actor is chosen. `cycle` is the 1-based number of the cycle that just started; the first cycle
+   * opens with the battle itself and emits nothing.
+   */
+  | { type: 'cycleStart'; cycle: number }
   /** A reserve enemy entered the battlefield mid-wave to fill an open slot. */
   | { type: 'enemyEnter'; unit: number }
   /** A predeclared enemy-side summon entered the field. */
@@ -37,6 +44,12 @@ export type GameEvent =
   /** A unit used a skill on its turn. */
   | { type: 'skill'; unit: number; targets: number[] }
   | { type: 'damage'; source: number; target: number; amount: number; kind: import('./types.ts').DamageKind; element?: import('./types.ts').Element }
+  /**
+   * True damage dealt by the stage itself (記憶紊流, 爆裂, …): there is no attacker, so no
+   * `beforeHit` / `afterHit` / `damage` event is emitted and no unit is credited with the hit.
+   * A defeat it causes still emits `unitDown` with `source: -1`.
+   */
+  | { type: 'environmentDamage'; target: number; amount: number; kind: import('./types.ts').DamageKind; name: string }
   | { type: 'unitDown'; unit: number; source: number }
   /** A multi-phase enemy entered its next phase and is about to act immediately. */
   | { type: 'phaseChange'; unit: number; phase: number }

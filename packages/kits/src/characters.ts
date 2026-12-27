@@ -517,8 +517,8 @@ export function tingyunKit(char: CharacterData): Kit {
       if (event.type === 'ult' && eid(ctx, self) >= 1 && event.unit !== self && ctx.status(event.unit, 'ty:bene')?.source === self) {
         ctx.apply(event.unit, { id: 'ty:e1', name: '春風得意', kind: 'buff', stats: { SPD_P: 0.2 }, turns: event.unit === ctx.st.current ? 2 : 1 }, self);
       }
-      // E2: when a blessed ally defeats an enemy, they recover 5 Energy (once per turn).
-      if (event.type === 'unitDown' && eid(ctx, self) >= 2 && event.source !== self && ctx.isEnemy(event.unit) && ctx.status(event.source, 'ty:bene')?.source === self) {
+      // E2: when a blessed ally defeats an enemy, they recover 5 Energy (once per turn). Stage damage (source −1) has no killer.
+      if (event.type === 'unitDown' && eid(ctx, self) >= 2 && event.source >= 0 && event.source !== self && ctx.isEnemy(event.unit) && ctx.status(event.source, 'ty:bene')?.source === self) {
         if (state.e2TurnSeq !== ctx.st.turnSeq) {
           state.e2TurnSeq = ctx.st.turnSeq;
           ctx.restoreEnergy(event.source, 5, '停雲星魂2');

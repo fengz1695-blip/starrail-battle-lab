@@ -1,6 +1,11 @@
 import type { HitMods, HitSpec } from '../../engine/src/index.ts';
 import type { Ctx, GameEvent, Module, Stats } from '../../engine/src/index.ts';
 import { modState } from './helpers.ts';
+import { buildDoomModule, doomEffectSupport, resolveDoomRules } from './scenarioDoom.ts';
+import type { ScenarioContext } from './scenarioEndgame.ts';
+import { buildFictionModule, fictionEffectSupport, fictionGauges, resolveFictionRules } from './scenarioFiction.ts';
+import { buildMocModule, mocEffectSupport, mocGauges } from './scenarioMoc.ts';
+import { buildPeakModule, peakSelection, resolvePeakMechanics } from './scenarioPeak.ts';
 
 /** Environment entries copied from the selected endgame season's source data. */
 export interface ScenarioEffectEntry {
@@ -16,20 +21,33 @@ export interface ScenarioEffectSupportInfo {
   note: string;
 }
 
+/** What the mode modules need from the scenario configuration (see `ScenarioConfig` in team.ts). */
+export interface ScenarioEnvironmentConfig extends Partial<Omit<ScenarioContext, 'mode'>> {
+  mode?: ScenarioContext['mode'];
+  effects?: ScenarioEffectEntry[];
+}
+
 interface EnvironmentState {
   energyRestored?: boolean;
   ahaPunchlinesGranted?: boolean;
   usedUltimateUnits?: number[];
+  /** 步骑协同: an ultimate has landed, so the next Skill ignores DEF. */
+  skillPierceArmed?: boolean;
 }
 
 const has = (effects: readonly ScenarioEffectEntry[], name: string): boolean =>
   effects.some((effect) => effect.name.trim() === name);
 
+/** Season effects that stay in this module: rule descriptions shared by several modes. */
+const OWN_NAMES = ['清扫时间', '捧腹大笑', '领航誓言', '终结之吻', '无上喜悦', '锤砧战术', '狂喜之夜', '出奇制胜', '步骑协同'];
+
 /**
- * Reports the fidelity of the explicitly scripted subset. Unknown environment text is never
- * guessed or parsed into live rules; it remains visible as unmodeled in the UI.
+ * Reports the fidelity of the explicitly scripted subset. A text is matched by its name plus the
+ * wording each rule was written against; anything else stays unmodeled and visible in the UI.
  */
-export function getScenarioEffectSupport(effect: ScenarioEffectEntry): ScenarioEffectSupportInfo {
+export function getScenarioEffectSupport(effect: ScenarioEffectEntry, ctx?: ScenarioContext): ScenarioEffectSupportInfo {
+  const byMode = mocEffectSupport(effect, ctx) ?? fictionEffectSupport(effect, ctx) ?? doomEffectSupport(effect, ctx);
+  if (byMode) return byMode;
   switch (effect.name.trim()) {
     case '清扫时间':
       return effect.desc.includes('全属性抗性穿透提高60%')
@@ -59,23 +77,14 @@ export function getScenarioEffectSupport(effect: ScenarioEffectEntry): ScenarioE
       return effect.desc.includes('第一位角色') && effect.desc.includes('欢愉伤害增笑50%')
         ? { status: 'full', label: '已建模', note: '已建模编队第一位角色的欢愉伤害增笑 +50%。' }
         : { status: 'none', label: '未建模', note: '描述未匹配已验证的首位角色欢愉增笑规则。' };
-    case '漆黑残响':
-      return effect.desc.includes('普攻伤害提高50%') && effect.desc.includes('每个轮开始时')
-        ? { status: 'partial', label: '部分建模', note: '已建模我方全体普攻傷害 +50%；記憶紊流疊段與每輪真實傷害尚未建模。' }
-        : { status: 'none', label: '未建模', note: '描述未匹配已驗證的普攻增傷規則。' };
-    case '物竞天择':
-      return effect.desc.includes('施放终结技时获得5个笑点') && effect.desc.includes('每个轮开始时')
-        ? { status: 'partial', label: '部分建模', note: '已建模我方目標施放終結技時獲得 5 個笑點；每輪阿哈額外回合尚未建模。' }
-        : { status: 'none', label: '未建模', note: '描述未匹配已驗證的終結技笑點規則。' };
-    case '末法余烬':
-      if (effect.desc.includes('普攻伤害提高25%') && effect.desc.includes('欢愉伤害提高15%')) {
-        return {
-          status: 'partial',
-          label: '部分建模',
-          note: '已建模敌方受到的普攻伤害 +25%、欢愉伤害 +15%；坚防守备击破触发的解控与拉条尚未建模。',
-        };
-      }
-      return { status: 'none', label: '未建模', note: '当前没有匹配到经过验证的规则实现。' };
+    case '出奇制胜':
+      return effect.desc.includes('当前在场的我方目标数量不等于4') && effect.desc.includes('造成的伤害提高60%')
+        ? { status: 'full', label: '已建模', note: '已建模在场我方目标数量不等于 4 时，我方全体造成的伤害 +60%。' }
+        : { status: 'none', label: '未建模', note: '描述未匹配已验证的在场人数增伤规则。' };
+    case '步骑协同':
+      return effect.desc.includes('施放终结技时无视目标40%防御') && effect.desc.includes('下一次战技无视目标40%防御')
+        ? { status: 'full', label: '已建模', note: '已建模终结技无视目标 40% 防御，其后第一次战技无视目标 40% 防御。' }
+        : { status: 'none', label: '未建模', note: '描述未匹配已验证的无视防御规则。' };
     default:
       return { status: 'none', label: '未建模', note: '当前没有匹配到经过验证的规则实现。' };
   }
@@ -86,8 +95,19 @@ function isCharacter(ctx: Ctx, index: number): boolean {
   return def.side === 'ally' && !def.summon && !def.countdown;
 }
 
+/** Allies currently on the field, summons and memosprites included ("当前在场的我方目标"). */
+function onFieldAllies(ctx: Ctx): number {
+  let count = 0;
+  for (let i = 0; i < ctx.count(); i++) {
+    const def = ctx.def(i);
+    if (def.side === 'ally' && !def.countdown && ctx.alive(i)) count += 1;
+  }
+  return count;
+}
+
 function buildScenarioEnvironmentModule(effects: readonly ScenarioEffectEntry[]): Module | undefined {
-  const supported = effects.filter((effect) => getScenarioEffectSupport(effect).status !== 'none');
+  const own = effects.filter((effect) => OWN_NAMES.includes(effect.name.trim()));
+  const supported = own.filter((effect) => getScenarioEffectSupport(effect).status !== 'none');
   if (supported.length === 0) return undefined;
 
   const sweepingTime = has(supported, '清扫时间');
@@ -97,11 +117,8 @@ function buildScenarioEnvironmentModule(effects: readonly ScenarioEffectEntry[])
   const supremeJoy = has(supported, '无上喜悦');
   const anvilTactics = has(supported, '锤砧战术');
   const nightOfEcstasy = has(supported, '狂喜之夜');
-  const doomAshes = supported.some((effect) =>
-    effect.name.trim() === '末法余烬' && effect.desc.includes('普攻伤害提高25%') && effect.desc.includes('欢愉伤害提高15%'),
-  );
-  const darkEcho = has(supported, '漆黑残响');
-  const naturalSelection = has(supported, '物竞天择');
+  const surpriseWin = has(supported, '出奇制胜');
+  const cavalry = has(supported, '步骑协同');
 
   return {
     id: 'scenario:environment',
@@ -109,20 +126,25 @@ function buildScenarioEnvironmentModule(effects: readonly ScenarioEffectEntry[])
     createState: (): EnvironmentState => ({ energyRestored: false, ahaPunchlinesGranted: false, usedUltimateUnits: [] }),
     stats: (ctx, self): Stats | undefined => {
       const def = ctx.def(self);
-      if (def.side === 'enemy' && doomAshes) return { BASIC_VULN: 0.25, ELATION_VULN: 0.15 };
       if (def.side !== 'ally' || def.countdown) return undefined;
       const result: Stats = {};
       if (laughingOutLoud) result.ELATION = (result.ELATION ?? 0) + 0.5;
       if (nightOfEcstasy && self === 0 && !def.summon) result.MERRYMAKE = (result.MERRYMAKE ?? 0) + 0.5;
+      if (surpriseWin && onFieldAllies(ctx) !== 4) result.DMG_P = (result.DMG_P ?? 0) + 0.6;
       return Object.keys(result).length ? result : undefined;
     },
-    modifyHit: (_ctx, self, mods: HitMods, _target: number, hit: HitSpec) => {
-      const def = _ctx.def(self);
+    modifyHit: (ctx, self, mods: HitMods, _target: number, hit: HitSpec) => {
+      const def = ctx.def(self);
       if (def.side !== 'ally' || def.countdown) return;
-      if (darkEcho && hit.kind === 'basic') mods.dmgBoost += 0.5;
-      if (sweepingTime && isCharacter(_ctx, self) && hit.kind === 'basic') mods.resPen += 0.6;
-      if (navigatorVow && self === 0 && isCharacter(_ctx, self) && (hit.kind === 'skill' || hit.kind === 'ult')) mods.resPen += 0.5;
+      if (sweepingTime && isCharacter(ctx, self) && hit.kind === 'basic') mods.resPen += 0.6;
+      if (navigatorVow && self === 0 && isCharacter(ctx, self) && (hit.kind === 'skill' || hit.kind === 'ult')) mods.resPen += 0.5;
       if (finalKiss && (hit.kind === 'skill' || hit.kind === 'ult')) mods.dmgBoost += 0.4;
+      if (cavalry && isCharacter(ctx, self)) {
+        // A multi-hit ability calls this per instance; arming on the ultimate is idempotent, and the
+        // armed Skill keeps its ignore for every instance until the action ends.
+        if (hit.kind === 'ult') mods.defIgnore += 0.4;
+        if (hit.kind === 'skill' && modState<EnvironmentState>(ctx, self, 'scenario:environment').skillPierceArmed) mods.defIgnore += 0.4;
+      }
     },
     on: (event: GameEvent, ctx: Ctx, self: number) => {
       // The same stat/hit module is attached to every unit; central event effects must resolve once.
@@ -134,10 +156,6 @@ function buildScenarioEnvironmentModule(effects: readonly ScenarioEffectEntry[])
         ctx.addPunchlines(10, self);
       }
 
-      if (event.type === 'ult' && naturalSelection && ctx.def(event.unit).side === 'ally' && !ctx.def(event.unit).countdown) {
-        ctx.addPunchlines(5, event.unit);
-      }
-
       if (event.type === 'ult' && supremeJoy && isCharacter(ctx, event.unit)) {
         const used = state.usedUltimateUnits ?? (state.usedUltimateUnits = []);
         if (!used.includes(event.unit)) {
@@ -145,6 +163,9 @@ function buildScenarioEnvironmentModule(effects: readonly ScenarioEffectEntry[])
           ctx.addPunchlines(30, event.unit);
         }
       }
+
+      if (cavalry && event.type === 'ult' && isCharacter(ctx, event.unit)) modState<EnvironmentState>(ctx, event.unit, 'scenario:environment').skillPierceArmed = true;
+      if (cavalry && event.type === 'afterAction' && event.kind === 'skill') modState<EnvironmentState>(ctx, event.unit, 'scenario:environment').skillPierceArmed = false;
 
       if (
         event.type === 'turnStart' && finalKiss && !state.energyRestored &&
@@ -174,10 +195,57 @@ function buildScenarioEnvironmentModule(effects: readonly ScenarioEffectEntry[])
   };
 }
 
-/** Attach the selected season's known environment rules to every battle unit. */
-export function applyScenarioEnvironment(defs: { side: 'ally' | 'enemy'; modules?: Module[] }[], effects: readonly ScenarioEffectEntry[] | undefined): void {
-  if (!effects?.length) return;
-  const module = buildScenarioEnvironmentModule(effects);
-  if (!module) return;
-  for (const def of defs) def.modules = [...(def.modules ?? []), module];
+/** One live readout of a mode mechanic for the UI (記憶紊流 segments, 戰意值…). */
+export interface ScenarioGaugeRow {
+  id: string;
+  label: string;
+  value: number;
+  max: number;
+  /** Free text shown beside the bar (phase, banked 戰潮復歸…). */
+  text?: string;
+}
+
+/** Current values of the mode modules attached to the battle (read through unit 0), in mode order. */
+export function scenarioGauges(ctx: Ctx): ScenarioGaugeRow[] {
+  const rows: ScenarioGaugeRow[] = [];
+  const moc = mocGauges(ctx);
+  if (moc) {
+    rows.push({ id: 'mocTurbulence', label: '記憶紊流', value: moc.segments, max: moc.cap || 1, text: `${moc.segments}/${moc.cap} 段・已觸發 ${moc.volleys} 次` });
+    if (moc.ahaTurns || moc.sweeps) rows.push({ id: 'mocCycle', label: '輪開始效果', value: moc.ahaTurns + moc.sweeps, max: 1, text: `阿哈額外回合 ${moc.ahaTurns}・掃除風暴 ${moc.sweeps}` });
+  }
+  const fiction = fictionGauges(ctx);
+  if (fiction) {
+    const row: ScenarioGaugeRow = { id: 'fictionGauge', label: fiction.fever ? '戰意洶湧' : '戰意值', value: fiction.fever ? fiction.gaugeMax : fiction.gauge, max: fiction.gaugeMax || 1 };
+    row.text = fiction.fever
+      ? `戰潮復歸 ${Math.round(fiction.reflow)}/${Math.round(fiction.reflowCap)}・至 AV ${fiction.feverEndAv.toFixed(0)}`
+      : `${fiction.gauge.toFixed(0)}/${fiction.gaugeMax.toFixed(0)}・已進入 ${fiction.fevers} 次`;
+    rows.push(row);
+    if (fiction.bursts) rows.push({ id: 'fictionBurst', label: '爆裂', value: fiction.bursts, max: 1, text: `已觸發 ${fiction.bursts} 次` });
+  }
+  return rows;
+}
+
+/** Attach the selected season's modelled rules (shared environment + the mode's own mechanics) to every battle unit. */
+export function applyScenarioEnvironment(defs: { side: 'ally' | 'enemy'; modules?: Module[] }[], scenario?: ScenarioEnvironmentConfig): void {
+  if (!scenario) return;
+  const effects = scenario.effects ?? [];
+  const ctx: ScenarioContext = { mode: scenario.mode ?? 'peak', seasonId: scenario.seasonId, stageId: scenario.stageId, turbulenceDamage: scenario.turbulenceDamage, fiction: scenario.fiction, doom: scenario.doom, peak: scenario.peak };
+  const modules: Module[] = [];
+  const environment = buildScenarioEnvironmentModule(effects);
+  if (environment) modules.push(environment);
+  if (ctx.mode === 'moc') {
+    const moc = buildMocModule(effects, ctx);
+    if (moc) modules.push(moc);
+  } else if (ctx.mode === 'fiction') {
+    const rules = resolveFictionRules(effects, ctx);
+    if (rules) modules.push(buildFictionModule(rules));
+  } else if (ctx.mode === 'doom') {
+    const rules = resolveDoomRules(effects, ctx);
+    if (rules) modules.push(buildDoomModule(rules));
+  } else if (ctx.mode === 'peak') {
+    const selection = peakSelection(ctx);
+    const peak = selection ? buildPeakModule(resolvePeakMechanics(selection).mechanics) : undefined;
+    if (peak) modules.push(peak);
+  }
+  for (const def of defs) def.modules = [...(def.modules ?? []), ...modules];
 }

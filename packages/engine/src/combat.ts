@@ -412,41 +412,50 @@ function damageUnit(b: Battle, target: number, amount: number, source: number, k
   if (dealt > 0) emit(b, { type: 'hpLoss', unit: target, amount: dealt, source, consumed: false });
   // Being hit by an attack restores energy.
   if (b.defs[target].side === 'ally' && b.defs[source].side === 'enemy' && isAttack(kind)) gainEnergy(b, target, b.rules.hitEnergy, '受到攻擊');
-  if (u.hp <= 1e-9) {
-    const enemy = b.defs[target].enemy;
-    const phases = enemy?.phases;
-    if (phases && phases.length > 1 && u.phase < phases.length - 1) {
-      // Phase transition: new HP bar, debuffs cleared, toughness refilled, and the boss acts immediately.
-      u.phase += 1;
-      u.hp = phases[u.phase];
-      u.maxHp = phases[u.phase];
-      u.statuses = [];
-      u.broken = false;
-      u.toughness = enemy!.maxToughness;
-      u.extraToughness = u.extraToughnessMax ?? 0;
-      touch(b, target);
-      emit(b, { type: 'phaseChange', unit: target, phase: u.phase });
-      push(b, 'info', `${b.defs[target].name} 進入第 ${u.phase + 1} 階段（共 ${phases.length} 階段）：清除狀態、重置韌性、立即行動`, {
-        unit: source,
-        target,
-        data: { phase: u.phase + 1, phases: phases.length, hp: phases[u.phase] },
-      });
-      grantExtraTurn(b, target);
-      return false;
-    }
+  return resolveZeroHp(b, target, source);
+}
+
+/**
+ * A unit's HP has reached zero: a multi-phase boss moves to its next bar, a memosprite is dismissed,
+ * death-prevention hooks fire, and otherwise the unit is defeated. Returns true once it is out.
+ * `source` is the unit that dealt the finishing blow, or -1 for the stage itself (no kill Energy).
+ */
+function resolveZeroHp(b: Battle, target: number, source: number): boolean {
+  const u = b.st.units[target];
+  if (u.hp > 1e-9) return false;
+  const enemy = b.defs[target].enemy;
+  const phases = enemy?.phases;
+  if (phases && phases.length > 1 && u.phase < phases.length - 1) {
+    // Phase transition: new HP bar, debuffs cleared, toughness refilled, and the boss acts immediately.
+    u.phase += 1;
+    u.hp = phases[u.phase];
+    u.maxHp = phases[u.phase];
+    u.statuses = [];
+    u.broken = false;
+    u.toughness = enemy!.maxToughness;
+    u.extraToughness = u.extraToughnessMax ?? 0;
+    touch(b, target);
+    emit(b, { type: 'phaseChange', unit: target, phase: u.phase });
+    push(b, 'info', `${b.defs[target].name} 進入第 ${u.phase + 1} 階段（共 ${phases.length} 階段）：清除狀態、重置韌性、立即行動`, {
+      unit: source >= 0 ? source : undefined,
+      target,
+      data: { phase: u.phase + 1, phases: phases.length, hp: phases[u.phase] },
+    });
+    grantExtraTurn(b, target);
+    return false;
   }
-  if (u.hp <= 1e-9 && b.defs[target].memosprite) {
+  if (b.defs[target].memosprite) {
     dismissMemosprite(b, target);
     return true;
   }
-  if (u.hp <= 1e-9 && tryPreventAllyDeath(b, target)) return false;
+  if (tryPreventAllyDeath(b, target)) return false;
   if (u.hp > 1e-9) return false;
   u.hp = 0;
   u.alive = false;
   u.statuses = [];
   u.extraNext = false;
   u.thawing = false;
-  push(b, 'death', `${b.defs[target].name} 倒下`, { unit: source, target });
+  push(b, 'death', `${b.defs[target].name} 倒下`, { unit: source >= 0 ? source : undefined, target });
   emit(b, { type: 'unitDown', unit: target, source });
   // Dismiss any active memosprites owned by a fallen master.
   if (b.defs[target].side === 'ally' && !b.defs[target].summon) {
@@ -457,9 +466,41 @@ function damageUnit(b: Battle, target: number, amount: number, source: number, k
       }
     }
   }
-  if (b.defs[source].side !== b.defs[target].side) gainEnergy(b, source, b.rules.killEnergy, '擊敗敵人');
+  if (source >= 0 && b.defs[source].side !== b.defs[target].side) gainEnergy(b, source, b.rules.killEnergy, '擊敗敵人');
   if (b.defs[target].side === 'enemy') b.refillWave?.();
   return true;
+}
+
+/** Options of `environmentDamage`. */
+export interface EnvironmentDamageOptions {
+  /** Damage category for listeners (default `additional`). */
+  kind?: DamageKind;
+  /** Log name of the effect (default 環境傷害). */
+  name?: string;
+}
+
+/**
+ * True damage dealt by the stage itself (記憶紊流, 爆裂, …): the amount goes straight to HP, bypassing
+ * shields and every damage zone, and no unit is credited with it. A defeat it causes resolves like
+ * any other (`unitDown` carries `source: -1`, so nobody gains kill Energy). Returns the HP removed.
+ */
+export function environmentDamage(b: Battle, target: number, amount: number, opts: EnvironmentDamageOptions = {}): number {
+  const dealt = alive(b, target) ? Math.max(0, Math.min(b.st.units[target].hp, amount)) : 0;
+  const kind = opts.kind ?? 'additional';
+  const name = opts.name ?? '環境傷害';
+  if (dealt > 0) {
+    const u = b.st.units[target];
+    u.hp -= dealt;
+    touch(b, target);
+    push(b, 'hit', `${name} → ${b.defs[target].name}：${dealt.toFixed(0)}（環境真實傷害）`, {
+      target,
+      data: { kind, environment: true, damage: dealt, hp: u.hp },
+    });
+    emit(b, { type: 'hpLoss', unit: target, amount: dealt, source: -1, consumed: false });
+  }
+  emit(b, { type: 'environmentDamage', target, amount: dealt, kind, name });
+  if (dealt > 0) resolveZeroHp(b, target, -1);
+  return dealt;
 }
 
 /**
@@ -1059,6 +1100,7 @@ export function createContext(b: Battle): Ctx {
       return inst;
     },
     toughness: (src, target, amount, element, ignoreWeakness, factorOverride) => toughnessAndRecord(b, src, target, amount, element, !!ignoreWeakness, factorOverride).broke,
+    environmentHit: (target, amount, opts) => environmentDamage(b, target, amount, opts),
     setExtraToughness: (target, amount) => {
       const u = b.st.units[target];
       if (!u || !b.defs[target]?.enemy) return;

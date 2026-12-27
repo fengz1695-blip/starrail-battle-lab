@@ -237,6 +237,22 @@ label { color: var(--muted); font-size: 12px; display: inline-flex; align-items:
 .scenario-effect-status.status-full { color: var(--good); }
 .scenario-effect-status.status-partial { color: var(--gold); }
 .scenario-effect-status.status-none { color: var(--muted); }
+.scenario-controls input { width: 86px; }
+.peak-chain { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+.peak-chain-step { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 5px 9px; border: 1px solid rgba(164, 190, 230, 0.25); border-radius: 7px; background: rgba(10, 14, 30, 0.55); color: inherit; cursor: pointer; text-align: left; }
+.peak-chain-step small { color: var(--muted); font-size: 10px; }
+.peak-chain-step.active { border-color: var(--gold); box-shadow: 0 0 0 1px rgba(240, 200, 110, 0.25) inset; }
+.peak-chain-step.hard b { color: #ff8f8f; }
+.chain-table { width: 100%; margin-top: 6px; border-collapse: collapse; font-size: 12px; }
+.chain-table th, .chain-table td { padding: 3px 6px; border-bottom: 1px solid rgba(164, 190, 230, 0.12); text-align: left; }
+.chain-table tr.win td:nth-child(2) { color: var(--good); }
+.chain-table tr.lose td:nth-child(2) { color: #ff8f8f; }
+.gauge-list { display: flex; flex-direction: column; gap: 5px; margin-top: 8px; padding-top: 7px; border-top: 1px solid rgba(164, 190, 230, 0.12); }
+.gauge-row { display: grid; grid-template-columns: 58px 1fr; align-items: center; gap: 2px 6px; font-size: 10px; color: var(--muted); }
+.gauge-label { color: rgba(222, 230, 250, 0.85); white-space: nowrap; }
+.gauge-track { position: relative; height: 7px; border-radius: 4px; background: rgba(164, 190, 230, 0.14); overflow: hidden; }
+.gauge-fill { position: absolute; inset: 0 auto 0 0; background: linear-gradient(90deg, #6aa7ff, #b48bff); transition: width 160ms ease; }
+.gauge-text { grid-column: 2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .enemy-editor-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 4px 0 7px; }
 .enemy-editor-head h3 { margin: 0; }
 .enemy-list { display: flex; flex-direction: column; gap: 7px; max-height: 290px; overflow-y: auto; padding-right: 3px; }

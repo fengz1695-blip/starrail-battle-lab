@@ -388,6 +388,12 @@ export interface Ctx {
   addShield(target: number, spec: { id: string; name: string; amount: number; turns?: number | 'turnEnd'; source?: number; stats?: Stats }): StatusInstance;
   /** Toughness damage without a damage instance. Returns true if it broke the target. */
   toughness(src: number, target: number, amount: number, element: Element, ignoreWeakness?: boolean, factorOverride?: number): boolean;
+  /**
+   * True damage dealt by the stage itself (environment buffs such as 記憶紊流 / 爆裂): goes straight to
+   * HP past shields and every damage zone, credits no unit and grants no kill Energy. Emits only
+   * `environmentDamage` (plus `hpLoss` / `unitDown`). Returns the HP actually removed.
+   */
+  environmentHit(target: number, amount: number, opts?: { kind?: DamageKind; name?: string }): number;
   /** Queue a follow-up attack; it resolves right after the ability or attack in progress. */
   queueFua(unit: number, ability: string, targets?: number[]): void;
   /** Add a note to the battle log under the current action. */
