@@ -702,6 +702,11 @@ function effectiveToughness(b: Battle, src: number, amount: number, factor: numb
 function applyToughness(b: Battle, src: number, target: number, element: Element, eff: number): boolean {
   const u = b.st.units[target];
   if (eff <= 0) return false;
+  // A locked enemy (stage mechanic) ignores every point of Toughness damage.
+  const targetMods = b.mods[target];
+  for (let k = 0; k < targetMods.length; k++) {
+    if (targetMods[k].toughnessImmune?.(b.ctx, target)) return false;
+  }
   if (u.broken) {
     // Extra toughness (e.g. Fugue's 雲火昭) is chipped while broken; depleting it deals Break DMG again.
     if ((u.extraToughness ?? 0) > 0) {

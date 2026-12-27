@@ -115,6 +115,11 @@ export interface Module {
    */
   toughnessWeakness?: (ctx: Ctx, self: number, target: number, element: Element) => boolean;
   /**
+   * Return true while `self` (an enemy) cannot lose Toughness at all (a stage mechanic such as
+   * 異相仲裁's 韌性鎖定): every point of Toughness damage dealt to it is ignored, so it never breaks.
+   */
+  toughnessImmune?: (ctx: Ctx, self: number) => boolean;
+  /**
    * Team-wide adjustment for when `ally` (on `self`'s side) deals toughness damage to `target` with
    * `element` the target is NOT weak to: return the fraction of toughness still dealt (e.g. 0.5 for
    * "can reduce Toughness when attacking enemies without the corresponding Weakness, equal to 50% of

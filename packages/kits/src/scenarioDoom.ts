@@ -33,6 +33,7 @@ const VULN_KINDS: ReadonlyMap<string, VulnTarget> = new Map([
   ['欢愉', { stat: 'ELATION_VULN', kind: 'elation', label: '歡愉' }],
   ['击破', { stat: 'BREAK_VULN', kind: 'break', label: '擊破' }],
   ['持续伤害', { stat: 'DOT_VULN', kind: 'dot', label: '持續傷害' }],
+  ['超击破', { kind: 'superBreak', label: '超擊破' }],
 ]);
 
 export interface DoomVuln {
@@ -59,6 +60,10 @@ export interface DoomRules {
   skillPoint?: boolean;
   /** On-break: an Aha extra turn counting a fixed number of Punchlines. */
   ahaTurn?: number;
+  /** On-break: "立即行动" — every ally character acts at once (an extra turn each). */
+  actNow?: boolean;
+  /** "我方全體受到的回復量提高 N%": healing received by every ally. */
+  healReceived?: number;
   /** "敌方…受到的 X 伤害提高 N%": raised on every enemy. */
   vuln: DoomVuln[];
   /** Clauses of the break reward that have no model yet (shown in the support report). */
@@ -69,7 +74,6 @@ export interface DoomRules {
 const UNMODELLED_CLAUSES: readonly (readonly [string, string])[] = [
   ['激活终结技', '激活終結技'],
   ['回复生命值', '回復生命值'],
-  ['立即行动', '立即行動'],
 ];
 
 /**
@@ -81,7 +85,7 @@ function vulnOf(desc: string): DoomVuln[] {
   const out: DoomVuln[] = [];
   for (const sentence of desc.split(/[。\n]/)) {
     if (!sentence.trimStart().startsWith('敌方')) continue;
-    for (const match of sentence.matchAll(/(普攻|战技|终结技|追加攻击|欢愉|击破|持续伤害)伤害提高(\d+)%/g)) {
+    for (const match of sentence.matchAll(/(普攻|战技|终结技|追加攻击|欢愉|击破|持续伤害|超击破)伤害(?:额外)?提高(\d+)%/g)) {
       const known = VULN_KINDS.get(match[1]);
       if (known) out.push({ ...known, value: Number(match[2]) / 100 });
     }
@@ -125,6 +129,7 @@ export function resolveDoomRules(effects: readonly ScenarioEffectEntry[], ctx?: 
         rules.advanceInferred = !numbered;
       }
       if (desc.includes('恢复战技点')) rules.skillPoint = true;
+      if (desc.includes('立即行动')) rules.actNow = true;
       const aha = /额外回合（本回合固定计入(\d+)笑点）/.exec(desc);
       if (aha) rules.ahaTurn = Number(aha[1]);
       for (const [clause, label] of UNMODELLED_CLAUSES) if (desc.includes(clause)) rules.unmodelled.push(label);
@@ -141,7 +146,11 @@ export function resolveDoomRules(effects: readonly ScenarioEffectEntry[], ctx?: 
           const stated = [...sentence.matchAll(/伤害[^，]*?提高\d+%/g)].length;
           if (vuln.length < stated) rules.unmodelled.push(`「${sentence}」中 ${stated - vuln.length} 項易傷`);
         } else if (sentence.startsWith('我方')) {
-          rules.unmodelled.push(`「${sentence}」`);
+          const heal = /^我方全体受到的回复量提高(\d+)%[。]?$/.exec(sentence);
+          if (heal) {
+            matched = true;
+            rules.healReceived = Number(heal[1]) / 100;
+          } else rules.unmodelled.push(`「${sentence}」`);
         }
       }
     }
@@ -158,6 +167,8 @@ export function doomRuleKinds(effect: ScenarioEffectEntry): string[] {
   if (desc.includes('行动提前')) out.push('advance');
   if (desc.includes('恢复战技点')) out.push('sp');
   if (/额外回合（本回合固定计入\d+笑点）/.test(desc)) out.push('aha');
+  if (desc.includes('立即行动')) out.push('actNow');
+  if (desc.includes('受到的回复量提高')) out.push('heal');
   if (vulnOf(desc).length) out.push('vuln');
   return out;
 }
@@ -178,7 +189,9 @@ export function doomEffectSupport(effect: ScenarioEffectEntry, ctx?: ScenarioCon
   if (rules.advance !== undefined) done.push(`擊破時我方全體行動提前 ${pct(rules.advance)}${rules.advanceInferred ? '（文本未給出數值，按全條拉條推定）' : ''}`);
   if (rules.skillPoint) done.push('擊破時恢復 1 個戰技點（文本未給出數量）');
   if (rules.ahaTurn !== undefined) done.push(`擊破時阿哈立即獲得 1 個固定計入 ${rules.ahaTurn} 笑點的額外回合`);
+  if (rules.actNow) done.push('擊破時我方全體角色立即行動（各獲得 1 個額外回合）');
   if (rules.vuln.length) done.push(`敵方全體${doomVulnSummary(rules)}`);
+  if (rules.healReceived !== undefined) done.push(`我方全體受到的回復量提高 ${pct(rules.healReceived)}`);
   const full = missing.length === 0;
   return { status: full ? 'full' : 'partial', label: full ? '已建模' : '部分建模', note: `已建模：${done.join('；')}。${missing.length ? `尚未建模或待補充：${missing.join('；')}。` : ''}` };
 }
@@ -212,13 +225,18 @@ export function buildDoomModule(rules: DoomRules): Module {
     id: DOOM_MODULE_ID,
     name: '末日幻影・堅防守備',
     stats: (ctx, self): Stats | undefined => {
-      if (ctx.def(self).side !== 'enemy') return undefined;
+      const side = ctx.def(self).side;
+      if (side !== 'enemy' && side !== 'ally') return undefined;
       const out: Stats = {};
-      if (isHolder(ctx, rules, self)) {
-        if (ctx.unit(self).broken) out.VULN = rules.stalwartVuln;
-        else out.DMG_REDUCTION = rules.stalwartDr;
+      if (side === 'enemy') {
+        if (isHolder(ctx, rules, self)) {
+          if (ctx.unit(self).broken) out.VULN = rules.stalwartVuln;
+          else out.DMG_REDUCTION = rules.stalwartDr;
+        }
+        for (const vuln of statVuln) out[vuln.stat] = (out[vuln.stat] ?? 0) + vuln.value;
+      } else if (rules.healReceived !== undefined && !ctx.def(self).summon && !ctx.def(self).countdown) {
+        out.HEAL_RECEIVED = rules.healReceived;
       }
-      for (const vuln of statVuln) out[vuln.stat] = (out[vuln.stat] ?? 0) + vuln.value;
       return Object.keys(out).length ? out : undefined;
     },
     modifyIncoming: (ctx, self, mods, _source, hit) => {
@@ -242,6 +260,7 @@ export function buildDoomModule(rules: DoomRules): Module {
         if (advance !== undefined) eachAlly(ctx, (ally) => ctx.advance(ally, advance));
         if (rules.skillPoint) ctx.changeSp(1);
         if (rules.ahaTurn !== undefined) triggerAhaInstant(ctx, { fixedPunchlines: rules.ahaTurn, consumePunchlines: false, extraTurn: true });
+        if (rules.actNow) eachAlly(ctx, (ally) => ctx.extraTurn(ally));
       } else if (event.type === 'turnStart' && ctx.def(event.unit).side === 'enemy') {
         // A broken enemy recovers its toughness right before its turn begins: the guard returns with it.
         syncStalwart(ctx, rules);

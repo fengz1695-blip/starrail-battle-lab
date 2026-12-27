@@ -1,11 +1,11 @@
 import type { HitMods, HitSpec } from '../../engine/src/index.ts';
-import type { Ctx, GameEvent, Module, Stats } from '../../engine/src/index.ts';
+import type { Ctx, GameEvent, Module, Stats, UnitDef } from '../../engine/src/index.ts';
 import { modState } from './helpers.ts';
 import { buildDoomModule, doomEffectSupport, resolveDoomRules } from './scenarioDoom.ts';
 import type { ScenarioContext } from './scenarioEndgame.ts';
 import { buildFictionModule, fictionEffectSupport, fictionGauges, resolveFictionRules } from './scenarioFiction.ts';
-import { buildMocModule, mocEffectSupport, mocGauges } from './scenarioMoc.ts';
-import { buildPeakModule, peakSelection, resolvePeakMechanics } from './scenarioPeak.ts';
+import { buildMocModule, mocEffectSupport, mocGauges, mocStageSetup, resolveMocSpec } from './scenarioMoc.ts';
+import { buildPeakModule, PEAK_PLUGIN_MODULE_ID, peakPluginMechanics, peakPluginSupport, peakSelection, resolvePeakMechanics } from './scenarioPeak.ts';
 
 /** Environment entries copied from the selected endgame season's source data. */
 export interface ScenarioEffectEntry {
@@ -48,6 +48,12 @@ const OWN_NAMES = ['清扫时间', '捧腹大笑', '领航誓言', '终结之吻
 export function getScenarioEffectSupport(effect: ScenarioEffectEntry, ctx?: ScenarioContext): ScenarioEffectSupportInfo {
   const byMode = mocEffectSupport(effect, ctx) ?? fictionEffectSupport(effect, ctx) ?? doomEffectSupport(effect, ctx);
   if (byMode) return byMode;
+  // Season plugins (異相仲裁) that run on the generic stage-mechanic module; the ones with a
+  // bespoke implementation below keep their own report.
+  if (!OWN_NAMES.includes(effect.name.trim())) {
+    const plugin = peakPluginSupport(effect);
+    if (plugin) return plugin;
+  }
   switch (effect.name.trim()) {
     case '清扫时间':
       return effect.desc.includes('全属性抗性穿透提高60%')
@@ -210,23 +216,29 @@ export function scenarioGauges(ctx: Ctx): ScenarioGaugeRow[] {
   const rows: ScenarioGaugeRow[] = [];
   const moc = mocGauges(ctx);
   if (moc) {
-    rows.push({ id: 'mocTurbulence', label: '記憶紊流', value: moc.segments, max: moc.cap || 1, text: `${moc.segments}/${moc.cap} 段・已觸發 ${moc.volleys} 次` });
+    if (moc.volley !== 'none') {
+      rows.push({ id: 'mocTurbulence', label: '記憶紊流', value: moc.gauge, max: moc.cap || 1, text: moc.cap > 0 ? `${moc.gauge}/${moc.cap} ${moc.unit === 'charge' ? '點' : '段'}・已觸發 ${moc.volleys} 次` : `固定齊射・已觸發 ${moc.volleys} 次` });
+    }
     if (moc.ahaTurns || moc.sweeps) rows.push({ id: 'mocCycle', label: '輪開始效果', value: moc.ahaTurns + moc.sweeps, max: 1, text: `阿哈額外回合 ${moc.ahaTurns}・掃除風暴 ${moc.sweeps}` });
+    if (moc.sealMax > 0) rows.push({ id: 'mocSeal', label: '記憶印記', value: moc.seals, max: moc.sealMax, text: `終結技疊層 ${moc.seals}/${moc.sealMax}` });
+    if (moc.markMax > 0) rows.push({ id: 'mocMark', label: '記憶印記', value: moc.marks, max: moc.markMax, text: `我方全體 ${moc.marks}/${moc.markMax} 層` });
+    if (moc.enemyMarkMax > 0) rows.push({ id: 'mocEnemyMark', label: '記憶印記', value: moc.enemyMarks, max: moc.enemyMarkMax, text: `敵方最高 ${moc.enemyMarks}/${moc.enemyMarkMax} 層` });
   }
   const fiction = fictionGauges(ctx);
-  if (fiction) {
+  if (fiction && fiction.gaugeMax > 0) {
     const row: ScenarioGaugeRow = { id: 'fictionGauge', label: fiction.fever ? '戰意洶湧' : '戰意值', value: fiction.fever ? fiction.gaugeMax : fiction.gauge, max: fiction.gaugeMax || 1 };
     row.text = fiction.fever
       ? `戰潮復歸 ${Math.round(fiction.reflow)}/${Math.round(fiction.reflowCap)}・至 AV ${fiction.feverEndAv.toFixed(0)}`
       : `${fiction.gauge.toFixed(0)}/${fiction.gaugeMax.toFixed(0)}・已進入 ${fiction.fevers} 次`;
     rows.push(row);
     if (fiction.bursts) rows.push({ id: 'fictionBurst', label: '爆裂', value: fiction.bursts, max: 1, text: `已觸發 ${fiction.bursts} 次` });
+    if (fiction.echo) rows.push({ id: 'fictionEcho', label: '回音', value: fiction.echo, max: 10, text: `${fiction.echo} 層（傷害數值未建模）` });
   }
   return rows;
 }
 
 /** Attach the selected season's modelled rules (shared environment + the mode's own mechanics) to every battle unit. */
-export function applyScenarioEnvironment(defs: { side: 'ally' | 'enemy'; modules?: Module[] }[], scenario?: ScenarioEnvironmentConfig): void {
+export function applyScenarioEnvironment(defs: UnitDef[], scenario?: ScenarioEnvironmentConfig): void {
   if (!scenario) return;
   const effects = scenario.effects ?? [];
   const ctx: ScenarioContext = { mode: scenario.mode ?? 'peak', seasonId: scenario.seasonId, stageId: scenario.stageId, turbulenceDamage: scenario.turbulenceDamage, fiction: scenario.fiction, doom: scenario.doom, peak: scenario.peak };
@@ -236,6 +248,8 @@ export function applyScenarioEnvironment(defs: { side: 'ally' | 'enemy'; modules
   if (ctx.mode === 'moc') {
     const moc = buildMocModule(effects, ctx);
     if (moc) modules.push(moc);
+    const mocSpec = resolveMocSpec(effects, ctx);
+    if (mocSpec) mocStageSetup(defs, mocSpec);
   } else if (ctx.mode === 'fiction') {
     const rules = resolveFictionRules(effects, ctx);
     if (rules) modules.push(buildFictionModule(rules));
@@ -247,5 +261,7 @@ export function applyScenarioEnvironment(defs: { side: 'ally' | 'enemy'; modules
     const peak = selection ? buildPeakModule(resolvePeakMechanics(selection).mechanics) : undefined;
     if (peak) modules.push(peak);
   }
+  const plugins = peakPluginMechanics(effects.filter((effect) => !OWN_NAMES.includes(effect.name.trim())));
+  if (plugins.length > 0) modules.push(buildPeakModule(plugins, PEAK_PLUGIN_MODULE_ID)!);
   for (const def of defs) def.modules = [...(def.modules ?? []), ...modules];
 }

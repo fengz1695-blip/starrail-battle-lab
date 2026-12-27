@@ -150,3 +150,22 @@ export function isAllyCharacter(ctx: Ctx, unit: number): boolean {
   const def = ctx.def(unit);
   return def.side === 'ally' && !def.summon && !def.memosprite && !def.countdown;
 }
+
+/** A game text without its colour / unbreak markup, keeping the `#N[i]` parameter citations. */
+export function plainDesc(desc: string): string {
+  return desc.replace(/<\/?color[^>]*>|<\/?unbreak>/g, '');
+}
+
+/**
+ * A plain game text with its `#N[i]` / `#N[fK]` citations replaced by the row's parameters; a
+ * citation followed by `%` is a ratio shown times 100 ("降低#2[i]%" with 0.15 → "降低15%").
+ */
+export function fillParams(desc: string, params: readonly number[]): string {
+  return desc.replace(/#(\d+)\[(?:i|f(\d))\](%?)/g, (match, index: string, decimals: string | undefined, percent: string) => {
+    const value = params[Number(index) - 1];
+    if (typeof value !== 'number' || !Number.isFinite(value)) return match;
+    const scaled = percent ? value * 100 : value;
+    const text = Number.isInteger(scaled) ? String(scaled) : scaled.toFixed(decimals ? Number(decimals) : 2).replace(/\.?0+$/, '');
+    return text + percent;
+  });
+}

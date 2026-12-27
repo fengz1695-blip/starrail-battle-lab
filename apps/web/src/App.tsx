@@ -12,6 +12,7 @@ import {
   type AllyBuildConfig, type SimConfig, type ScenarioConfig, type ScenarioGaugeRow,
 } from '../../../packages/kits/src/index.ts';
 import type { OptimizeResult } from '../../../packages/optimizer/src/index.ts';
+import { createOptimizerWorker } from './optimizerWorker.ts';
 
 // ---------------------------------------------------------------------------------------------
 // small helpers
@@ -1879,7 +1880,7 @@ export function App() {
       await loadEnemyDataForIds(cfg.enemies.map((enemy) => enemy.enemyId));
       const simOptions = battleOptions();
       const requestId = ++optimizeRequestIdRef.current;
-      const worker = new Worker(new URL('./optimizer.worker.ts', import.meta.url), { type: 'module' });
+      const worker = createOptimizerWorker();
       optimizerWorkerRef.current = worker;
       setBusy(true);
 
@@ -2115,7 +2116,7 @@ export function App() {
                   </div>
                   {scPeakMechanics && (
                     <>
-                      {scPeakMechanics.mechanics.map((m) => <div key={m.id} className="scenario-effect-row"><b>{m.name}</b> <span className="scenario-effect-status status-full">已建模</span>：{m.desc}</div>)}
+                      {scPeakMechanics.mechanics.map((m) => <div key={m.id} className="scenario-effect-row"><b>{m.name}</b> <span className={`scenario-effect-status status-${m.partial ? 'partial' : 'full'}`}>{m.partial ? '部分建模' : '已建模'}</span>：{m.desc}{m.partial && <small>尚未建模：{m.partial}</small>}</div>)}
                       {scPeakMechanics.unmodelled.map((m) => <div key={m.id} className="scenario-effect-row"><b>{m.name}</b> <span className="scenario-effect-status status-none">未建模</span>：{m.desc}</div>)}
                       {scPeakMechanics.mechanics.length === 0 && scPeakMechanics.unmodelled.length === 0 && <div className="scenario-effect-row">此關卡沒有關卡機制。</div>}
                     </>

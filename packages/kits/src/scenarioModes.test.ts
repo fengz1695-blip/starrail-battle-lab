@@ -53,7 +53,7 @@ type Battle = ReturnType<typeof createSimulation>;
 const enemyIndex = (b: Battle, id: string): number => b.defs.findIndex((def) => def.key.startsWith(`enemy:${id}:`));
 const moduleOf = (b: Battle, id: string): Module => b.mods[0].find((module) => module.id === id)!;
 
-const mechanic = (id: number, kind: PeakMechanic['kind'], name: string, params: number[], resetOnPhase = false): PeakMechanic => ({ id, kind, name, params, resetOnPhase, desc: '' });
+const mechanic = (id: number, kind: PeakMechanic['kind'], name: string, params: number[], resetOnPhase = false): PeakMechanic => ({ id, kind, name, params, resetOnPhase, mods: [], data: {}, desc: '' });
 const PEAK_TEAM = ['1102', '1101'];
 const PEAK_ENEMIES: SimConfig['enemies'] = [{ enemyId: BOSS, level: 85, hpMult: 1000 }];
 
@@ -331,7 +331,8 @@ describe('Apocalyptic Shadow: 堅防守備', () => {
     expect(getScenarioEffectSupport({ name: '兵锋仙客', desc: older }, { mode: 'doom' }).status).toBe('partial');
     const heal = resolveDoomRules([{ name: '支配指挥', desc: '拥有【坚防守备】的敌方单位被弱点击破时，使我方全体解除控制状态、恢复战技点并激活终结技。\n我方全体受到的回复量提高50%。' }], { mode: 'doom' })!;
     expect(heal.skillPoint).toBe(true);
-    expect(heal.unmodelled).toEqual(['激活終結技', '「我方全体受到的回复量提高50%」']);
+    expect(heal.healReceived).toBe(0.5);
+    expect(heal.unmodelled).toEqual(['激活終結技']);
   });
 });
 
@@ -344,8 +345,8 @@ describe('Anomaly Arbitration: stage mechanics and level structure', () => {
     expect(resolved.unmodelled).toEqual([]);
     expect(resolved.mechanics[2].desc).toContain('每层使持有者在受到攻击后额外损失最大生命值0.8%的生命值');
     const mixed = resolvePeakMechanics(peakSelection({ mode: 'peak', seasonId: 1, stageId: '103' })!);
-    expect(mixed.mechanics.map((entry) => entry.kind)).toEqual(['backlash']);
-    expect(mixed.unmodelled.map((entry) => entry.id)).toEqual([3033004]);
+    expect(mixed.mechanics.map((entry) => entry.kind)).toEqual(['backlash', 'ward']);
+    expect(mixed.unmodelled).toEqual([]);
   });
 
   it('applies 韌甲: 2 layers of −15%, one per break, reset per phase only for the + variants', () => {

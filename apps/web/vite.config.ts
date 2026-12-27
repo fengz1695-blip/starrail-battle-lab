@@ -11,8 +11,10 @@ function manualChunkForModule(id: string): string | undefined {
   if (normalized.endsWith('/packages/optimizer/src/plan-driver.ts')) return 'plan-replay';
   if (normalized.includes('/packages/optimizer/src/')) return 'optimizer-core';
   if (normalized.includes('/packages/engine/src/')) return 'battle-engine';
-  // Enemy skill shards are intentionally separate dynamic chunks. Do not fold them into the
-  // static game-data chunk, or the browser will download all 13+ MB on first paint again.
+  // Shard families are intentionally separate dynamic chunks. Do not fold them into the
+  // static game-data chunk, or the browser will download all of them on first paint again.
+  if (normalized.includes('/packages/data/src/generated/characterDetailShards/')) return undefined;
+  if (normalized.includes('/packages/data/src/generated/enemyDataShards/')) return undefined;
   if (normalized.includes('/packages/data/src/generated/enemySkillShards/')) return undefined;
   if (normalized.endsWith('/packages/data/src/generated/characters.json')) return 'character-data';
   if (normalized.endsWith('/packages/data/src/generated/enemies.json')) return 'enemy-base-data';
@@ -37,16 +39,35 @@ export default defineConfig({
   root,
   plugins: [react()],
   server: { port: 5173, strictPort: false, fs: { allow: [path.resolve(root, '..', '..')] } },
-  worker: {
-    format: 'es',
-    rollupOptions: { output: { manualChunks: manualChunkForModule } },
-  },
   build: {
     outDir: path.resolve(root, '..', '..', 'dist', 'web'),
     emptyOutDir: true,
     chunkSizeWarningLimit: 600,
+    // Must stay disabled: with module preloading enabled Vite injects its `__vitePreload`
+    // helper (which touches `document` at module top level) into shared chunks. The optimizer
+    // worker entry loads those same chunks inside a worker scope where `document` is undefined.
+    modulePreload: false,
     rollupOptions: {
-      output: { manualChunks: manualChunkForModule },
+      // The optimizer worker is an additional entry of the SAME rollup build, so it shares
+      // the app's data / kit / engine chunks. A dedicated Vite worker build (the previous
+      // `worker: { rollupOptions: ... }` setup) re-bundles the whole reachable graph into a
+      // second private copy of every chunk and doubled dist/web/assets.
+      input: {
+        main: path.resolve(root, 'index.html'),
+        'optimizer-worker': path.resolve(root, 'src', 'optimizer.worker.ts'),
+      },
+      output: {
+        manualChunks: manualChunkForModule,
+        entryFileNames: (chunk) => (chunk.name === 'optimizer-worker' ? 'assets/optimizer-worker.js' : 'assets/[name]-[hash].js'),
+        // Shard JSON chunks all share basenames like `00`; prefix the family so listings stay readable.
+        chunkFileNames: (chunk) => {
+          const facade = chunk.facadeModuleId?.replaceAll('\\', '/') ?? '';
+          if (facade.includes('/generated/characterDetailShards/')) return 'assets/character-shard-[name]-[hash].js';
+          if (facade.includes('/generated/enemyDataShards/')) return 'assets/enemy-shard-[name]-[hash].js';
+          if (facade.includes('/generated/enemySkillShards/')) return 'assets/enemy-skill-shard-[name]-[hash].js';
+          return 'assets/[name]-[hash].js';
+        },
+      },
     },
   },
 });
