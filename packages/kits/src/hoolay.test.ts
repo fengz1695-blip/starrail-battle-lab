@@ -98,6 +98,39 @@ describe('Hoolay native summon and Moon Rage mechanics', () => {
   });
 
 
+  it('applies the Skill04 action delay from its explicit delay parameter candidate', () => {
+    const battle = createSimulation(baseConfig());
+    const hoolay = indexOf(battle, (i) => battle.defs[i].key.startsWith('enemy:2034010:'));
+    const ally = 0;
+    battle.st.units[hoolay].phase = 1;
+    battle.st.units[hoolay].mods[0] = { phaseTurns: 0, forceFinisher: false, skipNextIrateEvent: false };
+    const before = battle.st.units[ally].av;
+    battle.defs[hoolay].kit.abilities.skill!.use(battle.ctx, hoolay, []);
+    expect(battle.st.units[ally].av).toBeGreaterThan(before);
+    expect(battle.st.log.some((entry) => entry.text.includes('ParamList[1]=0.3'))).toBe(true);
+  });
+
+  it('allows an ally to remove Fear Lingering by attacking Hoolay outside Moon Rage', () => {
+    const battle = createSimulation(baseConfig());
+    const hoolay = indexOf(battle, (i) => battle.defs[i].key.startsWith('enemy:2034010:'));
+    const ally = 0;
+    battle.ctx.apply(ally, { id: 'enemy:hoolay:fear-lingering', name: '恐惧萦绕', kind: 'debuff', turns: 2 }, hoolay);
+    expect(battle.ctx.status(ally, 'enemy:hoolay:fear-lingering')).toBeDefined();
+    battle.ctx.emit({ type: 'afterAttack', unit: ally, kind: 'skill', targets: [hoolay] });
+    expect(battle.ctx.status(ally, 'enemy:hoolay:fear-lingering')).toBeUndefined();
+  });
+
+  it('converts expired Fear Lingering into a resisted control debuff at the second turn start', () => {
+    const battle = createSimulation(baseConfig());
+    const hoolay = indexOf(battle, (i) => battle.defs[i].key.startsWith('enemy:2034010:'));
+    const ally = 0;
+    const lingering = battle.ctx.apply(ally, { id: 'enemy:hoolay:fear-lingering', name: '恐惧萦绕', kind: 'debuff', turns: 2 }, hoolay);
+    lingering.remaining = 1;
+    battle.ctx.emit({ type: 'turnStart', unit: ally, extra: false });
+    expect(battle.ctx.status(ally, 'enemy:hoolay:fear-lingering')).toBeUndefined();
+    expect(battle.ctx.status(ally, 'enemy:hoolay:fear')).toBeDefined();
+  });
+
   it('does not count attacks from unrelated enemies toward Hoolay Bloodlust', () => {
     const battle = createSimulation({
       ...baseConfig(),

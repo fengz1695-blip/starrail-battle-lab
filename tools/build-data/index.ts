@@ -36,6 +36,82 @@ function enemySkillShardIndex(id: string): number {
   for (let i = 0; i < id.length; i++) hash = Math.imul(hash ^ id.charCodeAt(i), 16777619);
   return (hash >>> 0) % ENEMY_SKILL_SHARD_COUNT;
 }
+
+const CHARACTER_DETAIL_SHARD_COUNT = 16;
+const ENEMY_DATA_SHARD_COUNT = 32;
+function stableShardIndex(id: string, count: number): number {
+  let hash = 2166136261;
+  for (let i = 0; i < id.length; i++) hash = Math.imul(hash ^ id.charCodeAt(i), 16777619);
+  return (hash >>> 0) % count;
+}
+function writeHashedDataShards(
+  directory: string,
+  key: 'characters' | 'enemies',
+  records: Record<string, unknown>,
+  count: number,
+): number {
+  const shardDir = path.join(outDir, directory);
+  mkdirSync(shardDir, { recursive: true });
+  for (const file of readdirSync(shardDir)) if (file.endsWith('.json')) rmSync(path.join(shardDir, file));
+  const shards: Record<string, unknown>[] = Array.from({ length: count }, () => ({}));
+  for (const [id, record] of Object.entries(records)) shards[stableShardIndex(id, count)][id] = record;
+  let total = 0;
+  for (let i = 0; i < shards.length; i++) {
+    const text = JSON.stringify({ [key]: shards[i] }) + '\n';
+    writeFileSync(path.join(shardDir, `${String(i).padStart(2, '0')}.json`), text);
+    total += Buffer.byteLength(text);
+  }
+  return total;
+}
+function writeCharacterData(characters: JsonObj): { indexBytes: number; detailBytes: number } {
+  const index: JsonObj = {};
+  const details: JsonObj = {};
+  for (const [id, character] of Object.entries<any>(characters)) {
+    const skills: JsonObj = {};
+    const compactSkills: JsonObj = {};
+    for (const [kind, skill] of Object.entries<any>(character.skills ?? {})) {
+      const { desc = '', descZhTw = '', ...combatFields } = skill;
+      compactSkills[kind] = { ...combatFields, desc: '', descZhTw: '' };
+      skills[kind] = { desc, descZhTw };
+    }
+    details[id] = {
+      skills,
+      bonusAbilities: character.bonusAbilities ?? [],
+      eidolons: character.eidolons ?? [],
+      extraEidolon: character.extraEidolon ?? null,
+      enhanced: character.enhanced ?? null,
+    };
+    index[id] = {
+      ...character,
+      skills: compactSkills,
+      bonusAbilities: [], eidolons: [], extraEidolon: null, enhanced: null,
+    };
+  }
+  const detailBytes = writeHashedDataShards('characterDetailShards', 'characters', details, CHARACTER_DETAIL_SHARD_COUNT);
+  writeJson('characterDetails.meta.json', { version: PINNED_DATA_VERSION, shardCount: CHARACTER_DETAIL_SHARD_COUNT, characterCount: Object.keys(characters).length });
+  const indexBytes = writeJson('characters.json', { version: PINNED_DATA_VERSION, characters: index });
+  return { indexBytes, detailBytes };
+}
+function writeEnemyData(enemies: JsonObj): { indexBytes: number; detailBytes: number } {
+  const index: JsonObj = {};
+  const details: JsonObj = {};
+  for (const [id, enemy] of Object.entries<any>(enemies)) {
+    index[id] = {
+      id: enemy.id, parent: enemy.parent, name: enemy.name, nameEn: enemy.nameEn,
+      rank: enemy.rank, maxPhase: enemy.maxPhase, phases: enemy.phases ?? null,
+    };
+    details[id] = {
+      weaknesses: enemy.weaknesses ?? [], hpBase: enemy.hpBase ?? 0, atkBase: enemy.atkBase ?? 0,
+      defBase: enemy.defBase ?? 0, spdBase: enemy.spdBase ?? 0, stanceBase: enemy.stanceBase ?? 0,
+      statusResBase: enemy.statusResBase ?? 0, mods: enemy.mods,
+    };
+  }
+  const detailBytes = writeHashedDataShards('enemyDataShards', 'enemies', details, ENEMY_DATA_SHARD_COUNT);
+  writeJson('enemyData.meta.json', { version: PINNED_DATA_VERSION, shardCount: ENEMY_DATA_SHARD_COUNT, enemyCount: Object.keys(enemies).length });
+  const indexBytes = writeJson('enemies.json', { version: PINNED_DATA_VERSION, enemies: index });
+  return { indexBytes, detailBytes };
+}
+
 function writeEnemySkillShards(database: JsonObj): number {
   const shardDir = path.join(outDir, 'enemySkillShards');
   mkdirSync(shardDir, { recursive: true });
@@ -655,12 +731,16 @@ for (const [key, file] of [['moc', 'maze.json'], ['fiction', 'maze_extra.json'],
 // 6. write outputs
 // ---------------------------------------------------------------------------------------------
 const enemySkillShardBytes = writeEnemySkillShards(enemySkillsDatabase);
+const characterDataBytes = writeCharacterData(characters);
+const enemyDataBytes = writeEnemyData(enemies);
 const sizes = {
-  characters: writeJson('characters.json', { version: PINNED_DATA_VERSION, characters }),
+  characters: characterDataBytes.indexBytes,
+  characterDetailShards: characterDataBytes.detailBytes,
   scenarios: writeJson('scenarios.json', buildScenarios()),
   lightCones: writeJson('lightCones.json', { version: PINNED_DATA_VERSION, lightCones }),
   relicSets: writeJson('relicSets.json', { relicSets, mainAt15, mainBase: Object.fromEntries(Object.entries(MAIN_5).map(([key, [base, inc]]) => [key, { base, inc }])), slots, subRolls }),
-  enemies: writeJson('enemies.json', { version: PINNED_DATA_VERSION, enemies }),
+  enemies: enemyDataBytes.indexBytes,
+  enemyDataShards: enemyDataBytes.detailBytes,
   enemyWiki: writeJson('enemyWiki.json', { enemyWiki }),
   enemySkills: writeJson('enemySkills.json', enemySkillsDatabase),
   enemySkillShards: enemySkillShardBytes,

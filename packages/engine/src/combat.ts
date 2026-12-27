@@ -393,7 +393,7 @@ export function consumeHp(b: Battle, target: number, amount: number, source = -1
   return direct;
 }
 
-function damageUnit(b: Battle, target: number, amount: number, source: number, kind: DamageKind, element: Element): boolean {
+function damageUnit(b: Battle, target: number, amount: number, source: number, kind: DamageKind, element: Element, minimumHp = 0): boolean {
   const u = b.st.units[target];
   // Shields absorb damage before HP, consumed in status order; depleted shields expire immediately.
   let { incoming } = consumeShields(b, target, amount, true);
@@ -403,7 +403,8 @@ function damageUnit(b: Battle, target: number, amount: number, source: number, k
     const remExcess = absorbLethalLoss(b, target, excess);
     incoming = safePart + remExcess;
   }
-  const dealt = Math.min(u.hp, incoming);
+  const hpAvailable = Math.max(0, u.hp - Math.max(0, minimumHp));
+  const dealt = Math.min(hpAvailable, incoming);
   u.hp -= dealt;
   touch(b, target);
   b.st.units[source].damageDealt += dealt;
@@ -849,7 +850,7 @@ export function hit(b: Battle, src: number, target: number, spec: HitSpec): HitR
       }
     }
     const phaseBefore = b.st.units[target].phase;
-    const killed = damageUnit(b, target, bd.damage, src, spec.kind, spec.element);
+    const killed = damageUnit(b, target, bd.damage, src, spec.kind, spec.element, mods.minHp ?? 0);
     const toughness = spec.toughness && b.st.units[target].phase === phaseBefore ? toughnessAndRecord(b, src, target, spec.toughness, spec.element, !!spec.ignoreWeakness, spec.toughnessFactor) : { broke: false, eff: 0 };
     const { broke } = toughness;
     const result: HitResult = { source: src, target, kind: spec.kind, element: spec.element, damage: bd.damage, crit: bd.crit, killed, broke, breakdown: bd, ...(toughness.eff > 0 ? { toughness: toughness.eff } : {}) };

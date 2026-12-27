@@ -1,6 +1,7 @@
 import type { Kit } from '../../engine/src/index.ts';
 import type { CharacterData } from '../../data/src/index.ts';
 import type { UnitDef } from '../../engine/src/index.ts';
+import { loadCharacterDataForIds } from '../../data/src/index.ts';
 
 export type KitBuilder = (char: CharacterData) => Kit;
 
@@ -149,6 +150,7 @@ const TEAM_SUMMON_LOADERS: Record<string, () => Promise<TeamSummonBuilder>> = {
 const kitLoads = new Map<string, Promise<void>>();
 
 export async function loadCharacterKits(characterIds: readonly string[]): Promise<void> {
+  await loadCharacterDataForIds(characterIds);
   await Promise.all([...new Set(characterIds.map(String))].map(async (id) => {
     if (!KIT_BUILDERS[id]) {
       const loader = KIT_LOADERS[id];

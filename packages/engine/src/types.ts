@@ -230,6 +230,8 @@ export interface HitMods {
   baseMult?: number;
   /** Extra incoming damage reduction for this instance (fraction). */
   dmgReduction?: number;
+  /** Clamp damage so the target cannot be reduced below this HP (used by scripted nonlethal units). */
+  minHp?: number;
 }
 
 /** Every zone of the damage formula, as applied to one instance. Exposed in the log for inspection. */

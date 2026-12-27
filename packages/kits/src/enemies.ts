@@ -130,7 +130,7 @@ function flagsOf(skills: SkillLite[]): PhaseFlags {
 function pickAlly(ctx: Ctx, self: number): number {
   const list = ctx.enemiesOf(self);
   if (list.length === 0) return -1;
-  const taunted = list.filter((t) => ctx.taunt(t));
+  const taunted = list.filter((t) => ctx.taunt(t) || ctx.status(t, 'enemy:gepard:locked-target') !== undefined);
   const pool = taunted.length ? taunted : list;
   let total = 0;
   const weights = pool.map((t) => {
@@ -222,10 +222,13 @@ function isCocoliaP2Enemy(enemy: EnemyData, skillSet: ReturnType<typeof getEnemy
 
 interface AventurineGambleState {
   aiCounter: number;
-  gambleMode: 'single' | 'all' | null;
+  gambleMode: 'single' | 'all' | 'all-total' | null;
   gambleTargets: Array<{ key: string; points: number }>;
   bossPoints: number;
   pointMultiplier: number;
+  oddsMultiplier: number;
+  oddsCap: number;
+  gamblesOpened: number;
   pendingSingleLoss: string | null;
   pendingTeamResolve: boolean;
   pendingTeamLosses: string[];
@@ -239,6 +242,9 @@ function aventurineRuntimeState(ctx: Ctx, self: number): AventurineGambleState {
     current.gambleTargets ??= [];
     current.bossPoints ??= 0;
     current.pointMultiplier ??= 1;
+    current.oddsMultiplier ??= 1;
+    current.oddsCap ??= 4;
+    current.gamblesOpened ??= 0;
     current.pendingSingleLoss ??= null;
     current.pendingTeamResolve ??= false;
     current.pendingTeamLosses ??= [];
@@ -246,6 +252,7 @@ function aventurineRuntimeState(ctx: Ctx, self: number): AventurineGambleState {
   }
   const created: AventurineGambleState = {
     aiCounter: 1, gambleMode: null, gambleTargets: [], bossPoints: 0, pointMultiplier: 1,
+    oddsMultiplier: 1, oddsCap: 4, gamblesOpened: 0,
     pendingSingleLoss: null, pendingTeamResolve: false, pendingTeamLosses: [],
   };
   ctx.unit(self).mods[0] = created;
@@ -253,6 +260,16 @@ function aventurineRuntimeState(ctx: Ctx, self: number): AventurineGambleState {
 }
 
 const AVENTURINE_GAMBLE = 'enemy:aventurine:gamble';
+const AVENTURINE_OBSERVER = 'enemy:aventurine:observer';
+const AVENTURINE_TIME_COME = 'enemy:aventurine:time-come';
+const AVENTURINE_GIFT = 'enemy:aventurine:fingo-gift';
+const AVENTURINE_CURSE = 'enemy:aventurine:fingo-curse';
+
+function setAventurineStacks(ctx: Ctx, target: number, id: string, name: string, kind: 'buff' | 'debuff', stacks: number, source: number, maxStacks: number): void {
+  ctx.removeStatus(target, id);
+  const count = Math.max(0, Math.min(maxStacks, Math.floor(stacks)));
+  for (let index = 0; index < count; index++) ctx.apply(target, { id, name, kind, maxStacks }, source);
+}
 
 interface CocoliaRuntimeState {
   aiCounter: number;
@@ -271,11 +288,31 @@ function cocoliaRuntimeState(ctx: Ctx, self: number): CocoliaRuntimeState {
   return created;
 }
 
+interface GepardRuntimeState {
+  phaseTurns: number;
+  counterArmed: boolean;
+  counterUses: number;
+}
+
+function gepardRuntimeState(ctx: Ctx, self: number): GepardRuntimeState {
+  const current = ctx.unit(self).mods[0] as Partial<GepardRuntimeState> | null | undefined;
+  if (current && typeof current === 'object') {
+    current.phaseTurns ??= 0;
+    current.counterArmed ??= false;
+    current.counterUses ??= 0;
+    return current as GepardRuntimeState;
+  }
+  const created: GepardRuntimeState = { phaseTurns: 0, counterArmed: false, counterUses: 0 };
+  ctx.unit(self).mods[0] = created;
+  return created;
+}
+
 /**
  * Hybrid enemy model. When imported game tables exist, skill IDs and PhaseList control phase
  * eligibility, ConfigAI SkillName values are linked to SkillTriggerKey, and the simple native
- * UseSequencedSkill policy is replayed. Other ConfigAI decision graphs remain metadata and use
- * the documented generic cadence fallback; unverified/multi-parameter formulas are not guessed.
+ * UseSequencedSkill policy and validated simple AIFlag loops are replayed. Conditional/weighted
+ * ConfigAI graphs remain metadata and use the documented generic cadence fallback; unverified
+ * multi-parameter formulas are not guessed.
  */
 function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: Element, cfg: EnemyBuildOptions): Kit {
   const wiki = getEnemyWiki(enemy.name);
@@ -286,12 +323,20 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
   const isHoolayWolf = isHoolayWolfEnemy(enemy);
   const isFullHoolay = isHoolay && (skillSet?.skills ?? []).some((skill) => skill.triggerKey === 'SkillP04') && (enemy.phases?.length ?? enemy.maxPhase) >= 3;
   const isCocolia = isCocoliaP2Enemy(enemy, skillSet);
+  const isGepard = Boolean(
+    skillSet?.aiProfileStatus === 'matched'
+    && (skillSet.aiPath ?? '').includes('Gepard')
+    && (skillSet.aiSkillCycles ?? []).some((cycle) => cycle.loop),
+  );
   const isAventurineDice = /所有或一无所有/.test(enemy.name);
+  const isFullAventurineDice = isAventurineDice && (skillSet?.skills ?? []).some((skill) => /生命值最低为1/.test(skill.desc));
+  const isCocoliaSpear = /无尽寒冬之槊|无尽寒冬之矛/.test(enemy.name);
   const isAventurine = Boolean(
     skillSet?.aiPath?.includes('Monster_W3_Aventurine_00_AI')
     && skillSet.skills.some((skill) => skill.triggerKey === 'Skill04')
     && skillSet.skills.some((skill) => skill.triggerKey === 'Skill06'),
   );
+  const isFullAventurine = isAventurine && ((skillSet?.aiPath ?? '').includes('Aventurine_00_AI_RL') || (skillSet?.skills ?? []).some((skill) => skill.triggerKey === 'Skill08' && /狂热深渊/.test(skill.name)));
   
   const hoolayCycles = isHoolay && skillSet?.aiSkillLinkStatus === 'complete'
     && (skillSet.aiPath ?? '').includes('LycanKing')
@@ -340,6 +385,76 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
         const rawSkill = (key: string) => hoolayRawSkill(skillSet, key);
         const diceUnits = () => Array.from({ length: ctx.count() }, (_unused, index) => index)
           .filter((index) => ctx.def(index).enemySummonOwnerKey === ctx.def(self).key && /所有或一无所有/.test(ctx.def(index).name));
+        const findTargetByKey = (key: string) => allies.find((index) => ctx.alive(index) && ctx.def(index).key === key) ?? -1;
+        const applyGamble = (targets: number[], mode: 'single' | 'all' | 'all-total', multiplier = 1) => {
+          state.gambleMode = mode;
+          state.gambleTargets = targets.filter((index) => ctx.alive(index)).map((index) => ({ key: ctx.def(index).key, points: 0 }));
+          state.bossPoints = 1 + Math.floor(ctx.random() * 6);
+          state.pointMultiplier = multiplier;
+          state.oddsMultiplier = 1;
+          state.oddsCap = !isFullAventurine ? 1 : phase >= 2 ? 16 : phase >= 1 ? 8 : 4;
+          state.gamblesOpened += 1;
+          state.pendingTeamResolve = mode !== 'single';
+          state.pendingTeamLosses = [];
+          state.pendingSingleLoss = null;
+          const participants = new Set(state.gambleTargets.map((item) => item.key));
+          for (const target of allies) {
+            if (!ctx.alive(target)) continue;
+            ctx.removeStatus(target, AVENTURINE_OBSERVER);
+            if (participants.has(ctx.def(target).key)) {
+              ctx.apply(target, { id: AVENTURINE_GAMBLE, name: '赌局', kind: 'debuff', turns: 2 }, self);
+            } else if (mode === 'single') {
+              ctx.apply(target, { id: AVENTURINE_OBSERVER, name: '观局勿语', kind: 'debuff', turns: 2 }, self);
+            }
+          }
+          const dice = summonDice();
+          ctx.note(`诡弈砂金开启${mode === 'single' ? '单人' : mode === 'all-total' ? '全队总点数' : '全队'}赌局：砂金点数 ${state.bossPoints}，赔率起始 ×1${state.oddsCap > 1 ? `（上限 ×${state.oddsCap}）` : ''}，骰子${dice === undefined ? '已在场' : '加入战场'}；参与者攻击骰子时获得随机 1–6 点。`);
+        };
+        const clearObservers = () => {
+          for (const target of allies) ctx.removeStatus(target, AVENTURINE_OBSERVER);
+        };
+        const applyOutcome = (entry: { key: string; points: number }, target: number, outcome: 'win' | 'lose' | 'draw') => {
+          ctx.removeStatus(target, AVENTURINE_GAMBLE);
+          if (outcome === 'lose') {
+            ctx.apply(target, { id: 'enemy:aventurine:bad-luck', name: '时运不济', kind: 'debuff', turns: 2 }, self);
+            setAventurineStacks(ctx, target, AVENTURINE_CURSE, '芬戈的诅咒', 'debuff', state.oddsMultiplier, self, state.oddsCap);
+            ctx.note(`${ctx.def(target).name} 点数 ${entry.points} 低于砂金 ${state.bossPoints}：赌局失败，获得 ${state.oddsMultiplier} 层「芬戈的诅咒」。`);
+            return true;
+          }
+          if (outcome === 'win') {
+            ctx.restoreEnergy(target, ctx.def(target).maxEnergy ?? 0, '赌局获胜：终结技激活');
+            ctx.apply(target, { id: 'enemy:aventurine:good-luck', name: '鸿运当头', kind: 'buff', turns: 2 }, self);
+            setAventurineStacks(ctx, target, AVENTURINE_GIFT, '芬戈的礼物', 'buff', state.oddsMultiplier, self, state.oddsCap);
+            ctx.note(`${ctx.def(target).name} 点数 ${entry.points} 高于砂金 ${state.bossPoints}：赌局获胜，终结技激活，获得 ${state.oddsMultiplier} 层「芬戈的礼物」。`);
+            return false;
+          }
+          ctx.note(`${ctx.def(target).name} 与砂金点数相同（${entry.points}）：平局，不按胜负效果处理。`);
+          return false;
+        };
+        const resolveTargets = (targets: string[], totalMode = false) => {
+          const losers: string[] = [];
+          if (totalMode) {
+            const entries = state.gambleTargets.filter((entry) => targets.includes(entry.key));
+            const total = entries.reduce((sum, entry) => sum + entry.points, 0);
+            const outcome: 'win' | 'lose' | 'draw' = total > state.bossPoints ? 'win' : total < state.bossPoints ? 'lose' : 'draw';
+            ctx.note(`全队总点数结算：我方合计 ${total} 点，砂金 ${state.bossPoints} 点，结果：${outcome === 'win' ? '全队获胜' : outcome === 'lose' ? '全队失败' : '平局'}。`);
+            for (const entry of entries) {
+              const target = findTargetByKey(entry.key);
+              if (target < 0) continue;
+              if (applyOutcome(entry, target, outcome)) losers.push(entry.key);
+            }
+          } else {
+            for (const key of targets) {
+              const entry = state.gambleTargets.find((item) => item.key === key);
+              const target = findTargetByKey(key);
+              if (!entry || target < 0) continue;
+              const outcome: 'win' | 'lose' | 'draw' = entry.points > state.bossPoints ? 'win' : entry.points < state.bossPoints ? 'lose' : 'draw';
+              if (applyOutcome(entry, target, outcome)) losers.push(key);
+            }
+          }
+          clearObservers();
+          return losers;
+        };
         const summonDice = () => {
           const diceList = diceUnits();
           const active = diceList.find((index) => ctx.alive(index));
@@ -349,44 +464,13 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
           return dice;
         };
         const dismissDice = () => {
-          for (const dice of diceUnits()) if (ctx.alive(dice)) ctx.dismissEnemySummonUnit(dice);
-        };
-        const findTargetByKey = (key: string) => allies.find((index) => ctx.alive(index) && ctx.def(index).key === key) ?? -1;
-        const applyGamble = (targets: number[], mode: 'single' | 'all', multiplier = 1) => {
-          state.gambleMode = mode;
-          state.gambleTargets = targets.filter((index) => ctx.alive(index)).map((index) => ({ key: ctx.def(index).key, points: 0 }));
-          state.bossPoints = 1 + Math.floor(ctx.random() * 6);
-          state.pointMultiplier = multiplier;
-          state.pendingTeamResolve = mode === 'all';
-          state.pendingTeamLosses = [];
-          state.pendingSingleLoss = null;
-          for (const target of targets) {
-            if (!ctx.alive(target)) continue;
-            ctx.apply(target, { id: AVENTURINE_GAMBLE, name: '赌局', kind: 'debuff', turns: 2 }, self);
-          }
-          const dice = summonDice();
-          ctx.note(`诡弈砂金开启${mode === 'single' ? '单人' : '全队'}赌局：对手点数 ${state.bossPoints}，骰子${dice === undefined ? '已在场' : '加入战场'}；参与者攻击骰子时获得随机 1–6 点。`);
-        };
-        const resolveTargets = (targets: string[]) => {
-          const losers: string[] = [];
-          for (const key of targets) {
-            const entry = state.gambleTargets.find((item) => item.key === key);
-            const target = findTargetByKey(key);
-            if (!entry || target < 0) continue;
-            ctx.removeStatus(target, AVENTURINE_GAMBLE);
-            if (entry.points < state.bossPoints) {
-              losers.push(key);
-              ctx.apply(target, { id: 'enemy:aventurine:bad-luck', name: '时运不济', kind: 'debuff', turns: 2 }, self);
-              ctx.note(`${ctx.def(target).name} 点数 ${entry.points} 低于砂金 ${state.bossPoints}：赌局失败。`);
-            } else if (entry.points > state.bossPoints) {
-              ctx.restoreEnergy(target, ctx.def(target).maxEnergy ?? 0, '赌局获胜：终结技激活');
-              ctx.apply(target, { id: 'enemy:aventurine:good-luck', name: '鸿运当头', kind: 'buff', turns: 2 }, self);
-              ctx.note(`${ctx.def(target).name} 点数 ${entry.points} 高于砂金 ${state.bossPoints}：赌局获胜，终结技激活。`);
-            } else {
-              ctx.note(`${ctx.def(target).name} 与砂金点数相同（${entry.points}）：平局，不按胜负效果处理。`);
+          for (const dice of diceUnits()) {
+            if (!ctx.alive(dice)) continue;
+            if (ctx.status(dice, AVENTURINE_TIME_COME)) {
+              ctx.note('完整赌局骰子触发「败罚」：按原始被动描述应引爆并对诡弈砂金造成虚数伤害；原始被动未提供伤害倍率，本次记录触发并移除骰子，不虚构伤害数值。');
             }
+            ctx.dismissEnemySummonUnit(dice);
           }
-          return losers;
         };
         const useDamageSkill = (triggerKey: string, targets: number[]) => {
           const raw = rawSkill(triggerKey);
@@ -416,12 +500,13 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
         // A whole-team bet resolves on Aventurine's next action and uses Skill07 only on losers.
         if (state.pendingTeamResolve) {
           const targetKeys = state.gambleTargets.map((item) => item.key);
-          const losers = resolveTargets(targetKeys);
+          const losers = resolveTargets(targetKeys, state.gambleMode === 'all-total');
           state.pendingTeamLosses = [];
           state.pendingTeamResolve = false;
           state.gambleMode = null;
           state.gambleTargets = [];
           state.pointMultiplier = 1;
+          state.oddsMultiplier = 1;
           dismissDice();
           if (losers.length > 0) useDamageSkill('Skill07', losers.map(findTargetByKey).filter((index) => index >= 0));
           else useDamageSkill('Skill01', [pickAlly(ctx, self)].filter((index) => index >= 0));
@@ -467,8 +552,8 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
           return;
         }
         if (triggerKey === 'Skill05' || triggerKey === 'Skill08') {
-          applyGamble(allies, 'all', triggerKey === 'Skill08' ? 2 : 1);
-          if (triggerKey === 'Skill08') ctx.note('「狂热深渊」已按双倍点数累计参与者得分；完整变体的赌局赔率成长与「芬戈的礼物／诅咒」层数仍未模拟。');
+          applyGamble(allies, triggerKey === 'Skill08' ? 'all-total' : 'all', triggerKey === 'Skill08' ? 2 : 1);
+          if (triggerKey === 'Skill08') ctx.note('「狂热深渊」：参与者按双倍倍率累计点数，赌局结束时比较全队总点数。');
           return;
         }
         if (triggerKey === 'Skill02') {
@@ -535,7 +620,9 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
         }
         if (triggerKey === 'Skill08') {
           state.aiCounter = 3;
-          ctx.note(`可可利亚施放「${name}」进入蓄力；根据原始 AI，下一次行动将释放「${hoolayRawSkill(skillSet, 'Skill09')?.name ?? '创世绝响'}」。`);
+          const chargeDelay = Math.max(0, (rawCocolia.delayRatio ?? 1) - 1);
+          if (chargeDelay > 0) ctx.delay(self, chargeDelay);
+          ctx.note(`可可利亚施放「${name}」进入蓄力；DelayRatio=${rawCocolia.delayRatio ?? 'unknown'} 按超过 1 的部分折算为 ${chargeDelay} 倍行动延后；下一次行动将释放「${hoolayRawSkill(skillSet, 'Skill09')?.name ?? '创世绝响'}」。`);
           return;
         }
         const isAoe = triggerKey === 'Skill09';
@@ -569,6 +656,54 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
         else state.aiCounter = counter >= 3 ? 1 : counter + 1;
         return;
       }
+      // Gepard's raw ConfigAI SkillName cycles are direct phase loops. Skill05 locks a
+      // target for his allies, Skill08 arms a one-use counter, and the combat skills use
+      // the corresponding raw SkillTriggerKey/ParamList.
+      if (isGepard) {
+        const state = gepardRuntimeState(ctx, self);
+        const phaseNumber = ctx.unit(self).phase + 1;
+        const cycle = skillSet?.aiSkillCycles?.find((entry) => entry.phase === phaseNumber && entry.loop);
+        if (!cycle?.skills.length) {
+          ctx.note(`杰帕德第 ${phaseNumber} 阶段没有可验证的 AIFlag 循环，保留通用技能行为。`);
+          return;
+        }
+        const triggerKey = cycle.skills[state.phaseTurns % cycle.skills.length];
+        const raw = skillSet?.skills.find((skill) => skill.triggerKey === triggerKey && (skill.phaseList.length === 0 || skill.phaseList.includes(phaseNumber)));
+        if (!raw) {
+          ctx.note(`杰帕德原始 AI 循环选择 ${triggerKey}，但该技能未关联到当前阶段，跳过而不猜测替代动作。`);
+          state.phaseTurns += 1;
+          return;
+        }
+        const name = raw.name || triggerKey;
+        if (triggerKey === 'Skill05') {
+          const target = pickAlly(ctx, self);
+          if (target >= 0) {
+            ctx.apply(target, { id: 'enemy:gepard:locked-target', name: '围攻锁定', kind: 'debuff', turns: 2 }, self);
+            ctx.note(`杰帕德施放「${name}」：锁定 ${ctx.def(target).name}；杰帕德及其他敌方单体攻击优先选择该目标。`);
+          }
+        } else if (triggerKey === 'Skill08') {
+          state.counterArmed = true;
+          state.counterUses = 0;
+          ctx.note(`杰帕德施放「${name}」：进入持续至下次自身行动的反击姿态，下一次受到我方攻击时以「霜之惩击」反击一次。`);
+        } else if (triggerKey === 'Skill04') {
+          const multiplier = raw.paramList[0] ?? fallbackAoeMult;
+          ctx.attack(self, allies, atkHit(damageElement(raw.damageType, 'Ice'), 'skill', multiplier, raw.spHitBase ?? 0, { name }), 'skill', name);
+          const damageBoost = raw.paramList[1] ?? 0;
+          if (damageBoost > 0) {
+            ctx.apply(self, { id: 'enemy:gepard:damage-boost', name: '极寒增幅', kind: 'buff', stats: { DMG_P: damageBoost }, maxStacks: 99 }, self);
+            ctx.note(`杰帕德的「${name}」按原始 ParamList[1] 增加 ${Math.round(damageBoost * 100)}% 伤害，可叠加。`);
+          }
+        } else {
+          const target = pickAlly(ctx, self);
+          if (target >= 0) {
+            const multiplier = raw.directMultiplierCandidate ?? raw.paramList[0] ?? fallbackHeavyMult;
+            ctx.attack(self, target, atkHit(damageElement(raw.damageType, 'Ice'), 'skill', multiplier, raw.spHitBase ?? 0, { name }), 'skill', name);
+          }
+        }
+        state.phaseTurns += 1;
+        return;
+      }
+
       const phaseSkills = skillsForPhase(enemy, wiki, ctx.unit(self).phase);
       const turns = Math.max(1, ctx.unit(self).turns);
       if ((skillSet?.aiProfileStatus === 'mismatch' || skillSet?.aiSkillLinkStatus === 'partial') && turns === 1) {
@@ -625,7 +760,7 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
       }
       const raw = selected.raw;
       const skillName = selected.name || '敵方特殊攻擊';
-      const skillElement = damageElement(raw?.damageType, element);
+      const skillElement = isHoolay && raw?.triggerKey === 'Skill04' ? 'Lightning' : damageElement(raw?.damageType, element);
       const targetKind = /群攻/.test(selected.tag) || /除自身外的所有目标|对我方全体|对我方所有目标/.test(selected.desc)
         ? 'aoe' : /擴散|扩散/.test(selected.tag) ? 'blast' : 'single';
       const fallbackMultiplier = targetKind === 'aoe' ? fallbackAoeMult : targetKind === 'blast' ? fallbackHeavyMult * 0.65 : fallbackHeavyMult;
@@ -633,7 +768,7 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
       // Skill03/04, the first entry is retained as a candidate, not a fully verified formula.
       // Hoolay Skill04 (裂地三舍) contains mixed utility/animation parameters; none has
       // a verified direct-damage mapping. Do not mistake ParamList[0] for its damage multiplier.
-      const hoolayDamageCandidate = isHoolay && raw && raw.triggerKey === 'Skill03'
+      const hoolayDamageCandidate = isHoolay && raw && (raw.triggerKey === 'Skill03' || raw.triggerKey === 'Skill04')
         && raw.paramList.length >= 1 && /造成.{0,16}(伤害|属性伤害)/.test(selected.desc)
         ? raw.paramList[0]
         : null;
@@ -685,9 +820,18 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
         }
       }
       if (isHoolay && raw?.triggerKey === 'Skill04') {
-        // DelayRatio=1 is not enough evidence that the game means a 100% action-bar delay;
-        // this field is retained for inspection until its semantics are decoded.
-        ctx.note(`「裂地三舍，寸草不留」：原始描述确认会使其他目标行动延后；DelayRatio=${raw.delayRatio ?? 'unknown'} 的单位/映射尚未验证，本次不伪造拉条比例。`);
+        // ParamList[1] is the action-delay fraction candidate (0.3 in the standard form);
+        // ParamList[0] is the small damage candidate. DelayRatio is the animation/action ratio, not the pull amount.
+        const delayFraction = Math.max(0, Math.min(1, raw.paramList[1] ?? 0));
+        if (delayFraction > 0) {
+          let delayed = 0;
+          for (let index = 0; index < ctx.count(); index++) {
+            if (index === self || !ctx.alive(index)) continue;
+            ctx.delay(index, delayFraction);
+            delayed += 1;
+          }
+          ctx.note(`「裂地三舍，寸草不留」：按原始 ParamList[1]=${delayFraction} 将场上其余 ${delayed} 个存活单位行动延后（参数映射仍属候选，待实战对照）。`);
+        }
       }
       if (isHoolay && raw?.triggerKey === 'Skill03' && /恐惧萦绕|恐懼縈繞/.test(selected.desc)) {
         ctx.note('「雷动风咆，摧枯灭朽」包含群体恐惧萦绕效果；本次按技能参数候选值应用恐惧标记。');
@@ -734,6 +878,7 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
     ...(isAventurine ? {
       createState: (): AventurineGambleState => ({
         aiCounter: 1, gambleMode: null, gambleTargets: [], bossPoints: 0, pointMultiplier: 1,
+        oddsMultiplier: 1, oddsCap: 4, gamblesOpened: 0,
         pendingSingleLoss: null, pendingTeamResolve: false, pendingTeamLosses: [],
       }),
       on: (event: import('../../engine/src/events.ts').GameEvent, ctx: Ctx, self: number) => {
@@ -741,37 +886,67 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
         const ownerKey = ctx.def(self).key;
         const dice = Array.from({ length: ctx.count() }, (_unused, index) => index)
           .filter((index) => ctx.def(index).enemySummonOwnerKey === ownerKey && /所有或一无所有/.test(ctx.def(index).name));
+        const clearObservers = () => {
+          for (let index = 0; index < ctx.count(); index++) if (ctx.def(index).side === 'ally') ctx.removeStatus(index, AVENTURINE_OBSERVER);
+        };
+        const dismissDice = () => {
+          for (const index of dice) {
+            if (!ctx.alive(index)) continue;
+            if (ctx.status(index, AVENTURINE_TIME_COME)) {
+              ctx.note('「败罚」触发：完整赌局骰子爆炸；因原始被动未提供伤害倍率，本次不臆造对砂金的虚数伤害。');
+            }
+            ctx.dismissEnemySummonUnit(index);
+          }
+        };
         if (event.type === 'battleStart') {
           for (const index of dice) ctx.dismissEnemySummonUnit(index);
         }
-        if (event.type === 'afterAttack' && ctx.def(event.unit).side === 'ally' && state.gambleTargets.some((item) => item.key === ctx.def(event.unit).key)) {
-          if (event.targets.some((target) => dice.includes(target))) {
-            const entry = state.gambleTargets.find((item) => item.key === ctx.def(event.unit).key);
-            if (entry) {
-              const gained = (1 + Math.floor(ctx.random() * 6)) * state.pointMultiplier;
-              entry.points += gained;
-              ctx.note(`${ctx.def(event.unit).name} 攻击「所有或一无所有」：赌局点数 +${gained}，当前 ${entry.points}。`);
+        if (event.type === 'afterHit' && ctx.def(event.source).side === 'ally'
+          && state.gambleTargets.some((item) => item.key === ctx.def(event.source).key) && dice.includes(event.target)) {
+          const entry = state.gambleTargets.find((item) => item.key === ctx.def(event.source).key);
+          if (entry) {
+            const guaranteedSix = Boolean(ctx.status(event.target, AVENTURINE_TIME_COME));
+            const rolled = guaranteedSix ? 6 : 1 + Math.floor(ctx.random() * 6);
+            const gained = rolled * state.pointMultiplier * state.oddsMultiplier;
+            entry.points += gained;
+            ctx.note(`${ctx.def(event.source).name} 命中「所有或一无所有」：${guaranteedSix ? '时来固定 6 点' : `掷出 ${rolled} 点`} × 点数倍率 ${state.pointMultiplier} × 赔率 ${state.oddsMultiplier}，累计 ${entry.points}。`);
+            if (isFullAventurine && event.target === dice[0]) {
+              const nextOdds = Math.min(state.oddsCap, state.oddsMultiplier * 2);
+              if (nextOdds !== state.oddsMultiplier) {
+                state.oddsMultiplier = nextOdds;
+                ctx.note(`首个骰子被命中，赔率翻倍至 ×${state.oddsMultiplier}（上限 ×${state.oddsCap}）。`);
+              }
             }
           }
+        }
+        if (event.type === 'afterHit' && isFullAventurine && dice.includes(event.target)
+          && ctx.unit(event.target).hp <= 1 + 1e-9 && !ctx.status(event.target, AVENTURINE_TIME_COME)) {
+          ctx.apply(event.target, { id: AVENTURINE_TIME_COME, name: '时来', kind: 'buff' }, self);
+          ctx.note('「所有或一无所有」生命值降至 1：获得「时来」，此后被赌局参与者命中时固定产生 6 点，并在赌局结束时触发「败罚」。');
         }
         if (event.type === 'turnEnd' && state.gambleMode === 'single') {
           const entry = state.gambleTargets.find((item) => item.key === ctx.def(event.unit).key);
           if (entry) {
             ctx.removeStatus(event.unit, AVENTURINE_GAMBLE);
-            if (entry.points < state.bossPoints) {
-              state.pendingSingleLoss = entry.key;
+            clearObservers();
+            const lost = entry.points < state.bossPoints;
+            if (lost) {
               ctx.apply(event.unit, { id: 'enemy:aventurine:bad-luck', name: '时运不济', kind: 'debuff', turns: 2 }, self);
+              setAventurineStacks(ctx, event.unit, AVENTURINE_CURSE, '芬戈的诅咒', 'debuff', state.oddsMultiplier, self, state.oddsCap);
+              state.pendingSingleLoss = entry.key;
               ctx.scheduleExtraTurn(self, 0);
-              ctx.note(`单人赌局结算：${ctx.def(event.unit).name} ${entry.points} 点低于砂金 ${state.bossPoints} 点，砂金插入「败者退席」。`);
+              ctx.note(`单人赌局结算：${ctx.def(event.unit).name} ${entry.points} 点低于砂金 ${state.bossPoints} 点，获得 ${state.oddsMultiplier} 层「芬戈的诅咒」，砂金插入「败者退席」。`);
             } else if (entry.points > state.bossPoints) {
               ctx.restoreEnergy(event.unit, ctx.def(event.unit).maxEnergy ?? 0, '赌局获胜：终结技激活');
               ctx.apply(event.unit, { id: 'enemy:aventurine:good-luck', name: '鸿运当头', kind: 'buff', turns: 2 }, self);
-              ctx.note(`单人赌局结算：${ctx.def(event.unit).name} ${entry.points} 点高于砂金 ${state.bossPoints} 点，赌局获胜。`);
+              setAventurineStacks(ctx, event.unit, AVENTURINE_GIFT, '芬戈的礼物', 'buff', state.oddsMultiplier, self, state.oddsCap);
+              ctx.note(`单人赌局结算：${ctx.def(event.unit).name} ${entry.points} 点高于砂金 ${state.bossPoints} 点，获得 ${state.oddsMultiplier} 层「芬戈的礼物」，赌局获胜。`);
             } else ctx.note(`单人赌局结算：双方均为 ${entry.points} 点，按平局处理。`);
             state.gambleMode = null;
             state.gambleTargets = [];
             state.pointMultiplier = 1;
-            for (const index of dice) if (ctx.alive(index)) ctx.dismissEnemySummonUnit(index);
+            state.oddsMultiplier = 1;
+            dismissDice();
           }
         }
         if (event.type === 'phaseChange' && event.unit === self) {
@@ -782,7 +957,12 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
           state.pendingTeamResolve = false;
           state.pendingTeamLosses = [];
           state.pointMultiplier = 1;
-          ctx.note(`诡弈砂金进入第 ${event.phase + 1} 阶段：AI 赌局计数器重置。`);
+          state.oddsMultiplier = 1;
+          state.oddsCap = event.phase >= 2 ? 16 : event.phase >= 1 ? 8 : 4;
+          clearObservers();
+          for (let index = 0; index < ctx.count(); index++) ctx.removeStatus(index, AVENTURINE_GAMBLE);
+          dismissDice();
+          ctx.note(`诡弈砂金进入第 ${event.phase + 1} 阶段：AI 赌局计数器重置，赔率上限 ×${state.oddsCap}。`);
         }
         if (event.type === 'unitDown' && event.unit === self) {
           for (const index of dice) ctx.dismissEnemySummonUnit(index);
@@ -791,7 +971,36 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
     } : {}),
     ...(isAventurineDice ? {
       cannotAct: () => true,
-      modifyIncoming: (_ctx: Ctx, _self: number, mods: HitMods) => { mods.dmgReduction = 1; },
+      modifyIncoming: (_ctx: Ctx, _self: number, mods: HitMods) => {
+        if (isFullAventurineDice) mods.minHp = 1;
+        else mods.dmgReduction = 1;
+      },
+    } : {}),
+    ...(isGepard ? {
+      createState: (): GepardRuntimeState => ({ phaseTurns: 0, counterArmed: false, counterUses: 0 }),
+      on: (event: import('../../engine/src/events.ts').GameEvent, ctx: Ctx, self: number) => {
+        const state = gepardRuntimeState(ctx, self);
+        if (event.type === 'phaseChange' && event.unit === self) {
+          state.phaseTurns = 0;
+          state.counterArmed = false;
+          state.counterUses = 0;
+          ctx.note(`杰帕德进入第 ${event.phase + 1} 阶段：重置 AIFlag 循环，按原始序列切换行动。`);
+        }
+        if (event.type === 'afterHit' && event.target === self && ctx.def(event.source).side === 'ally' && state.counterArmed && state.counterUses === 0) {
+          const counter = skillSet?.skills.find((skill) => skill.triggerKey === 'Skill02');
+          if (counter) {
+            const multiplier = counter.directMultiplierCandidate ?? counter.paramList[0] ?? fallbackHeavyMult;
+            ctx.attack(self, event.source, atkHit(damageElement(counter.damageType, 'Ice'), 'skill', multiplier, counter.spHitBase ?? 0, { name: counter.name || '霜之惩击' }), 'skill', `${counter.name || '霜之惩击'}（反击）`);
+            state.counterUses = 1;
+            state.counterArmed = false;
+            ctx.note(`杰帕德受到攻击后立即反击 ${ctx.def(event.source).name}；本次反击姿态已消耗。`);
+          }
+        }
+        if (event.type === 'turnStart' && event.unit === self && state.counterArmed) {
+          state.counterArmed = false;
+          ctx.note('杰帕德的反击姿态持续至其再次行动，期间未触发则自然结束。');
+        }
+      },
     } : {}),
     ...(isCocolia ? {
       createState: (): CocoliaRuntimeState => ({ aiCounter: 1, lockedTargetKey: null }),
@@ -946,9 +1155,10 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
                   ctx.note(`我方攻击将「怒意」降至 0：削减呼雷 ${Math.round(fraction * 100)}% 最大韧性，并将怒意重置为 ${irateReset} 层。`);
                 } else setHoolayStacks(ctx, self, HOOLAY_IRATE, '怒意', next, self, Math.max(irateThreshold, irateReset));
               }
-              if (event.targets.includes(self)) ctx.removeStatus(attacker, HOOLAY_FEAR_LINGERING);
             }
           }
+          // Official description: attacking the source during Fear Lingering removes it; Moon Rage is not a prerequisite.
+          if (side === 'ally' && event.targets.includes(self)) ctx.removeStatus(attacker, HOOLAY_FEAR_LINGERING);
         }
         if (event.type === 'turnStart') {
           if (ctx.def(event.unit).enemySummonOwnerKey === ownerKey && ctx.def(event.unit).enemySummonKind === 'wolf'
@@ -959,8 +1169,10 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
           const lingering = ctx.status(event.unit, HOOLAY_FEAR_LINGERING);
           if (ctx.def(event.unit).side === 'ally' && lingering && (lingering.remaining ?? 0) <= 1) {
             ctx.removeStatus(event.unit, HOOLAY_FEAR_LINGERING);
-            ctx.apply(event.unit, { id: HOOLAY_FEAR, name: '恐惧', kind: 'control', control: 'stun', turns: 'turnEnd' }, self);
-            ctx.note(`${ctx.def(event.unit).name} 在「恐惧萦绕」生效后的第二个回合开始时未解除标记，陷入「恐惧」并跳过本回合。`);
+            const landed = tryDebuff(ctx, self, event.unit, { id: HOOLAY_FEAR, name: '恐惧', kind: 'control', control: 'stun', turns: 'turnEnd' }, 1.0);
+            ctx.note(landed
+              ? `${ctx.def(event.unit).name} 在「恐惧萦绕」生效后的第二个回合开始时未解除标记，陷入「恐惧」并跳过本回合。`
+              : `${ctx.def(event.unit).name} 的「恐惧萦绕」结束，但「恐惧」控制被效果抵抗。`);
           }
           const countdown = hoolayOwnedUnits(ctx, self, 'moon-rage-countdown')[0];
           if (countdown !== undefined && event.unit === countdown && eligibleUnits().some((unit) => ctx.status(unit, HOOLAY_MOON_RAGE))) {
@@ -1008,7 +1220,7 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
       const phaseSkills = skillsForPhase(enemy, wiki, phaseIndex);
       const hasScriptedPool = phaseSkills.length > 0;
       const forceHoolayFinisher = isHoolay && hoolayRuntimeState(ctx, self).forceFinisher;
-      const useSpecial = isCocolia || isAventurineDice
+      const useSpecial = isGepard || isCocoliaSpear || isCocolia || isAventurineDice
         ? true
         : isAventurine
         ? true
@@ -1019,9 +1231,14 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
           : turns > 0 && turns % cadence === 0 && (hasScriptedPool || (flagsOf(skillsAtPhase(wiki, phaseIndex)).count > 1));
       return { ability: useSpecial ? 'skill' : 'basic', targets: [] };
     },
-    modifyHit: (_ctx, _self, mods) => {
+    modifyHit: (ctx, _self, mods) => {
       // Scenario-level enemy damage bonus (e.g. a stage buff).
       if (cfg.dmgBoost) mods.dmgBoost += cfg.dmgBoost;
+      // Full Aventurine's PassiveSkill01: each opened gamble adds 20% damage, capped at 150%.
+      if (isFullAventurine) {
+        const state = aventurineRuntimeState(ctx, _self);
+        mods.dmgBoost += Math.min(1.5, state.gamblesOpened * 0.2);
+      }
     },
   };
 }

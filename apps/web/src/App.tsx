@@ -3,7 +3,7 @@ import { advance, autoDriver, type Battle, type Driver, type StatKey } from '../
 import {
   CHARACTERS, CAVERN_SLOTS, ENEMIES, LIGHT_CONES, MAIN_STATS_5, MODES, RELIC_SETS,
   SCENARIO_MODES, SCENARIO_MODE_LABEL, loadScenarioCatalog,
-  getCharacter, getLightCone, getEnemySkillSet, relicMainValue, relicSetCounts, computeEnemyStats, DATA_VERSION, ENEMY_SKILLS_VERSION, ENEMY_SKILLS_COVERAGE, loadEnemySkillDataForIds, loadEnemyWikiData,
+  getCharacter, getLightCone, getEnemySkillSet, relicMainValue, relicSetCounts, computeEnemyStats, DATA_VERSION, ENEMY_SKILLS_VERSION, ENEMY_SKILLS_COVERAGE, loadEnemyDataForIds, loadEnemyWikiData, isEnemyDataLoaded,
   type EnemyData, type RelicLoadout, type RelicPiece, type RelicSlot, type ScenarioMode,
 } from '../../../packages/data/src/index.ts';
 import {
@@ -1552,8 +1552,10 @@ export function App() {
   const enemySkillIdsKey = useMemo(() => [...new Set(enemies.map((enemy) => enemy.enemyId))].sort().join(','), [enemies]);
   useEffect(() => {
     if (!enemySkillIdsKey) return;
-    void loadEnemySkillDataForIds(enemySkillIdsKey.split(',')).catch((cause) => {
-      setError(cause instanceof Error ? `載入敵人技能資料失敗：${cause.message}` : String(cause));
+    void loadEnemyDataForIds(enemySkillIdsKey.split(',')).then(() => {
+      setKitLoadEpoch((value) => value + 1);
+    }).catch((cause) => {
+      setError(cause instanceof Error ? `載入敵人戰鬥資料失敗：${cause.message}` : String(cause));
     });
   }, [enemySkillIdsKey]);
   const teamCharacterIdsKey = useMemo(() => [...new Set(team.map((member) => member.characterId))].sort().join(','), [team]);
@@ -1748,7 +1750,7 @@ export function App() {
       const cfg = buildConfig();
       await Promise.all([
         loadCharacterKits(cfg.team.map((member) => member.characterId)),
-        loadEnemySkillDataForIds(cfg.enemies.map((enemy) => enemy.enemyId)),
+        loadEnemyDataForIds(cfg.enemies.map((enemy) => enemy.enemyId)),
         loadEnemyWikiData(),
       ]);
       const b = createSimulation(cfg, { ...battleOptions(), log: true });
@@ -1771,7 +1773,7 @@ export function App() {
     try {
       const cfg = buildConfig();
       await loadCharacterKits(cfg.team.map((member) => member.characterId));
-      await loadEnemySkillDataForIds(cfg.enemies.map((enemy) => enemy.enemyId));
+      await loadEnemyDataForIds(cfg.enemies.map((enemy) => enemy.enemyId));
       const simOptions = battleOptions();
       const requestId = ++optimizeRequestIdRef.current;
       const worker = new Worker(new URL('./optimizer.worker.ts', import.meta.url), { type: 'module' });
@@ -1998,6 +2000,7 @@ export function App() {
             <div className="enemy-list">
               {enemies.map((e, i) => {
                 const info = ENEMIES[e.enemyId];
+                const enemyDetailsLoaded = isEnemyDataLoaded(e.enemyId);
                 const set = (patch: Partial<EnemyDraft>) => setEnemies(enemies.map((x, k) => (k === i ? { ...x, ...patch } : x)));
                 const phaseCount = info?.phases?.length ?? 1;
                 const enemySkillSet = getEnemySkillSet(e.enemyId);
@@ -2023,7 +2026,7 @@ export function App() {
                       <label>波次 <NumInput value={e.wave} min={0} max={3} width={42} onChange={(v) => set({ wave: v })} /></label>
                       <button className="mini-del" onClick={() => setEnemies(enemies.filter((_, k) => k !== i))} title="移除此敵人">✕</button>
                     </div>
-                    {info && (
+                    {info && enemyDetailsLoaded && (
                       <div className="enemy-info">
                         <span className="enemy-el-badge">弱點：{info.weaknesses.map(elZh).join('、') || '—'}</span>
                         <span>韌性 {Math.round((info.stanceBase * info.mods.stance) / 3)}</span>
@@ -2032,6 +2035,7 @@ export function App() {
                         {phaseCount > 1 && <span className="phase-hint">{phaseCount} 階段（{info.phases!.map((p) => `${Math.round(p.phase_max_hp_ratio * 100)}%`).join(' + ')}；轉階段清狀態、重置韌性並立即行動）</span>}
                       </div>
                     )}
+                    {info && !enemyDetailsLoaded && <div className="note">正在載入敵人詳細資料…</div>}
                     {!enemySkillSet && ENEMY_SKILLS_VERSION !== 'not-crawled' && (
                       <div className="note">此敵人尚未關聯到目前匯入的原始技能資料；目前使用通用 AI 估算。</div>
                     )}

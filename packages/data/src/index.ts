@@ -7,7 +7,9 @@ import { getEnemyWikiIndex } from './enemyWiki-loader.ts';
 export { loadEnemyWikiData } from './enemyWiki-loader.ts';
 import enemyTablesJson from './generated/enemyTables.json' with { type: 'json' };
 import enemySkillsMetaJson from './generated/enemySkills.meta.json' with { type: 'json' };
-import { getLoadedEnemySkillSet } from './enemySkills-loader.ts';
+import { getLoadedEnemySkillSet, loadEnemySkillDataForIds } from './enemySkills-loader.ts';
+import { loadCharacterDetailsForIds, loadAllCharacterDetails } from './characterData-loader.ts';
+import { loadEnemyDetailsForIds, loadAllEnemyDetails } from './enemyData-loader.ts';
 export { loadEnemySkillDataForIds } from './enemySkills-loader.ts';
 import modesJson from './generated/modes.json' with { type: 'json' };
 import provenanceJson from './generated/provenance.json' with { type: 'json' };
@@ -207,12 +209,78 @@ export interface EnemyWikiData {
 }
 
 export const CHARACTERS = charactersJson.characters as unknown as Record<string, CharacterData>;
+const loadedCharacterDetails = new Set<string>();
+
+/** Load descriptive character data only for the characters present in the current team. */
+export async function loadCharacterDataForIds(ids: readonly string[]): Promise<void> {
+  await loadCharacterDetailsForIds(ids, (id, details) => {
+    const character = CHARACTERS[id];
+    if (!character) return;
+    for (const [kind, text] of Object.entries(details.skills ?? {})) {
+      const skill = character.skills[kind as keyof CharacterData['skills']];
+      if (skill) { skill.desc = text.desc; skill.descZhTw = text.descZhTw; }
+    }
+    character.bonusAbilities = details.bonusAbilities;
+    character.eidolons = details.eidolons;
+    character.extraEidolon = details.extraEidolon;
+    character.enhanced = details.enhanced as EnhancedData | null;
+    loadedCharacterDetails.add(id);
+  });
+}
+
+/** Test and offline export helper; normal browser flows should load team IDs only. */
+export async function loadAllCharacterData(): Promise<void> {
+  await loadAllCharacterDetails((id, details) => {
+    const character = CHARACTERS[id];
+    if (!character) return;
+    for (const [kind, text] of Object.entries(details.skills ?? {})) {
+      const skill = character.skills[kind as keyof CharacterData['skills']];
+      if (skill) { skill.desc = text.desc; skill.descZhTw = text.descZhTw; }
+    }
+    character.bonusAbilities = details.bonusAbilities;
+    character.eidolons = details.eidolons;
+    character.extraEidolon = details.extraEidolon;
+    character.enhanced = details.enhanced as EnhancedData | null;
+    loadedCharacterDetails.add(id);
+  });
+}
+
 export const LIGHT_CONES = lightConesJson.lightCones as unknown as Record<string, LightConeData>;
 export const RELIC_SETS = relicSetsJson.relicSets as unknown as Record<string, RelicSetData>;
 export const MAIN_AT15 = relicSetsJson.mainAt15 as unknown as Record<string, number>;
 export const RELIC_SLOTS = relicSetsJson.slots as unknown as Record<'head' | 'hands' | 'body' | 'feet' | 'sphere' | 'rope', StatKey[]>;
 export const SUB_ROLLS = relicSetsJson.subRolls as unknown as Record<string, number[]>;
 export const ENEMIES = enemiesJson.enemies as unknown as Record<string, EnemyData>;
+const loadedEnemyDetails = new Set<string>();
+
+/** Load enemy stats, resistance and weakness data plus all recursively referenced summon prototypes. */
+export async function loadEnemyDataForIds(enemyIds: readonly string[]): Promise<void> {
+  let pending = [...new Set(enemyIds.map(String).filter(Boolean))];
+  const visited = new Set<string>();
+  for (let depth = 0; pending.length > 0 && depth < 6; depth++) {
+    const current = pending.filter((id) => !visited.has(id));
+    if (current.length === 0) break;
+    current.forEach((id) => visited.add(id));
+    await loadEnemySkillDataForIds(current);
+    await loadEnemyDetailsForIds(current, (id, details) => {
+      const enemy = ENEMIES[id];
+      if (!enemy) return;
+      Object.assign(enemy, details);
+      loadedEnemyDetails.add(id);
+    });
+    pending = current.flatMap((id) => getLoadedEnemySkillSet(id)?.summonIds ?? []);
+  }
+}
+
+/** Test and offline export helper; browser flows should use loadEnemyDataForIds. */
+export async function loadAllEnemyData(): Promise<void> {
+  await loadAllEnemyDetails((id, details) => {
+    const enemy = ENEMIES[id];
+    if (!enemy) return;
+    Object.assign(enemy, details);
+    loadedEnemyDetails.add(id);
+  });
+}
 export const ENEMY_WIKI = getEnemyWikiIndex();
 export const ENEMY_SKILLS_VERSION: string = enemySkillsMetaJson.version;
 export const ENEMY_SKILLS_COVERAGE = (enemySkillsMetaJson.coverage ?? null) as null | {
@@ -268,6 +336,10 @@ export function getRelicSet(id: string | number | null | undefined): RelicSetDat
 }
 export function getEnemy(id: string): EnemyData | undefined {
   return ENEMIES[id];
+}
+
+export function isEnemyDataLoaded(id: string): boolean {
+  return loadedEnemyDetails.has(id);
 }
 export function getEnemyWiki(name: string): EnemyWikiData | undefined {
   return ENEMY_WIKI[name];
@@ -458,7 +530,7 @@ const tables = enemyTablesJson as unknown as EnemyTables;
 /** Resolve an enemy prototype to concrete stats for a scenario (level, growth and group multipliers). */
 export function computeEnemyStats(enemyId: string, options: EnemyStatOptions): ComputedEnemyStats | undefined {
   const enemy = ENEMIES[enemyId];
-  if (!enemy) return undefined;
+  if (!enemy || !loadedEnemyDetails.has(enemyId)) return undefined;
   const hard = tables.hardTable[`${options.hardGroup ?? enemy.mods.hardLevelGroup}:${options.level}`];
   const elite = tables.eliteTable[String(options.eliteGroup ?? enemy.mods.eliteGroup)] ?? { atk: 1, def: 1, hp: 1, spd: 1, stance: 1 };
   const hardRatio = hard ?? { atk: 1, def: 1, hp: 1, spd: 1, stance: 1, statusRes: 0 };
@@ -490,7 +562,7 @@ export function searchEnemies(query: string, limit = 40): EnemyData[] {
   for (const enemy of Object.values(ENEMIES)) {
     if (q && !enemy.name.toLowerCase().includes(q) && !enemy.nameEn.toLowerCase().includes(q)) continue;
     // One representative per (name, hp multiplier) keeps the list readable.
-    const key = `${enemy.name}:${enemy.mods.hp}:${enemy.rank}`;
+    const key = `${enemy.name}:${enemy.mods?.hp ?? 'index'}:${enemy.rank}`;
     if (seen.has(key)) continue;
     seen.add(key);
     hits.push(enemy);
