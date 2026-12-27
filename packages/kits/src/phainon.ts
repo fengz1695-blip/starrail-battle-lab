@@ -871,6 +871,12 @@ export function phainonKit(char: CharacterData): Kit {
     // 火種 is not ordinary Energy: nothing regenerates through abilities, being hit or kills.
     energyGain: () => 0,
     ultThreshold: () => ULT_COST,
+    // 「激活終結技」 fills 火種 to its cap: a raw Energy restore is undone below (it would only
+    // earn the A4 point), so the meter is filled through the kit's own addKindling.
+    activateUltimate: (ctx, self) => {
+      addKindling(ctx, self, ctx.def(self).maxEnergy - ctx.unit(self).energy, '激活終結技');
+      return true;
+    },
     abilities: { basic, skill, ult, technique, khaslanaBasic, calamity, pillar },
     stats: (ctx, self): Stats | undefined => {
       const st = stateOf(ctx, self);

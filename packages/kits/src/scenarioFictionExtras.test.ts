@@ -298,6 +298,6 @@ describe('Apocalyptic Shadow: 激活终结技', () => {
     expect(b.st.units[1].energy).toBeCloseTo(b.defs[1].maxEnergy, 6);
     const info = getScenarioEffectSupport(entry.effects[0], scenarioContextOf(scenario));
     expect(info.status).toBe('full');
-    expect(info.note).toContain('推定');
+    expect(info.note).toContain('終結技被激活');
   });
 });

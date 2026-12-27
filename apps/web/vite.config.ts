@@ -1,4 +1,4 @@
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -35,9 +35,31 @@ function manualChunkForModule(id: string): string | undefined {
   return undefined;
 }
 
+/**
+ * Dev server only. The data package loads JSON on demand with
+ * `import('./generated/x.json', { with: { type: 'json' } })`: Node needs the attribute, and a
+ * production build turns the file into an ordinary JS module. The dev server, though, rewrites the
+ * specifier to `…/x.json?import` (served as JavaScript) and keeps the attribute, so the browser asks
+ * for a JSON module, receives `text/javascript` and refuses it ("Expected a JSON module script but
+ * the server responded with a MIME type of text/javascript"). Vite already drops the attribute on
+ * static JSON imports; this does the same for the dynamic ones.
+ */
+function devDynamicJsonImports(): Plugin {
+  const attribute = /(\.json(?:\?import)?["'])\s*,\s*\{\s*with:\s*\{\s*type:\s*["']json["']\s*\}\s*\}/g;
+  return {
+    name: 'dev:dynamic-json-imports',
+    apply: 'serve',
+    enforce: 'post',
+    transform(code, id) {
+      if (!id.replaceAll('\\', '/').includes('/packages/data/src/') || !/\.json(?:\?import)?["']\s*,\s*\{\s*with:/.test(code)) return null;
+      return { code: code.replace(attribute, '$1'), map: null };
+    },
+  };
+}
+
 export default defineConfig({
   root,
-  plugins: [react()],
+  plugins: [react(), devDynamicJsonImports()],
   server: { port: 5173, strictPort: false, fs: { allow: [path.resolve(root, '..', '..')] } },
   build: {
     outDir: path.resolve(root, '..', '..', 'dist', 'web'),

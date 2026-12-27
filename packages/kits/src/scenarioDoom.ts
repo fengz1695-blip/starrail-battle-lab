@@ -1,7 +1,7 @@
 import type { Ctx, DamageKind, Module, StatKey, Stats } from '../../engine/src/index.ts';
 import { triggerAhaInstant } from './elation.ts';
 import type { ScenarioEffectEntry, ScenarioEffectSupportInfo } from './scenarioEffects.ts';
-import { cleanseControl, doomStage, isAllyCharacter, pct, type DoomOptions, type ScenarioContext } from './scenarioEndgame.ts';
+import { activateUltimate, cleanseControl, doomStage, isAllyCharacter, pct, type DoomOptions, type ScenarioContext } from './scenarioEndgame.ts';
 
 /**
  * Apocalyptic Shadow (末日幻影): the 【堅防守備】 of the stage's boss phantoms and the season's
@@ -193,7 +193,7 @@ export function doomEffectSupport(effect: ScenarioEffectEntry, ctx?: ScenarioCon
   if (rules.skillPoint) done.push('擊破時恢復 1 個戰技點（文本未給出數量）');
   if (rules.ahaTurn !== undefined) done.push(`擊破時阿哈立即獲得 1 個固定計入 ${rules.ahaTurn} 笑點的額外回合`);
   if (rules.actNow) done.push('擊破時我方全體角色立即行動（各獲得 1 個額外回合）');
-  if (rules.activateUlt) done.push('擊破時我方全體角色的終結技能量充滿（「激活終結技」依社群攻略的說明讀為能量充滿，推定）');
+  if (rules.activateUlt) done.push('擊破時我方全體的終結技被激活：能量充滿；終結技不靠能量的角色改為灌滿其計量（如黃泉 9 層【殘夢】、飛霄 12 層【飛黃】），依社群攻略的描述')
   if (rules.vuln.length) done.push(`敵方全體${doomVulnSummary(rules)}`);
   if (rules.healReceived !== undefined) done.push(`我方全體受到的回復量提高 ${pct(rules.healReceived)}`);
   const full = missing.length === 0;
@@ -220,11 +220,6 @@ function syncStalwart(ctx: Ctx, rules: DoomRules): void {
 
 function eachAlly(ctx: Ctx, action: (unit: number) => void): void {
   for (let i = 0; i < ctx.count(); i++) if (ctx.alive(i) && isAllyCharacter(ctx, i)) action(i);
-}
-
-/** "激活终结技": the ultimate is ready at once, read as Energy filled to the cap (never past it). */
-function activateUltimate(ctx: Ctx, ally: number): void {
-  ctx.restoreEnergy(ally, ctx.def(ally).maxEnergy, '激活終結技');
 }
 
 export function buildDoomModule(rules: DoomRules): Module {

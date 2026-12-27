@@ -139,6 +139,22 @@ export function isEliteOrAbove(ctx: Ctx, target: number): boolean {
   return rank === 'elite' || rank === 'boss';
 }
 
+/**
+ * 「激活終結技」: the ultimate is ready at once because the resource it runs on is filled.
+ * Community write-ups of 末日幻影 describe it as a full bar — 9 層【殘夢】 for 黃泉, 12 層【飛黃】
+ * for 飛霄 — so the default fills the Energy pool to its cap (characters whose Ultimate is not
+ * powered by Energy keep their meter there), and a kit whose meter lives elsewhere handles it
+ * through `Module.activateUltimate`.
+ */
+export function activateUltimate(ctx: Ctx, unit: number): void {
+  const def = ctx.def(unit);
+  if (!ctx.alive(unit)) return;
+  for (const module of [def.kit, ...(def.modules ?? [])]) {
+    if (module.activateUltimate?.(ctx, unit)) return;
+  }
+  ctx.restoreEnergy(unit, def.maxEnergy, '激活終結技');
+}
+
 /** A uniformly random living enemy of `self`; -1 when none is on the field. */
 export function randomEnemy(ctx: Ctx, self: number): number {
   const foes = ctx.enemiesOf(self);

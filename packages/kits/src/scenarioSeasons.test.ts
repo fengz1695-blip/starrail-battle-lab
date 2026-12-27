@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import { advance, autoDriver, createBattle, getStats, type DamageKind, type Module, type UnitDef } from '../../engine/src/index.ts';
+import { advance, autoDriver, createBattle, getStats, ultReady, type DamageKind, type Module, type UnitDef } from '../../engine/src/index.ts';
 import { loadScenarioCatalog, type ScenarioMode } from '../../data/src/index.ts';
 import {
   buildPeakModule,
@@ -17,9 +17,10 @@ import {
   peakSelection,
   resolveDoomRules,
   resolvePeakMechanics,
-  scenarioContextOf,
   scenarioCycleLimit,
+  scenarioContextOf,
   SIM_RULES,
+  SUPPORTED_CHARACTER_IDS,
   STALWART_STATUS_ID,
   turbulenceRule,
   type PeakMechanic,
@@ -38,7 +39,6 @@ const ELITE = '1003010';
 const BOSS = '1004010';
 const DOOM_BOSS = '401401304';
 const IDLE = { log: false, techniques: false, battleStart: false, startEnergyRatio: 0 } as const;
-const TEAM: SimConfig['team'] = ['1101', '1102', '1103', '1104'].map((characterId) => ({ characterId, technique: false }));
 
 let catalog: Record<ScenarioMode, { id: string; label: string; effects: ScenarioEffectEntry[]; stages: { key: string }[] }[]>;
 beforeAll(async () => {
@@ -499,6 +499,43 @@ describe('Apocalyptic Shadow: the other clauses', () => {
   });
 });
 
+describe('Apocalyptic Shadow: 激活終結技 and the ultimates that do not run on Energy', () => {
+  it('fills the meter of every ally: Feixiao (飛黃) and Phainon (火種) join the Energy characters', () => {
+    const scenario = seasonScenario('doom', '3019');
+    const effects = scenario.effects ?? [];
+    const holderId = String([...resolveDoomRules(effects, ctxOf(scenario))!.bossIds][0]);
+    const b = sim(scenario, ['1220', '1408'], [{ enemyId: holderId, level: 85 }]);
+    const holder = enemyIndex(b, holderId);
+    // Feixiao needs 6 of her 12 飛黃, Phainon all 12 火種: an empty meter is not ready for either.
+    for (let i = 0; i < 2; i++) {
+      b.st.units[i].energy = 0;
+      expect(ultReady(b, i)).toBe(false);
+    }
+    b.ctx.emit({ type: 'battleStart' });
+    b.ctx.emit({ type: 'break', target: holder, source: 0, element: 'Quantum' });
+    for (let i = 0; i < 2; i++) {
+      expect(b.st.units[i].energy).toBeCloseTo(b.defs[i].maxEnergy, 6);
+      expect(ultReady(b, i)).toBe(true);
+    }
+  });
+
+  it('activates every supported character after the break (none is left with an unready ultimate)', () => {
+    const scenario = seasonScenario('doom', '3019');
+    const effects = scenario.effects ?? [];
+    const holderId = String([...resolveDoomRules(effects, ctxOf(scenario))!.bossIds][0]);
+    const missing: string[] = [];
+    for (const id of SUPPORTED_CHARACTER_IDS) {
+      const b = sim(scenario, [id], [{ enemyId: holderId, level: 85, hpMult: 1000 }]);
+      const holder = enemyIndex(b, holderId);
+      b.st.units[0].energy = 0;
+      b.ctx.emit({ type: 'battleStart' });
+      b.ctx.emit({ type: 'break', target: holder, source: 0, element: 'Quantum' });
+      if (!ultReady(b, 0)) missing.push(id);
+    }
+    expect(missing).toEqual([]);
+  }, 60_000);
+});
+
 describe('Anomaly Arbitration: plugins and every level', () => {
   const mechanic = (id: number, kind: PeakMechanic['kind'], name: string, params: number[], extra: Partial<PeakMechanic> = {}): PeakMechanic => ({ id, kind, name, params, resetOnPhase: false, mods: [], data: {}, desc: '', ...extra });
   const PEAK_TEAM = ['1102', '1101'];
@@ -701,24 +738,36 @@ describe('Anomaly Arbitration: plugins and every level', () => {
 
 describe('every season runs a whole battle', () => {
   const enemies = (lead: string): SimConfig['enemies'] => [{ enemyId: lead, level: 80, hpMult: 40, atkMult: 0.05 }, { enemyId: NORMAL, level: 80, hpMult: 40, count: 2, atkMult: 0.05 }];
-  const play = (scenario: ScenarioConfig, lead: string) => {
-    const b = createSimulation({ team: TEAM, enemies: enemies(lead), scenario }, { log: false, maxSteps: 3000, maxAv: 260 });
+  const play = (scenario: ScenarioConfig, lead: string, party: readonly string[] = ['1101', '1102', '1103', '1104']) => {
+    const b = createSimulation({ team: team([...party]), enemies: enemies(lead), scenario }, { log: false, maxSteps: 3000, maxAv: 260 });
     const driver = autoDriver();
     for (let n = 0; n < 3000; n++) if (advance(b, driver).kind === 'done') break;
     expect(b.st.outcome).toBeDefined();
     return b;
   };
 
+  // Elation and memosprite parties reach the branches other teams never do (Punchline gains, Aha
+  // Instant, elation skills, memosprite attacks and disappearances).
+  const parties: readonly (readonly string[])[] = [
+    ['1101', '1102', '1103', '1104'],
+    ['1501', '1502', '1511', '1101'],
+    ['1407', '1409', '1413', '1103'],
+  ];
+
   it('Memory of Chaos, Pure Fiction and Apocalyptic Shadow', () => {
     for (const mode of ['moc', 'fiction', 'doom'] as const) {
-      for (const entry of catalog[mode]) play(seasonScenario(mode, entry.id), mode === 'doom' ? DOOM_BOSS : BOSS);
+      for (const party of parties) {
+        for (const entry of catalog[mode]) play(seasonScenario(mode, entry.id), mode === 'doom' ? DOOM_BOSS : BOSS, party);
+      }
     }
   }, 120_000);
 
   it('Anomaly Arbitration: each level and its 絕境 run', () => {
-    for (const entry of catalog.peak) {
-      const base = { mode: 'peak' as const, seasonId: entry.id, effects: entry.effects };
-      for (const key of [...peakChain(peakSelection({ ...base, stageId: entry.stages[0].key })!), PEAK_HARD_KEY]) play({ ...base, stageId: key }, BOSS);
+    for (const party of parties) {
+      for (const entry of catalog.peak) {
+        const base = { mode: 'peak' as const, seasonId: entry.id, effects: entry.effects };
+        for (const key of [...peakChain(peakSelection({ ...base, stageId: entry.stages[0].key })!), PEAK_HARD_KEY]) play({ ...base, stageId: key }, BOSS, party);
+      }
     }
   }, 120_000);
 });

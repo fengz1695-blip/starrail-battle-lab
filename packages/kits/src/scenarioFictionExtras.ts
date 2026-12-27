@@ -3,7 +3,7 @@ import { getCharacter } from '../../data/src/index.ts';
 import { adjacentFoes, detonateDotStatus, detonateDots, modState } from './helpers.ts';
 import type { ScenarioEffectEntry, ScenarioEffectSupportInfo } from './scenarioEffects.ts';
 import { FICTION_MODULE_ID, fictionGainEcho, fictionState } from './scenarioFiction.ts';
-import { plainDesc } from './scenarioEndgame.ts';
+import { activateUltimate, plainDesc } from './scenarioEndgame.ts';
 
 /**
  * The named extra effects of a 虛構敘事 season (狂想, 觸技, 賦格…): every effect the crawler lists
@@ -120,7 +120,7 @@ export const FICTION_EXTRAS: Readonly<Record<string, FictionExtraSpec>> = {
   潜在: {
     text: '进入「战意汹涌」时，激活我方编队中第一位角色的终结技，并使其在「战意汹涌」期间施放终结技造成的伤害提高50%。',
     pieces: [{ k: 'feverEntry', activateFirst: true }, { k: 'hit', kinds: ['ult'], zone: 'dmgBoost', value: 0.5, fever: true, first: true }],
-    inferred: '「激活終結技」讀為終結技能量充滿（依社群攻略的說明，未經實測）',
+    inferred: '「激活終結技」讀為終結技的計量充滿（依社群攻略對末日幻影同一說法的描述：黃泉疊滿 9 層殘夢、飛霄疊滿 12 層飛黃），未經實測',
   },
   乌有: { text: '「战意汹涌」期间，我方全体造成的追加攻击伤害提高40%，发动追加攻击后，对每个被攻击的敌方目标及其相邻目标造成固定数值的伤害。', pieces: [{ k: 'hit', kinds: ['fua'], zone: 'dmgBoost', value: 0.4, fever: true }], note: '追加攻擊後對目標及其相鄰目標造成的固定數值傷害' },
   // The 2.x stages (no 戰意值): what can run without the 怪誕逸聞 / 爆裂 charge effects.
@@ -489,12 +489,3 @@ function isAllySide(ctx: Ctx, unit: number): boolean {
   return def.side === 'ally' && !def.countdown;
 }
 
-/** "激活終結技": the ultimate is ready at once, read as Energy filled to the cap. */
-function activateUltimate(ctx: Ctx, unit: number): void {
-  if (unit < 0 || !ctx.alive(unit) || ctx.def(unit).maxEnergy <= 0) return;
-  const amount = ctx.def(unit).maxEnergy - ctx.unit(unit).energy;
-  if (amount <= 0) return;
-  ctx.unit(unit).energy = ctx.def(unit).maxEnergy;
-  ctx.touch(unit);
-  ctx.emit({ type: 'energy', unit, amount, attempted: amount, reason: '激活終結技' });
-}

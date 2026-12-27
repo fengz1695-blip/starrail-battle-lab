@@ -120,6 +120,12 @@ export interface Module {
    */
   toughnessImmune?: (ctx: Ctx, self: number) => boolean;
   /**
+   * 「激活終結技」: make `self`'s ultimate ready at once by filling whatever it runs on (a stage
+   * effect such as 末日幻影's break reward). Only kits whose ultimate does not run on the Energy
+   * pool implement it — and return true; with no module handling it, the Energy pool is filled.
+   */
+  activateUltimate?: (ctx: Ctx, self: number) => boolean;
+  /**
    * Team-wide adjustment for when `ally` (on `self`'s side) deals toughness damage to `target` with
    * `element` the target is NOT weak to: return the fraction of toughness still dealt (e.g. 0.5 for
    * "can reduce Toughness when attacking enemies without the corresponding Weakness, equal to 50% of
