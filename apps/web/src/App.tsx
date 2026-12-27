@@ -8,7 +8,7 @@ import {
 } from '../../../packages/data/src/index.ts';
 import {
   SUPPORTED_CHARACTER_IDS, loadCharacterKits, createSimulation, effectiveSkillLevel, effectiveTechniqueType, getScenarioEffectSupport, isTrailblazeFellowship, previewAllyStats, previewStatSources, speedBreakpoints, turnTimes, SPEED_EFFECTS, relicThresholdChecks,
-  PEAK_HARD_KEY, peakChain, peakCycleLimit, peakSelection, peakStars, resolvePeakMechanics, scenarioContextOf, scenarioGauges,
+  PEAK_HARD_KEY, bossScriptStatus, peakChain, peakCycleLimit, peakSelection, peakStars, resolvePeakMechanics, scenarioContextOf, scenarioGauges,
   type AllyBuildConfig, type SimConfig, type ScenarioConfig, type ScenarioGaugeRow,
 } from '../../../packages/kits/src/index.ts';
 import type { OptimizeResult } from '../../../packages/optimizer/src/index.ts';
@@ -2206,6 +2206,20 @@ export function App() {
                           <b>AI 配置</b>：{enemySkillSet.aiPath || '未指定獨立 AI 路徑'}；模板 {enemySkillSet.templateId || '—'}；技能序列 {enemySkillSet.overrideAiSkillSequence.length ? '敵人覆寫' : enemySkillSet.aiSkillSequence.length ? '模板序列' : '未提供'}。
                           {' '}<b>身份校验</b>：{enemySkillSet.aiProfileStatus === 'matched' ? '匹配' : enemySkillSet.aiProfileStatus === 'mismatch' ? 'AIName 指向其他实体（可能复用模板）' : enemySkillSet.aiProfileStatus === 'generic' ? '通用模板（未验证）' : '缺失'}；<b>技能键关联</b>：{enemySkillSet.aiSkillLinkStatus === 'complete' ? '完整' : enemySkillSet.aiSkillLinkStatus === 'partial' ? '部分匹配' : '无可用关联'}。
                         </div>
+                        {(() => {
+                          // A boss with a behaviour script casts its own skills in order instead of the generic AI.
+                          const script = bossScriptStatus(enemySkillSet.id);
+                          if (script.state === 'none') return null;
+                          const order = Object.entries(script.script.rotation).map(([phase, keys]) => `階段 ${phase}：${keys.join(' → ')}`).join('；');
+                          return (
+                            <div className={`scenario-effect-row ${script.state === 'scripted' ? '' : 'warning'}`}>
+                              <b>行為腳本</b>：
+                              {script.state === 'scripted'
+                                ? <>已建模，{script.script.name}依序施放自己的技能（{order}；行動順序{script.script.rotationSource === 'aiCycle' ? '來自已核對的 AI 循環' : '為推定'}，蓄力後的技能緊接著施放）。未建模：{script.script.unmodelled.length ? script.script.unmodelled.join('、') : '無'}。</>
+                                : <>腳本參數與技能資料不符，已退回通用 AI：{script.problems.join('；')}。</>}
+                            </div>
+                          );
+                        })()}
                         {(enemySkillSet.aiSkillCycles ?? []).length > 0 && (
                           <div className="scenario-effect-row">
                             <b>解析出的 AIFlag 技能循环（仅简单状态链）</b>

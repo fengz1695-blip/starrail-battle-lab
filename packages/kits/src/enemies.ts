@@ -1,6 +1,7 @@
 import type { Ability, Ctx, Element, Kit, UnitDef, HitMods } from '../../engine/src/index.ts';
 import { computeEnemyStats, getEnemy, getEnemyWiki, getEnemySkillSet, type EnemyData, type EnemyWikiData, type EnemySkillRecordData } from '../../data/src/index.ts';
-import { atkHit, tryDebuff } from './helpers.ts';
+import { atkHit, enemyDamageElement, pickAlly, tryDebuff } from './helpers.ts';
+import { scriptedEnemyKit } from './bossScript.ts';
 
 export interface EnemyBuildOptions {
   enemyId: string;
@@ -46,12 +47,6 @@ function skillsAtPhase(wiki: EnemyWikiData | undefined, phaseIndex: number): Ski
 
 function normalizeSkillName(value: string): string {
   return value.replace(/[\s·•・，,。！？!?：:「」【】]/g, '').toLowerCase();
-}
-
-function damageElement(value: string | undefined, fallback: Element): Element {
-  const key = value === 'Thunder' ? 'Lightning' : value;
-  return key === 'Physical' || key === 'Fire' || key === 'Ice' || key === 'Lightning' || key === 'Wind' || key === 'Quantum' || key === 'Imaginary'
-    ? key : fallback;
 }
 
 function isCombatSkill(skill: SkillLite): boolean {
@@ -126,25 +121,6 @@ function flagsOf(skills: SkillLite[]): PhaseFlags {
   };
 }
 
-/** Weighted random living ally target: a taunt overrides everything, then AGGRO weights (path base + buffs). */
-function pickAlly(ctx: Ctx, self: number): number {
-  const list = ctx.enemiesOf(self);
-  if (list.length === 0) return -1;
-  const taunted = list.filter((t) => ctx.taunt(t) || ctx.status(t, 'enemy:gepard:locked-target') !== undefined);
-  const pool = taunted.length ? taunted : list;
-  let total = 0;
-  const weights = pool.map((t) => {
-    const w = Math.max(0.01, ctx.stats(t).AGGRO ?? 1);
-    total += w;
-    return w;
-  });
-  let r = ctx.random() * total;
-  for (let k = 0; k < pool.length; k++) {
-    r -= weights[k];
-    if (r <= 0) return pool[k];
-  }
-  return pool[pool.length - 1];
-}
 
 
 interface HoolayRuntimeState {
@@ -344,6 +320,10 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
     : [];
   const hasHoolayCycle = hoolayCycles.length > 0;
   const hoolayCycleForPhase = (phaseIndex: number) => hoolayCycles.find((cycle) => cycle.phase === phaseIndex + 1);
+  // A boss with a behaviour script (bossScripts/) runs it instead of the generic AI below.
+  const scripted = scriptedEnemyKit(enemy, type, element, cfg);
+  if (scripted) return scripted;
+
   const cadence = type === 'boss' ? 2 : type === 'elite' ? 3 : 4;
   const fallbackAoeMult = type === 'boss' ? 0.9 : 0.75;
   const fallbackHeavyMult = type === 'boss' ? 1.8 : 1.5;
@@ -476,7 +456,7 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
           const raw = rawSkill(triggerKey);
           if (!raw || targets.length === 0) return;
           const name = raw.name || triggerKey;
-          const element = damageElement(raw.damageType, 'Imaginary');
+          const element = enemyDamageElement(raw.damageType, 'Imaginary');
           const multiplier = raw.directMultiplierCandidate ?? raw.paramList[0] ?? fallbackHeavyMult;
           for (const target of targets) {
             if (!ctx.alive(target)) continue;
@@ -600,7 +580,7 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
           return;
         }
         const name = rawCocolia.name || triggerKey;
-        const skillElement = damageElement(rawCocolia.damageType, element);
+        const skillElement = enemyDamageElement(rawCocolia.damageType, element);
         const findOwnedSpears = () => Array.from({ length: ctx.count() }, (_unused, index) => index)
           .filter((index) => ctx.def(index).enemySummonOwnerKey === ctx.def(self).key && ctx.def(index).enemySummonKind === 'other');
         if (triggerKey === 'Skill10') {
@@ -687,7 +667,7 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
           ctx.note(`杰帕德施放「${name}」：进入持续至下次自身行动的反击姿态，下一次受到我方攻击时以「霜之惩击」反击一次。`);
         } else if (triggerKey === 'Skill04') {
           const multiplier = raw.paramList[0] ?? fallbackAoeMult;
-          ctx.attack(self, allies, atkHit(damageElement(raw.damageType, 'Ice'), 'skill', multiplier, raw.spHitBase ?? 0, { name }), 'skill', name);
+          ctx.attack(self, allies, atkHit(enemyDamageElement(raw.damageType, 'Ice'), 'skill', multiplier, raw.spHitBase ?? 0, { name }), 'skill', name);
           const damageBoost = raw.paramList[1] ?? 0;
           if (damageBoost > 0) {
             ctx.apply(self, { id: 'enemy:gepard:damage-boost', name: '极寒增幅', kind: 'buff', stats: { DMG_P: damageBoost }, maxStacks: 99 }, self);
@@ -697,7 +677,7 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
           const target = pickAlly(ctx, self);
           if (target >= 0) {
             const multiplier = raw.directMultiplierCandidate ?? raw.paramList[0] ?? fallbackHeavyMult;
-            ctx.attack(self, target, atkHit(damageElement(raw.damageType, 'Ice'), 'skill', multiplier, raw.spHitBase ?? 0, { name }), 'skill', name);
+            ctx.attack(self, target, atkHit(enemyDamageElement(raw.damageType, 'Ice'), 'skill', multiplier, raw.spHitBase ?? 0, { name }), 'skill', name);
           }
         }
         state.phaseTurns += 1;
@@ -760,7 +740,7 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
       }
       const raw = selected.raw;
       const skillName = selected.name || '敵方特殊攻擊';
-      const skillElement = isHoolay && raw?.triggerKey === 'Skill04' ? 'Lightning' : damageElement(raw?.damageType, element);
+      const skillElement = isHoolay && raw?.triggerKey === 'Skill04' ? 'Lightning' : enemyDamageElement(raw?.damageType, element);
       const targetKind = /群攻/.test(selected.tag) || /除自身外的所有目标|对我方全体|对我方所有目标/.test(selected.desc)
         ? 'aoe' : /擴散|扩散/.test(selected.tag) ? 'blast' : 'single';
       const fallbackMultiplier = targetKind === 'aoe' ? fallbackAoeMult : targetKind === 'blast' ? fallbackHeavyMult * 0.65 : fallbackHeavyMult;
@@ -990,7 +970,7 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
           const counter = skillSet?.skills.find((skill) => skill.triggerKey === 'Skill02');
           if (counter) {
             const multiplier = counter.directMultiplierCandidate ?? counter.paramList[0] ?? fallbackHeavyMult;
-            ctx.attack(self, event.source, atkHit(damageElement(counter.damageType, 'Ice'), 'skill', multiplier, counter.spHitBase ?? 0, { name: counter.name || '霜之惩击' }), 'skill', `${counter.name || '霜之惩击'}（反击）`);
+            ctx.attack(self, event.source, atkHit(enemyDamageElement(counter.damageType, 'Ice'), 'skill', multiplier, counter.spHitBase ?? 0, { name: counter.name || '霜之惩击' }), 'skill', `${counter.name || '霜之惩击'}（反击）`);
             state.counterUses = 1;
             state.counterArmed = false;
             ctx.note(`杰帕德受到攻击后立即反击 ${ctx.def(event.source).name}；本次反击姿态已消耗。`);

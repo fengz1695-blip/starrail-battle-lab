@@ -116,6 +116,34 @@ export function hasAnyShield(ctx: Ctx, target: number): boolean {
   return ctx.unit(target).statuses.some((s) => (s.shield ?? 0) > 1e-9);
 }
 
+/** Damage element named by an enemy skill record (`Thunder` is the wiki's spelling of Lightning). */
+export function enemyDamageElement(value: string | undefined, fallback: Element): Element {
+  const key = value === 'Thunder' ? 'Lightning' : value;
+  return key === 'Physical' || key === 'Fire' || key === 'Ice' || key === 'Lightning' || key === 'Wind' || key === 'Quantum' || key === 'Imaginary'
+    ? key
+    : fallback;
+}
+
+/** Weighted random living ally target of an enemy: a taunt overrides everything, then AGGRO weights (path base + buffs). */
+export function pickAlly(ctx: Ctx, self: number): number {
+  const list = ctx.enemiesOf(self);
+  if (list.length === 0) return -1;
+  const taunted = list.filter((t) => ctx.taunt(t) || ctx.status(t, 'enemy:gepard:locked-target') !== undefined);
+  const pool = taunted.length ? taunted : list;
+  let total = 0;
+  const weights = pool.map((t) => {
+    const w = Math.max(0.01, ctx.stats(t).AGGRO ?? 1);
+    total += w;
+    return w;
+  });
+  let r = ctx.random() * total;
+  for (let k = 0; k < pool.length; k++) {
+    r -= weights[k];
+    if (r <= 0) return pool[k];
+  }
+  return pool[pool.length - 1];
+}
+
 /** Build one attack hit on ATK scaling. */
 export function atkHit(element: Element, kind: DamageKind, mult: number, toughness = 0, extra: Partial<HitSpec> = {}): HitSpec {
   return { element, kind, scaling: { ATK: mult }, toughness, ...extra };

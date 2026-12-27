@@ -7,6 +7,7 @@ export * from './helpers.ts';
 export * from './registry.ts';
 export * from './relicConditions.ts';
 export * from './scenarioEffects.ts';
+export * from './bossScript.ts';
 export * from './scenarioEndgame.ts';
 export * from './scenarioMoc.ts';
 export * from './scenarioFiction.ts';
