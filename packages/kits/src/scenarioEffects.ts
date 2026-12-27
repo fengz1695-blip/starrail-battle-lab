@@ -59,6 +59,14 @@ export function getScenarioEffectSupport(effect: ScenarioEffectEntry): ScenarioE
       return effect.desc.includes('第一位角色') && effect.desc.includes('欢愉伤害增笑50%')
         ? { status: 'full', label: '已建模', note: '已建模编队第一位角色的欢愉伤害增笑 +50%。' }
         : { status: 'none', label: '未建模', note: '描述未匹配已验证的首位角色欢愉增笑规则。' };
+    case '漆黑残响':
+      return effect.desc.includes('普攻伤害提高50%') && effect.desc.includes('每个轮开始时')
+        ? { status: 'partial', label: '部分建模', note: '已建模我方全体普攻傷害 +50%；記憶紊流疊段與每輪真實傷害尚未建模。' }
+        : { status: 'none', label: '未建模', note: '描述未匹配已驗證的普攻增傷規則。' };
+    case '物竞天择':
+      return effect.desc.includes('施放终结技时获得5个笑点') && effect.desc.includes('每个轮开始时')
+        ? { status: 'partial', label: '部分建模', note: '已建模我方目標施放終結技時獲得 5 個笑點；每輪阿哈額外回合尚未建模。' }
+        : { status: 'none', label: '未建模', note: '描述未匹配已驗證的終結技笑點規則。' };
     case '末法余烬':
       if (effect.desc.includes('普攻伤害提高25%') && effect.desc.includes('欢愉伤害提高15%')) {
         return {
@@ -92,6 +100,8 @@ function buildScenarioEnvironmentModule(effects: readonly ScenarioEffectEntry[])
   const doomAshes = supported.some((effect) =>
     effect.name.trim() === '末法余烬' && effect.desc.includes('普攻伤害提高25%') && effect.desc.includes('欢愉伤害提高15%'),
   );
+  const darkEcho = has(supported, '漆黑残响');
+  const naturalSelection = has(supported, '物竞天择');
 
   return {
     id: 'scenario:environment',
@@ -109,6 +119,7 @@ function buildScenarioEnvironmentModule(effects: readonly ScenarioEffectEntry[])
     modifyHit: (_ctx, self, mods: HitMods, _target: number, hit: HitSpec) => {
       const def = _ctx.def(self);
       if (def.side !== 'ally' || def.countdown) return;
+      if (darkEcho && hit.kind === 'basic') mods.dmgBoost += 0.5;
       if (sweepingTime && isCharacter(_ctx, self) && hit.kind === 'basic') mods.resPen += 0.6;
       if (navigatorVow && self === 0 && isCharacter(_ctx, self) && (hit.kind === 'skill' || hit.kind === 'ult')) mods.resPen += 0.5;
       if (finalKiss && (hit.kind === 'skill' || hit.kind === 'ult')) mods.dmgBoost += 0.4;
@@ -121,6 +132,10 @@ function buildScenarioEnvironmentModule(effects: readonly ScenarioEffectEntry[])
       if (event.type === 'ahaInstantStart' && laughingOutLoud && !state.ahaPunchlinesGranted) {
         state.ahaPunchlinesGranted = true;
         ctx.addPunchlines(10, self);
+      }
+
+      if (event.type === 'ult' && naturalSelection && ctx.def(event.unit).side === 'ally' && !ctx.def(event.unit).countdown) {
+        ctx.addPunchlines(5, event.unit);
       }
 
       if (event.type === 'ult' && supremeJoy && isCharacter(ctx, event.unit)) {

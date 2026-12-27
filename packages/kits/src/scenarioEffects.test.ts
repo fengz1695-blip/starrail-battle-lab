@@ -102,6 +102,45 @@ describe('endgame environment effects', () => {
     expect(getStats(b, 0).RES_PEN).toBeCloseTo(0.2, 9);
   });
 
+  it('applies the supported part of MoC #1037 Dark Echo without inventing Memory Turbulence damage', () => {
+    const effect = {
+      name: '漆黑残响',
+      desc: '我方全体目标造成的普攻伤害提高50%，我方角色施放普攻后为【记忆紊流】增加1段攻击段数，最多增加15段。每个轮开始时，【记忆紊流】的每段攻击对随机敌方目标造成1次真实伤害。',
+    };
+    const b = createSimulation({
+      team: [{ characterId: '1102', technique: false }],
+      enemies: [{ enemyId: ENEMY_ID, level: 85 }],
+      scenario: { mode: 'moc', effects: [effect] },
+    }, { log: false, techniques: false, battleStart: false });
+
+    const module = findEnvironmentModule(b)!;
+    const basic = emptyHitMods();
+    module.modifyHit?.(b.ctx, 0, basic, 1, { kind: 'basic', element: 'Quantum', scaling: { ATK: 1 } });
+    expect(basic.dmgBoost).toBeCloseTo(0.5, 9);
+    const skill = emptyHitMods();
+    module.modifyHit?.(b.ctx, 0, skill, 1, { kind: 'skill', element: 'Quantum', scaling: { ATK: 1 } });
+    expect(skill.dmgBoost).toBe(0);
+    expect(getScenarioEffectSupport(effect).status).toBe('partial');
+  });
+
+  it('grants 5 Punchlines for each ally ultimate under MoC #1036 Natural Selection', () => {
+    const effect = {
+      name: '物竞天择',
+      desc: '我方目标施放终结技时获得5个笑点。每个轮开始时，使阿哈立即获得1个固定计入20笑点的额外回合，该回合不消耗笑点。',
+    };
+    const b = createSimulation({
+      team: [{ characterId: '1102', technique: false }, { characterId: '1101', technique: false }],
+      enemies: [{ enemyId: ENEMY_ID, level: 85 }],
+      scenario: { mode: 'moc', effects: [effect] },
+    }, { log: false, techniques: false, battleStart: false });
+
+    b.ctx.emit({ type: 'ult', unit: 0, targets: [] });
+    b.ctx.emit({ type: 'ult', unit: 0, targets: [] });
+    b.ctx.emit({ type: 'ult', unit: 1, targets: [] });
+    expect(b.st.punchlines).toBe(15);
+    expect(getScenarioEffectSupport(effect).status).toBe('partial');
+  });
+
   it('reports unknown effects as unmodeled rather than guessing from their descriptions', () => {
     expect(getScenarioEffectSupport({ name: '完全未知', desc: '造成伤害提高999%。' }).status).toBe('none');
     expect(getScenarioEffectSupport({ name: '清扫时间', desc: '普攻提高。' }).status).toBe('none');
