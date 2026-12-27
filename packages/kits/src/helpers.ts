@@ -1,4 +1,4 @@
-import type { Ctx, DamageKind, Element, HitSpec, StatusSpec } from '../../engine/src/index.ts';
+import type { Ctx, DamageKind, Element, HitSpec, StatusInstance, StatusSpec } from '../../engine/src/index.ts';
 import { skillParam, skillLevel, type CharacterData } from '../../data/src/index.ts';
 import { scaleStats } from '../../engine/src/stats.ts';
 
@@ -146,34 +146,40 @@ export function isBurning(ctx: Ctx, target: number): boolean {
 }
 
 /**
+ * Immediately realize one DoT status on `target` at `fraction` of a normal tick (detonation; the
+ * status stays). Dealt through the normal DoT pipeline using its original applier, so DoT boosts /
+ * vulnerabilities / DEF / RES apply. Returns the damage dealt; 0 when the status is no DoT.
+ */
+export function detonateDotStatus(ctx: Ctx, target: number, status: StatusInstance, fraction = 1): number {
+  const dot = status.dot;
+  if (!dot || status.source < 0 || !ctx.alive(target)) return 0;
+  const src = ctx.stats(status.source);
+  const targetUnit = ctx.unit(target);
+  const name = (dot.name ?? status.name) + '·引爆';
+  if (dot.isBreakDot) {
+    // Break DoTs (weakness-break Bleed/Burn/Shock/Wind Shear): level-based, capped, scaled by BE, no DMG boost.
+    let bb = dot.targetMaxHpRatio !== undefined ? targetUnit.maxHp * dot.targetMaxHpRatio : dot.breakAmount ?? 0;
+    if (dot.breakCap !== undefined) bb = Math.min(bb, dot.breakCap);
+    bb *= 1 + (src.BE ?? 0);
+    return ctx.hit(status.source, target, { kind: 'dot', element: dot.element, baseOverride: bb * status.stacks * fraction, boost: 'none', name }).reduce((sum, r) => sum + r.damage, 0);
+  }
+  let base = dot.targetMaxHpRatio !== undefined
+    ? targetUnit.maxHp * dot.targetMaxHpRatio
+    : scaleStats(dot.scaling, { HP: src.HP ?? 0, ATK: src.ATK ?? 0, DEF: src.DEF ?? 0, SPD: src.SPD ?? 0 }) + (dot.flat ?? 0);
+  if (dot.atkCapRatio !== undefined) base = Math.min(base, (src.ATK ?? 0) * dot.atkCapRatio);
+  if (dot.breakAmount) base += dot.breakAmount * (1 + (src.BE ?? 0));
+  return ctx.hit(status.source, target, { kind: 'dot', element: dot.element, baseOverride: base * status.stacks * fraction, name }).reduce((sum, r) => sum + r.damage, 0);
+}
+
+/**
  * Immediately realize every DoT on `target` at `fraction` of a normal tick (detonation; the DoT
- * statuses stay). Each DoT is dealt through the normal DoT pipeline using its original applier,
- * so DoT boosts / vulnerabilities / DEF / RES apply. Returns total damage dealt.
+ * statuses stay). Returns total damage dealt.
  */
 export function detonateDots(ctx: Ctx, target: number, fraction = 1): number {
   let total = 0;
-  for (const s of [...ctx.unit(target).statuses]) {
+  for (const status of [...ctx.unit(target).statuses]) {
     if (!ctx.alive(target)) break;
-    const dot = s.dot;
-    if (!dot || s.source < 0) continue;
-    const src = ctx.stats(s.source);
-    const targetUnit = ctx.unit(target);
-    if (dot.isBreakDot) {
-      // Break DoTs (weakness-break Bleed/Burn/Shock/Wind Shear): level-based, capped, scaled by BE, no DMG boost.
-      let bb = dot.targetMaxHpRatio !== undefined ? targetUnit.maxHp * dot.targetMaxHpRatio : dot.breakAmount ?? 0;
-      if (dot.breakCap !== undefined) bb = Math.min(bb, dot.breakCap);
-      bb *= 1 + (src.BE ?? 0);
-      const rs = ctx.hit(s.source, target, { kind: 'dot', element: dot.element, baseOverride: bb * s.stacks * fraction, boost: 'none', name: (dot.name ?? s.name) + '·引爆' });
-      for (const r of rs) total += r.damage;
-      continue;
-    }
-    let base = dot.targetMaxHpRatio !== undefined
-      ? targetUnit.maxHp * dot.targetMaxHpRatio
-      : scaleStats(dot.scaling, { HP: src.HP ?? 0, ATK: src.ATK ?? 0, DEF: src.DEF ?? 0, SPD: src.SPD ?? 0 }) + (dot.flat ?? 0);
-    if (dot.atkCapRatio !== undefined) base = Math.min(base, (src.ATK ?? 0) * dot.atkCapRatio);
-    if (dot.breakAmount) base += dot.breakAmount * (1 + (src.BE ?? 0));
-    const results = ctx.hit(s.source, target, { kind: 'dot', element: dot.element, baseOverride: base * s.stacks * fraction, name: (dot.name ?? s.name) + '·引爆' });
-    for (const r of results) total += r.damage;
+    total += detonateDotStatus(ctx, target, status, fraction);
   }
   return total;
 }

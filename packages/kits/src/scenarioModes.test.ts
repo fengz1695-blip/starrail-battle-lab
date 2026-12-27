@@ -165,7 +165,7 @@ describe('Pure Fiction: 戰意值 / 爆裂 / 戰意洶湧', () => {
   it('matches every rule of the season and takes the numbers from the theme rows', () => {
     const byName = Object.fromEntries(effects().map((effect) => [effect.name, fictionRuleOf(effect, scenarioContextOf(scenario()))]));
     expect(byName).toEqual({ '终结技/普攻攻击': 'mechanic', 战熄潮平: 'burst', 战意汹涌: 'fever', 显化: 'manifestation', 灵知: 'lore', 神智: 'unsupported' });
-    expect(getScenarioEffectSupport(effects().find((effect) => effect.name === '神智')!, scenarioContextOf(scenario())).status).toBe('none');
+    expect(getScenarioEffectSupport(effects().find((effect) => effect.name === '神智')!, scenarioContextOf(scenario())).status).toBe('full');
     expect(getScenarioEffectSupport(effects().find((effect) => effect.name === '灵知')!, scenarioContextOf(scenario())).status).toBe('partial');
     for (const name of ['终结技/普攻攻击', '战熄潮平', '战意汹涌', '显化']) {
       expect(getScenarioEffectSupport(effects().find((effect) => effect.name === name)!, scenarioContextOf(scenario())).status).toBe('full');
@@ -327,12 +327,13 @@ describe('Apocalyptic Shadow: 堅防守備', () => {
     expect(rules.advanceInferred).toBe(false);
     expect(rules.cleanse).toBeUndefined();
     expect(rules.vuln.map((vuln) => vuln.label)).toEqual(['追加攻擊']);
-    expect(rules.unmodelled).toEqual(['激活終結技', '「敌方全体受到的追加攻击伤害提高15%，反击伤害额外提高25%」中 1 項易傷']);
+    expect(rules.activateUlt).toBe(true);
+    expect(rules.unmodelled).toEqual(['「敌方全体受到的追加攻击伤害提高15%，反击伤害额外提高25%」中 1 項易傷']);
     expect(getScenarioEffectSupport({ name: '兵锋仙客', desc: older }, { mode: 'doom' }).status).toBe('partial');
     const heal = resolveDoomRules([{ name: '支配指挥', desc: '拥有【坚防守备】的敌方单位被弱点击破时，使我方全体解除控制状态、恢复战技点并激活终结技。\n我方全体受到的回复量提高50%。' }], { mode: 'doom' })!;
     expect(heal.skillPoint).toBe(true);
     expect(heal.healReceived).toBe(0.5);
-    expect(heal.unmodelled).toEqual(['激活終結技']);
+    expect(heal.unmodelled).toEqual([]);
   });
 });
 

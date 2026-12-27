@@ -62,6 +62,8 @@ export interface DoomRules {
   ahaTurn?: number;
   /** On-break: "立即行动" — every ally character acts at once (an extra turn each). */
   actNow?: boolean;
+  /** On-break: "激活终结技" — every ally's ultimate is ready at once (read as Energy filled to the cap). */
+  activateUlt?: boolean;
   /** "我方全體受到的回復量提高 N%": healing received by every ally. */
   healReceived?: number;
   /** "敌方…受到的 X 伤害提高 N%": raised on every enemy. */
@@ -72,7 +74,6 @@ export interface DoomRules {
 
 /** On-break rewards that have no model yet, as they appear in the season texts. */
 const UNMODELLED_CLAUSES: readonly (readonly [string, string])[] = [
-  ['激活终结技', '激活終結技'],
   ['回复生命值', '回復生命值'],
 ];
 
@@ -130,6 +131,7 @@ export function resolveDoomRules(effects: readonly ScenarioEffectEntry[], ctx?: 
       }
       if (desc.includes('恢复战技点')) rules.skillPoint = true;
       if (desc.includes('立即行动')) rules.actNow = true;
+      if (desc.includes('激活终结技')) rules.activateUlt = true;
       const aha = /额外回合（本回合固定计入(\d+)笑点）/.exec(desc);
       if (aha) rules.ahaTurn = Number(aha[1]);
       for (const [clause, label] of UNMODELLED_CLAUSES) if (desc.includes(clause)) rules.unmodelled.push(label);
@@ -168,6 +170,7 @@ export function doomRuleKinds(effect: ScenarioEffectEntry): string[] {
   if (desc.includes('恢复战技点')) out.push('sp');
   if (/额外回合（本回合固定计入\d+笑点）/.test(desc)) out.push('aha');
   if (desc.includes('立即行动')) out.push('actNow');
+  if (desc.includes('激活终结技')) out.push('activateUlt');
   if (desc.includes('受到的回复量提高')) out.push('heal');
   if (vulnOf(desc).length) out.push('vuln');
   return out;
@@ -190,6 +193,7 @@ export function doomEffectSupport(effect: ScenarioEffectEntry, ctx?: ScenarioCon
   if (rules.skillPoint) done.push('擊破時恢復 1 個戰技點（文本未給出數量）');
   if (rules.ahaTurn !== undefined) done.push(`擊破時阿哈立即獲得 1 個固定計入 ${rules.ahaTurn} 笑點的額外回合`);
   if (rules.actNow) done.push('擊破時我方全體角色立即行動（各獲得 1 個額外回合）');
+  if (rules.activateUlt) done.push('擊破時我方全體角色的終結技能量充滿（「激活終結技」依社群攻略的說明讀為能量充滿，推定）');
   if (rules.vuln.length) done.push(`敵方全體${doomVulnSummary(rules)}`);
   if (rules.healReceived !== undefined) done.push(`我方全體受到的回復量提高 ${pct(rules.healReceived)}`);
   const full = missing.length === 0;
@@ -216,6 +220,11 @@ function syncStalwart(ctx: Ctx, rules: DoomRules): void {
 
 function eachAlly(ctx: Ctx, action: (unit: number) => void): void {
   for (let i = 0; i < ctx.count(); i++) if (ctx.alive(i) && isAllyCharacter(ctx, i)) action(i);
+}
+
+/** "激活终结技": the ultimate is ready at once, read as Energy filled to the cap (never past it). */
+function activateUltimate(ctx: Ctx, ally: number): void {
+  ctx.restoreEnergy(ally, ctx.def(ally).maxEnergy, '激活終結技');
 }
 
 export function buildDoomModule(rules: DoomRules): Module {
@@ -261,6 +270,7 @@ export function buildDoomModule(rules: DoomRules): Module {
         if (rules.skillPoint) ctx.changeSp(1);
         if (rules.ahaTurn !== undefined) triggerAhaInstant(ctx, { fixedPunchlines: rules.ahaTurn, consumePunchlines: false, extraTurn: true });
         if (rules.actNow) eachAlly(ctx, (ally) => ctx.extraTurn(ally));
+        if (rules.activateUlt) eachAlly(ctx, (ally) => activateUltimate(ctx, ally));
       } else if (event.type === 'turnStart' && ctx.def(event.unit).side === 'enemy') {
         // A broken enemy recovers its toughness right before its turn begins: the guard returns with it.
         syncStalwart(ctx, rules);

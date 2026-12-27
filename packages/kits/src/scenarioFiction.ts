@@ -18,7 +18,7 @@ import { buffParam, fictionBuffs, pct, plainDesc, type FictionBuffs, type Fictio
 export const FICTION_MODULE_ID = 'scenario:fiction';
 export const BURST_STATUS_ID = 'scenario:burst';
 export const DESPAIR_STATUS_ID = 'scenario:despair';
-const ECHO_STATUS_ID = 'scenario:echo';
+export const ECHO_STATUS_ID = 'scenario:echo';
 /** Kit id of the 阿哈 action-bar marker (`ahaCountdownDef`). */
 const AHA_KIT_ID = 'aha-instant';
 
@@ -149,6 +149,11 @@ interface FictionState {
   echo: number;
   /** 取象為文: debuff applications counted per enemy, for the per-enemy limit. */
   debuffHits: Record<number, number>;
+  /** 【回音】 layers that trigger a consumption during 戰意洶湧; 0 in themes without 回音. */
+  echoThreshold: number;
+  /** 【沮喪】 layers per debuff and the cap; a season's extra effect may raise both (触技). */
+  despairStacks: number;
+  despairMax: number;
   /** Copies of the rules' gauge numbers, for readouts that have no access to the rules object. */
   gaugeMax: number;
   reflowCap: number;
@@ -515,12 +520,15 @@ function enterFever(ctx: Ctx, rules: FictionRules, state: FictionState): void {
     // Each layer would deal fixed damage to a random enemy; the value is not in any crawled table.
     ctx.note(`【回音】消耗 ${state.echo} 層（每層的固定數值傷害未建模，未計入）`);
     state.echo = 0;
+    ctx.signal(0, 'fiction:echoConsumed');
   }
   if (fever?.aha && teamHasElation(ctx)) {
     triggerAhaInstant(ctx, { fixedPunchlines: fever.aha.turn, consumePunchlines: false, extraTurn: true });
     ctx.note(`【戰意洶湧】阿哈立即獲得 1 個固定計入 ${fever.aha.turn} 笑點的額外回合`);
   }
   for (let i = 0; i < ctx.count(); i++) if (ctx.def(i).side === 'enemy') ctx.touch(i);
+  // The season's extra effects (scenarioFictionExtras) hang on these signals.
+  ctx.signal(0, 'fiction:feverEnter');
 }
 
 function exitFever(ctx: Ctx, rules: FictionRules, state: FictionState): void {
@@ -529,6 +537,7 @@ function exitFever(ctx: Ctx, rules: FictionRules, state: FictionState): void {
   state.reflow = 0;
   for (let i = 0; i < ctx.count(); i++) if (ctx.def(i).side === 'enemy' || ctx.def(i).kit.id === AHA_KIT_ID) ctx.touch(i);
   ctx.note(`【戰意洶湧】結束，返回「戰熄潮平」（戰潮復歸返還 ${state.gauge.toFixed(0)} 點戰意值）`);
+  ctx.signal(0, 'fiction:feverExit');
   if (state.gauge >= rules.gaugeMax) enterFever(ctx, rules, state);
 }
 
@@ -547,14 +556,18 @@ function addGauge(ctx: Ctx, rules: FictionRules, state: FictionState, amount: nu
 }
 
 /** 【回音】: a layer for the team; the fever phase consumes them once the threshold is reached. */
-function addEcho(ctx: Ctx, rules: FictionRules, state: FictionState, amount: number): void {
-  if (rules.calm?.kind !== 'echo') return;
+export function fictionGainEcho(ctx: Ctx, amount: number): void {
+  // Only the theme module knows the theme; without it (the 2.x stages) there is no 回音 to gain.
+  if (ctx.def(0).modules?.some((module) => module.id === FICTION_MODULE_ID) !== true) return;
+  const state = fictionState(ctx);
+  if (!(state.echoThreshold > 0)) return;
   state.echo += amount;
   for (const ally of ctx.teamTargetsOf(0)) ctx.apply(ally, { id: ECHO_STATUS_ID, name: '回音', kind: 'buff', maxStacks: 99, durationLabel: '戰熄潮平' }, -1);
-  if (state.fever && state.echo >= rules.calm.threshold) {
+  if (state.fever && state.echo >= state.echoThreshold) {
     ctx.note(`【回音】疊至 ${state.echo} 層，消耗全部【回音】（每層的固定數值傷害未建模，未計入）`);
     state.echo = 0;
     for (let i = 0; i < ctx.count(); i++) ctx.removeStatus(i, ECHO_STATUS_ID);
+    ctx.signal(0, 'fiction:echoConsumed');
   }
 }
 
@@ -614,7 +627,12 @@ export function buildFictionModule(rules: FictionRules): Module {
   return {
     id: FICTION_MODULE_ID,
     name: '虛構敘事・戰意值',
-    createState: (): FictionState => ({ gauge: 0, reflow: 0, fever: false, feverEndAv: 0, fevers: 0, bursts: 0, burst: {}, echo: 0, debuffHits: {}, gaugeMax: rules.gaugeMax, reflowCap: rules.reflowCap }),
+    createState: (): FictionState => ({
+      gauge: 0, reflow: 0, fever: false, feverEndAv: 0, fevers: 0, bursts: 0, burst: {}, echo: 0, debuffHits: {},
+      echoThreshold: rules.calm?.kind === 'echo' ? rules.calm.threshold : 0,
+      despairStacks: 1, despairMax: rules.fever?.despair?.max ?? 0,
+      gaugeMax: rules.gaugeMax, reflowCap: rules.reflowCap,
+    }),
     stats: (ctx, self): Stats | undefined => {
       const def = ctx.def(self);
       const state = fictionState(ctx);
@@ -681,7 +699,10 @@ export function buildFictionModule(rules: FictionRules): Module {
             state.debuffHits[event.target] = hits;
             if (hits <= rules.mechanic.perEnemy) addGauge(ctx, rules, state, rules.mechanic.gain, `施加負面效果 ${event.target}`);
           }
-          if (state.fever && despairSpec) ctx.apply(event.target, despairSpec, -1);
+          if (state.fever && despairSpec) {
+            const spec = { ...despairSpec, maxStacks: state.despairMax || despairSpec.maxStacks };
+            for (let k = 0; k < state.despairStacks; k++) ctx.apply(event.target, spec, -1);
+          }
           break;
         }
         case 'damage':
@@ -697,7 +718,7 @@ export function buildFictionModule(rules: FictionRules): Module {
           if (ctx.def(event.unit).side !== 'enemy') break;
           addGauge(ctx, rules, state, rules.killGain, `擊敗 ${ctx.def(event.unit).name}`);
           triggerBurst(ctx, rules, state, event.unit, '被消滅');
-          addEcho(ctx, rules, state, state.fever ? 2 : 1);
+          fictionGainEcho(ctx, state.fever ? 2 : 1);
           if (rules.killPunchlines !== undefined) ctx.addPunchlines(rules.killPunchlines, 0);
           delete state.debuffHits[event.unit];
           break;

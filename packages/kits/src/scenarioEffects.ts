@@ -3,6 +3,7 @@ import type { Ctx, GameEvent, Module, Stats, UnitDef } from '../../engine/src/in
 import { modState } from './helpers.ts';
 import { buildDoomModule, doomEffectSupport, resolveDoomRules } from './scenarioDoom.ts';
 import type { ScenarioContext } from './scenarioEndgame.ts';
+import { buildFictionExtrasModule, fictionExtraSupport } from './scenarioFictionExtras.ts';
 import { buildFictionModule, fictionEffectSupport, fictionGauges, resolveFictionRules } from './scenarioFiction.ts';
 import { buildMocModule, mocEffectSupport, mocGauges, mocStageSetup, resolveMocSpec } from './scenarioMoc.ts';
 import { buildPeakModule, PEAK_PLUGIN_MODULE_ID, peakPluginMechanics, peakPluginSupport, peakSelection, resolvePeakMechanics } from './scenarioPeak.ts';
@@ -46,7 +47,7 @@ const OWN_NAMES = ['清扫时间', '捧腹大笑', '领航誓言', '终结之吻
  * wording each rule was written against; anything else stays unmodeled and visible in the UI.
  */
 export function getScenarioEffectSupport(effect: ScenarioEffectEntry, ctx?: ScenarioContext): ScenarioEffectSupportInfo {
-  const byMode = mocEffectSupport(effect, ctx) ?? fictionEffectSupport(effect, ctx) ?? doomEffectSupport(effect, ctx);
+  const byMode = mocEffectSupport(effect, ctx) ?? fictionExtraSupport(effect) ?? fictionEffectSupport(effect, ctx) ?? doomEffectSupport(effect, ctx);
   if (byMode) return byMode;
   // Season plugins (異相仲裁) that run on the generic stage-mechanic module; the ones with a
   // bespoke implementation below keep their own report.
@@ -253,6 +254,9 @@ export function applyScenarioEnvironment(defs: UnitDef[], scenario?: ScenarioEnv
   } else if (ctx.mode === 'fiction') {
     const rules = resolveFictionRules(effects, ctx);
     if (rules) modules.push(buildFictionModule(rules));
+    // The season's named extra effects ride on the theme module (戰意洶湧 signals, 回音) when there is one.
+    const extras = buildFictionExtrasModule(effects);
+    if (extras) modules.push(extras);
   } else if (ctx.mode === 'doom') {
     const rules = resolveDoomRules(effects, ctx);
     if (rules) modules.push(buildDoomModule(rules));

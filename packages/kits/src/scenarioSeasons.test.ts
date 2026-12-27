@@ -406,8 +406,9 @@ describe('Pure Fiction: every theme', () => {
     fictionGauges(b.ctx)!.gauge = 100;
     b.ctx.emit({ type: 'unitDown', unit: enemy, source: 0 });
     b.ctx.apply(enemy, { id: 'test:fever', name: '發燒', kind: 'debuff' }, 0);
-    expect(b.ctx.status(enemy, DESPAIR_STATUS_ID)?.stacks).toBe(1);
-    expect(getStats(b, enemy).RES ?? 0).toBeCloseTo(-0.01, 9);
+    // 觸技 is selected with the theme's own rows: each debuff adds two layers of 【沮喪】.
+    expect(b.ctx.status(enemy, DESPAIR_STATUS_ID)?.stacks).toBe(2);
+    expect(getStats(b, enemy).RES ?? 0).toBeCloseTo(-0.02, 9);
   });
 
   it('虚境成章 (2022): kills stack 回音 and ultimates fill the gauge; 史詩集群 (2020) advances the party on entering the fever', () => {
@@ -449,7 +450,8 @@ describe('Pure Fiction: every theme', () => {
     const speed = getStats(b, aha).SPD ?? 0;
     fictionGauges(b.ctx)!.gauge = 100;
     b.ctx.emit({ type: 'unitDown', unit: enemy, source: 0 });
-    expect(getStats(b, aha).SPD).toBeCloseTo(speed + 40, 6);
+    // The theme's +40 and 狂歡's +20 both apply while 戰意洶湧 lasts.
+    expect(getStats(b, aha).SPD).toBeCloseTo(speed + 60, 6);
   });
 
   it('the 2.x stages: 恶语钝刀 raises DoT damage taken and drags DoT-suffering enemies forward when attacked', () => {
