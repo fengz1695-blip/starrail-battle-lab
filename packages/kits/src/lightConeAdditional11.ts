@@ -108,10 +108,11 @@ export function additionalLightConeModules11(lc: LightConeData, superimposition:
             const st = modState<{ pool: number }>(ctx, self, 'lc:23042');
             if (event.type === 'abilityStart' && event.unit === self && (event.kind === 'basic' || event.kind === 'skill' || event.kind === 'ult')) {
               let total = 0;
-              for (const a of ctx.alliesOf(self)) {
+              // 我方全體 (every ally target: characters and deployed memosprites) loses RATIO of its current HP; no per-unit floor.
+              for (const a of ctx.teamTargetsOf(self)) {
                 if (!ctx.alive(a)) continue;
                 const hp = ctx.unit(a).hp;
-                const amount = Math.floor(hp * RATIO);
+                const amount = hp * RATIO;
                 if (amount > 0) total += ctx.consumeHp(a, amount, self);
               }
               if (total > 0) {
@@ -200,7 +201,8 @@ export function additionalLightConeModules11(lc: LightConeData, superimposition:
           if (d.side === 'enemy') {
             if (hasBlank && ctx.alive(i)) put(i, BLANK_EFF, `${lc.name}·空白`, 'debuff', { VULN: VULN * mult });
             else ctx.removeStatus(i, BLANK_EFF);
-          } else if (!d.summon && !d.memosprite) {
+          } else if (!d.summon || d.memosprite) {
+            // 我方全體 (characters and deployed memosprites; countdown markers excluded).
             if (hasLine && ctx.alive(i)) put(i, LINE_EFF, `${lc.name}·詩行`, 'buff', { CD: CD * mult });
             else ctx.removeStatus(i, LINE_EFF);
           }

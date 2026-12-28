@@ -142,23 +142,25 @@ describe('5-star Remembrance & assist-skill light cones (batch 12)', () => {
     expect(b.st.units[0].av).toBeCloseTo(100 - (0.12 * cycleAv) / spd, 6);
   });
 
-  it('23042 願虹光永駐天空: SPD +18% (S1); wearer Basic / Skill / Ultimate consumes 1% of every ally\'s current HP; the memosprite\'s next attack adds 250% of that total (memo stats) to each target; memosprite skill → enemies +18% DMG taken 2 turns', () => {
+  it('23042 願虹光永駐天空: SPD +18% (S1); wearer Basic / Skill / Ultimate consumes 1% of every ally target\'s current HP (memosprite included, no floor); the memosprite\'s next attack adds 250% of that total (memo stats) to each target; memosprite skill → enemies +18% DMG taken 2 turns', () => {
     const { b, memo } = memBattle('23042');
     const f = foe(b);
     expect(b.ctx.stats(0).SPD).toBeCloseTo(100 * 1.18, 6);
     const hp0 = b.st.units[0].hp;
     const hp1 = b.st.units[1].hp;
+    const hpM = b.st.units[memo].hp;
     const mark = b.st.log.length;
     b.ctx.emit({ type: 'abilityStart', unit: 0, ability: 'basic', kind: 'basic', via: 'turn' });
     expect(hp0 - b.st.units[0].hp).toBeCloseTo(50, 6); // 1% of 5000
     expect(hp1 - b.st.units[1].hp).toBeCloseTo(50, 6);
+    expect(hpM - b.st.units[memo].hp).toBeCloseTo(50, 6); // the deployed memosprite is an ally target too
     // A second Basic consumes another 1% (of the reduced HP) and adds to the pool.
     b.ctx.emit({ type: 'abilityStart', unit: 0, ability: 'basic', kind: 'basic', via: 'turn' });
     b.ctx.emit({ type: 'afterAttack', unit: memo, kind: 'fua', targets: [f] });
     const extra = hitsSince(b, mark, '願虹光永駐天空·附加傷害');
     expect(extra).toHaveLength(1);
-    // Pool: 50 + 50 + floor(4950 × 1%) + floor(4950 × 1%) = 100 + 49 + 49 = 198 → × 2.5 = 495.
-    expect(extra[0].data.base).toBeCloseTo(198 * 2.5, 5);
+    // Pool: 50 × 3 + 49.5 × 3 = 298.5 (exact fractions, not floored) → × 2.5 = 746.25.
+    expect(extra[0].data.base).toBeCloseTo(298.5 * 2.5, 5);
     // Pool is cleared after the memosprite's attack.
     b.ctx.emit({ type: 'afterAttack', unit: memo, kind: 'fua', targets: [f] });
     expect(hitsSince(b, mark, '願虹光永駐天空·附加傷害')).toHaveLength(1);
@@ -211,12 +213,15 @@ describe('5-star Remembrance & assist-skill light cones (batch 12)', () => {
     expect(b.ctx.status(f, 'lc:23052:blankEff')?.stats?.VULN).toBeCloseTo(0.16, 9);
     expect(b.ctx.status(0, 'lc:23052:lineEff')?.stats?.CD).toBeCloseTo(0.256, 9);
     expect(b.ctx.status(1, 'lc:23052:lineEff')?.stats?.CD).toBeCloseTo(0.256, 9);
+    expect(b.ctx.status(memo, 'lc:23052:lineEff')?.stats?.CD).toBeCloseTo(0.256, 9); // 我方全體 includes the memosprite
     expect(b.ctx.stats(1).CD).toBeCloseTo(0.5 + 0.256, 9);
+    expect(b.ctx.stats(memo).CD).toBeCloseTo(0.5 + 0.256, 9);
     // Disappearance ends the effects.
     b.ctx.emit({ type: 'memospriteDisappear', unit: memo, master: 0 });
     expect(b.ctx.status(f, 'lc:23052:blankEff')).toBeUndefined();
     expect(b.ctx.status(0, 'lc:23052:lineEff')).toBeUndefined();
     expect(b.ctx.status(1, 'lc:23052:lineEff')).toBeUndefined();
+    expect(b.ctx.status(memo, 'lc:23052:lineEff')).toBeUndefined();
     expect(b.ctx.stats(1).CD).toBeCloseTo(0.5, 9);
   });
 
