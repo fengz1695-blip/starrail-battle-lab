@@ -1,5 +1,5 @@
 import type { Ability, ActionCommand, Control, Ctx, Element, Kit, Stats, StatusSpec } from '../../engine/src/index.ts';
-import { getEnemySkillSet, type EnemyData, type EnemySkillRecordData } from '../../data/src/index.ts';
+import { getEnemySkillSet, type EnemyData, type EnemySkillRecordData, type EnemySkillSetData } from '../../data/src/index.ts';
 import { adjacentFoes, atkHit, enemyDamageElement, pickAlly, tryDebuff } from './helpers.ts';
 import type { EnemyBuildOptions } from './enemies.ts';
 import { BOSS_SCRIPTS } from './bossScripts/index.ts';
@@ -313,6 +313,104 @@ export function scriptedEnemyKit(enemy: EnemyData, _type: 'normal' | 'elite' | '
       if (cfg.dmgBoost) mods.dmgBoost += cfg.dmgBoost;
     },
   };
+}
+
+
+/** A read-only comparison between crawled AI metadata and the hand-authored executable script. */
+export interface BossAiCycleAudit {
+  phase: number;
+  sourceSkills: string[];
+  scriptedSkills: string[];
+  matchesScript: boolean;
+  missingFromScript: string[];
+  missingFromCycle: string[];
+  loop: boolean;
+}
+
+export interface BossAiAudit {
+  id: string;
+  name: string;
+  rotationSource: BossScript['rotationSource'];
+  aiProfileStatus: EnemySkillSetData['aiProfileStatus'] | 'unavailable';
+  aiSkillLinkStatus: EnemySkillSetData['aiSkillLinkStatus'] | 'unavailable';
+  decisionCount: number;
+  decisionSkillNames: string[];
+  unmatchedDecisionSkillNames: string[];
+  cycles: BossAiCycleAudit[];
+  warnings: string[];
+}
+
+/**
+ * Audits AI metadata without changing battle decisions.
+ *
+ * Decision weights are intentionally not interpreted as probabilities, and decision axes are not
+ * executed here: the crawl preserves their source semantics but does not yet provide a verified
+ * mapping from every axis to an engine predicate.
+ */
+export function auditBossScriptAI(script: BossScript, skillSet: EnemySkillSetData | undefined): BossAiAudit {
+  const warnings: string[] = [];
+  if (!skillSet) {
+    warnings.push('敵人 AI 技能資料尚未載入');
+    return {
+      id: script.ids[0] ?? '',
+      name: script.name,
+      rotationSource: script.rotationSource,
+      aiProfileStatus: 'unavailable',
+      aiSkillLinkStatus: 'unavailable',
+      decisionCount: 0,
+      decisionSkillNames: [],
+      unmatchedDecisionSkillNames: [],
+      cycles: [],
+      warnings,
+    };
+  }
+
+  const rawSkillNames = new Set(skillSet.skills.flatMap((skill) => [skill.name, skill.triggerKey]).filter(Boolean));
+  const decisionSkillNames = [...new Set(skillSet.aiDecisions.flatMap((decision) => decision.skillNames).filter(Boolean))];
+  const unmatchedDecisionSkillNames = decisionSkillNames.filter((name) => !rawSkillNames.has(name));
+  const cycles: BossAiCycleAudit[] = (skillSet.aiSkillCycles ?? []).map((cycle) => {
+    const scriptedSkills = [...(script.rotation[cycle.phase] ?? [])];
+    const sourceSkills = [...cycle.skills];
+    return {
+      phase: cycle.phase,
+      sourceSkills,
+      scriptedSkills,
+      matchesScript: sourceSkills.length === scriptedSkills.length && sourceSkills.every((skill, index) => skill === scriptedSkills[index]),
+      missingFromScript: sourceSkills.filter((skill) => !scriptedSkills.includes(skill)),
+      missingFromCycle: scriptedSkills.filter((skill) => !sourceSkills.includes(skill)),
+      loop: cycle.loop,
+    };
+  });
+
+  if (skillSet.aiProfileStatus === 'mismatch' || skillSet.aiProfileStatus === 'missing') warnings.push(`AI Profile 狀態為 ${skillSet.aiProfileStatus}`);
+  if (skillSet.aiSkillLinkStatus !== 'complete') warnings.push(`AI 技能連結狀態為 ${skillSet.aiSkillLinkStatus ?? '未標記'}`);
+  if (decisionSkillNames.length === 0) warnings.push('沒有可稽核的 AI 決策技能名稱');
+  if (unmatchedDecisionSkillNames.length > 0) warnings.push(`有 ${unmatchedDecisionSkillNames.length} 個決策技能名稱無法對應技能記錄`);
+  if (script.rotationSource === 'aiCycle' && cycles.length === 0) warnings.push('腳本標記為 aiCycle，但原始資料沒有可用循環');
+  for (const cycle of cycles) {
+    if (!cycle.matchesScript) warnings.push(`階段 ${cycle.phase} 的原始 AI 循環與腳本 rotation 不一致`);
+  }
+
+  return {
+    id: script.ids[0] ?? skillSet.id,
+    name: script.name,
+    rotationSource: script.rotationSource,
+    aiProfileStatus: skillSet.aiProfileStatus ?? 'missing',
+    aiSkillLinkStatus: skillSet.aiSkillLinkStatus ?? 'none',
+    decisionCount: skillSet.aiDecisions.length,
+    decisionSkillNames,
+    unmatchedDecisionSkillNames,
+    cycles,
+    warnings,
+  };
+}
+
+/** Read-only AI audit for every scripted enemy; load enemy skill data before calling for full results. */
+export function bossScriptAiAudit(): BossAiAudit[] {
+  return BOSS_SCRIPTS.flatMap((script) => script.ids.map((id) => ({
+    ...auditBossScriptAI(script, getEnemySkillSet(id)),
+    id,
+  })));
 }
 
 /** The ids of every scripted boss. */
