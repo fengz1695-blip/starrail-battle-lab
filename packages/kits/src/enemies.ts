@@ -161,6 +161,17 @@ function hoolayOwnedUnits(ctx: Ctx, self: number, kind?: 'wolf' | 'queue' | 'moo
   return units;
 }
 
+/** Resolve each wolf's own Moon Rage speed from its passive record instead of copying Hoolay's value. */
+function hoolayMoonRageSpeed(ctx: Ctx, unit: number, fallback: number): number {
+  const match = /^enemy:(\\d+):/.exec(ctx.def(unit).key);
+  if (!match) return fallback;
+  const enemy = getEnemy(match[1]);
+  if (!isHoolayWolfEnemy(enemy)) return fallback;
+  const passive = getEnemySkillSet(match[1])?.skills.find((skill) => skill.triggerKey === 'Skill02');
+  const speed = passive?.paramList[0];
+  return typeof speed === 'number' && Number.isFinite(speed) && speed >= 0 && speed <= 2 ? speed : fallback;
+}
+
 function setHoolayStacks(ctx: Ctx, target: number, id: string, name: string, stacks: number, source: number, maxStacks: number): void {
   ctx.removeStatus(target, id);
   const count = Math.max(0, Math.min(maxStacks, Math.floor(stacks)));
@@ -1040,13 +1051,14 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
           for (const target of active) {
             if (ctx.status(target, HOOLAY_MOON_RAGE)) continue;
             ctx.removeStatus(target, HOOLAY_BLOODLUST);
+            const targetRageSpeed = hoolayMoonRageSpeed(ctx, target, rageSpeed);
             ctx.apply(target, {
               id: HOOLAY_MOON_RAGE,
               name: '月狂',
               kind: 'buff',
-              stats: { SPD_P: rageSpeed },
+              stats: { SPD_P: targetRageSpeed },
             }, self);
-            ctx.note(`${ctx.def(target).name} 进入「月狂」：速度提高 ${(rageSpeed * 100).toFixed(0)}%。`);
+            ctx.note(`${ctx.def(target).name} 进入「月狂」：速度提高 ${(targetRageSpeed * 100).toFixed(0)}%。`);
           }
           if (!ctx.status(self, HOOLAY_MOON_RAGE)) return;
           if (!ownerWasActive) {
@@ -1091,8 +1103,9 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
           if (ctx.def(summoned).enemySummonOwnerKey === ownerKey && ctx.def(summoned).enemySummonKind === 'wolf') {
             const existingBloodlust = Math.max(ctx.stacks(self, HOOLAY_BLOODLUST), ...eligibleUnits().map((unit) => ctx.stacks(unit, HOOLAY_BLOODLUST)));
             if (ctx.status(self, HOOLAY_MOON_RAGE)) {
-              ctx.apply(summoned, { id: HOOLAY_MOON_RAGE, name: '月狂', kind: 'buff', stats: { SPD_P: rageSpeed } }, self);
-              ctx.note(`${ctx.def(summoned).name} 登场时继承呼雷的「月狂」。`);
+              const summonedRageSpeed = hoolayMoonRageSpeed(ctx, summoned, rageSpeed);
+              ctx.apply(summoned, { id: HOOLAY_MOON_RAGE, name: '月狂', kind: 'buff', stats: { SPD_P: summonedRageSpeed } }, self);
+              ctx.note(`${ctx.def(summoned).name} 登场时继承「月狂」：速度提高 ${(summonedRageSpeed * 100).toFixed(0)}%。`);
             } else if (existingBloodlust > 0) {
               setHoolayStacks(ctx, summoned, HOOLAY_BLOODLUST, '嗜血', existingBloodlust, self, bloodlustThreshold);
             }
@@ -1143,8 +1156,9 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
         if (event.type === 'turnStart') {
           if (ctx.def(event.unit).enemySummonOwnerKey === ownerKey && ctx.def(event.unit).enemySummonKind === 'wolf'
             && ctx.status(self, HOOLAY_MOON_RAGE) && !ctx.status(event.unit, HOOLAY_MOON_RAGE) && !ctx.unit(event.unit).broken) {
-            ctx.apply(event.unit, { id: HOOLAY_MOON_RAGE, name: '月狂', kind: 'buff', stats: { SPD_P: rageSpeed } }, self);
-            ctx.note(`${ctx.def(event.unit).name} 恢复行动后重新获得「月狂」状态。`);
+            const recoveredRageSpeed = hoolayMoonRageSpeed(ctx, event.unit, rageSpeed);
+            ctx.apply(event.unit, { id: HOOLAY_MOON_RAGE, name: '月狂', kind: 'buff', stats: { SPD_P: recoveredRageSpeed } }, self);
+            ctx.note(`${ctx.def(event.unit).name} 恢复行动后重新获得「月狂」：速度提高 ${(recoveredRageSpeed * 100).toFixed(0)}%。`);
           }
           const lingering = ctx.status(event.unit, HOOLAY_FEAR_LINGERING);
           if (ctx.def(event.unit).side === 'ally' && lingering && (lingering.remaining ?? 0) <= 1) {
