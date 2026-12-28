@@ -1,7 +1,7 @@
 import type { Ability, ActionCommand, Ctx, Element, Kit, Stats } from '../../engine/src/index.ts';
 import type { CharacterData } from '../../data/src/index.ts';
 import { eid, modState, randomFoe, skLevel, sv, type SkillKind } from './helpers.ts';
-import { isAhaAscended, sumTeammateCertifiedBanger, triggerAhaInstant } from './elation.ts';
+import { certifiedBangerOf, findAhaUnit, isAhaAscended, sumTeammateCertifiedBanger, triggerAhaInstant } from './elation.ts';
 
 /**
  * 星神★阿哈 Aeon ★ Aha (1511, Elation, Quantum) — the Aeon of Elation as a playable character.
@@ -145,11 +145,11 @@ function addWish(ctx: Ctx, self: number, n: number, reason = '願力'): void {
 }
 
 /**
- * Punchline count used by Aeon ★ Aha's own Elation DMG: the team's current 笑點 plus, at E4, 100% of the
- * other allies' Certified Banger.
+ * Certified Banger count used by Aeon ★ Aha's own non-Aha-Instant Elation DMG: his own Certified Banger plus,
+ * at E4, 100% of the other allies' Certified Banger.
  */
 function ahaPunchlines(ctx: Ctx, self: number): number {
-  const base = Math.max(0, ctx.st.punchlines);
+  const base = certifiedBangerOf(ctx, self);
   return eid(ctx, self) >= 4 ? base + sumTeammateCertifiedBanger(ctx, self) : base;
 }
 
@@ -162,7 +162,8 @@ function elationAttack(ctx: Ctx, self: number, targets: number[], scaling: numbe
 /** A single Elation hit that is not an attack (no `afterAttack`). */
 function elationHit(ctx: Ctx, src: number, target: number, scaling: number, name: string, element?: Element): void {
   const els = element ?? (ctx.def(src).element as Element);
-  ctx.hit(src, target, { element: els, kind: 'elation', elationScaling: scaling, punchlines: eid(ctx, src) >= 4 || ctx.def(src).kit.id === AHA_KIT_ID ? ahaPunchlines(ctx, src) : Math.max(0, ctx.st.punchlines), name });
+  const p = ctx.def(src).kit.id === AHA_KIT_ID ? ahaPunchlines(ctx, src) : certifiedBangerOf(ctx, src);
+  ctx.hit(src, target, { element: els, kind: 'elation', elationScaling: scaling, punchlines: p, name });
 }
 
 /** Highest-ATK living ally other than 阿哈 (auto target of the Skill's 【令使】). */
@@ -178,7 +179,20 @@ function applyE1Aura(ctx: Ctx, self: number, target: number): void {
   ctx.apply(target, { id: E1_AURA, name: '誰在太初噤聲時笑場', kind: 'buff', stats: { MERRYMAKE: E1_MERRYMAKE }, manualTurns: true, durationLabel: '星神★阿哈在場' }, self);
 }
 
-/** 阿哈正傳: raise the 【歡愉負債】 of `target` (E6 floor: 20% of its Max HP). */
+/** Clamp an enemy's current HP to its Max HP suppressed by 【歡愉負債】 (`maxHp - debt`). */
+function enforceDebtCap(ctx: Ctx, self: number, target: number): void {
+  if (!ctx.alive(target) || !ctx.isEnemy(target)) return;
+  const debt = stateOf(ctx, self).debt[String(target)] ?? 0;
+  if (debt <= 0) return;
+  const u = ctx.unit(target);
+  const ceiling = Math.max(1, u.maxHp - debt);
+  if (u.hp > ceiling) {
+    u.hp = ceiling;
+    ctx.touch(target);
+  }
+}
+
+/** 阿哈正傳: raise the 【歡愉負債】 of `target` (E6 floor: 20% of its Max HP) and suppress its HP ceiling. */
 function raiseDebt(ctx: Ctx, self: number, target: number, amount: number): void {
   if (!ctx.alive(target) || !ctx.isEnemy(target)) return;
   const st = stateOf(ctx, self);
@@ -187,6 +201,7 @@ function raiseDebt(ctx: Ctx, self: number, target: number, amount: number): void
   const cap = Math.max(maxHp * DEBT_PARAMS[2], floor);
   const key = String(target);
   st.debt[key] = Math.min(cap, Math.max(floor, (st.debt[key] ?? 0) + amount));
+  enforceDebtCap(ctx, self, target);
 }
 
 /** Ensure every enemy currently holds the 歡愉負債 the rules require (E6 floor / existing). */
@@ -197,7 +212,7 @@ function syncDebts(ctx: Ctx, self: number): void {
     const key = String(t);
     if (eid(ctx, self) >= 6) raiseDebt(ctx, self, t, 0);
     else if (st.debt[key] === undefined) st.debt[key] = 0;
-    void key;
+    else enforceDebtCap(ctx, self, t);
   }
 }
 
@@ -273,7 +288,8 @@ export function ahaKit(char: CharacterData): Kit {
     use: (ctx, self) => {
       const l = ahaLv(ctx, self, char, 'ult');
       const st = stateOf(ctx, self);
-      ctx.advance(self, sv(char, 'ult', l, 4));
+      const ahaUnit = findAhaUnit(ctx);
+      if (ahaUnit >= 0) ctx.advance(ahaUnit, sv(char, 'ult', l, 4));
       // 【歡愉萬相】: 3 turns (decremented at his own turn starts); elevates the Elation path (aha:faces).
       st.facesTurns = Math.round(sv(char, 'ult', l, 5));
       ctx.apply(self, { id: FACES, name: '歡愉萬相', kind: 'buff', manualTurns: true, durationLabel: `${st.facesTurns} 回合（星神★阿哈回合開始遞減）` }, self);
@@ -290,11 +306,11 @@ export function ahaKit(char: CharacterData): Kit {
       }
       // A2 戲中人的異想國: the heal / shield 願力 trigger resets after the Ultimate.
       st.a2Used = false;
-      // E6 因為神說：你就是歡愉: the first Ultimate advances 100% and grants 100 笑點.
+      // E6 因為神說：你就是歡愉: the first Ultimate advances 阿哈 (aha-instant) 100% and grants 100 笑點.
       if (eid(ctx, self) >= 6 && !st.e6UltUsed) {
         st.e6UltUsed = true;
-        ctx.advance(self, 1);
         ctx.addPunchlines(E6_FIRST_ULT_PUNCHLINES, self);
+        if (ahaUnit >= 0) ctx.advance(ahaUnit, 1);
       }
       ctx.touch(self);
     },
@@ -432,11 +448,14 @@ export function ahaKit(char: CharacterData): Kit {
           }
           break;
         }
-        case 'turnEnd':
-          if (event.unit === self) st.cdReady = true;
+        case 'ahaInstantEnd':
+          // 天賦: 阿哈回合結束後可再次觸發 40 笑點獎勵.
+          st.cdReady = true;
           break;
         case 'heal':
         case 'shieldApplied': {
+          // 阿哈正傳: an enemy healed above its debt-suppressed HP ceiling is clamped back down.
+          if (event.type === 'heal' && ctx.isEnemy(event.target) && ctx.alive(self)) enforceDebtCap(ctx, self, event.target);
           // A2 戲中人的異想國: the first ally heal / shield received after each Ultimate grants 1 願力.
           if (event.type === 'heal' && event.amount <= 0) break;
           if (event.type === 'shieldApplied' && event.amount <= 0) break;
@@ -453,6 +472,10 @@ export function ahaKit(char: CharacterData): Kit {
           raiseDebt(ctx, self, event.target, event.damage * DEBT_PARAMS[0]);
           break;
         }
+        case 'phaseChange':
+          // 阿哈正傳: 敵方目標階段轉換時保留【歡愉負債】，壓制新階段生命上限.
+          if (ctx.isEnemy(event.unit) && ctx.alive(self)) raiseDebt(ctx, self, event.unit, 0);
+          break;
         case 'waveStart':
         case 'enemyEnter':
           syncDebts(ctx, self);
