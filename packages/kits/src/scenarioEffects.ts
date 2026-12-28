@@ -1,6 +1,6 @@
 import type { HitMods, HitSpec } from '../../engine/src/index.ts';
 import type { Ctx, GameEvent, Module, Stats, UnitDef } from '../../engine/src/index.ts';
-import { modState } from './helpers.ts';
+import { hasEnergyGauge, modState } from './helpers.ts';
 import { buildDoomModule, doomEffectSupport, resolveDoomRules } from './scenarioDoom.ts';
 import type { ScenarioContext } from './scenarioEndgame.ts';
 import { buildFictionExtrasModule, fictionExtraSupport } from './scenarioFictionExtras.ts';
@@ -30,7 +30,6 @@ export interface ScenarioEnvironmentConfig extends Partial<Omit<ScenarioContext,
 
 interface EnvironmentState {
   energyRestored?: boolean;
-  ahaPunchlinesGranted?: boolean;
   usedUltimateUnits?: number[];
   /** 步骑协同: an ultimate has landed, so the next Skill ignores DEF. */
   skillPierceArmed?: boolean;
@@ -130,7 +129,7 @@ function buildScenarioEnvironmentModule(effects: readonly ScenarioEffectEntry[])
   return {
     id: 'scenario:environment',
     name: '终局环境效果',
-    createState: (): EnvironmentState => ({ energyRestored: false, ahaPunchlinesGranted: false, usedUltimateUnits: [] }),
+    createState: (): EnvironmentState => ({ energyRestored: false, usedUltimateUnits: [] }),
     stats: (ctx, self): Stats | undefined => {
       const def = ctx.def(self);
       if (def.side !== 'ally' || def.countdown) return undefined;
@@ -158,8 +157,8 @@ function buildScenarioEnvironmentModule(effects: readonly ScenarioEffectEntry[])
       if (self !== 0) return;
       const state = modState<EnvironmentState>(ctx, self, 'scenario:environment');
 
-      if (event.type === 'ahaInstantStart' && laughingOutLoud && !state.ahaPunchlinesGranted) {
-        state.ahaPunchlinesGranted = true;
+      if (event.type === 'ahaInstantStart' && laughingOutLoud) {
+        // 「阿哈時刻開始時，我方額外獲得 10 個笑點」— every Aha Instant, no per-battle limit.
         ctx.addPunchlines(10, self);
       }
 
@@ -180,8 +179,8 @@ function buildScenarioEnvironmentModule(effects: readonly ScenarioEffectEntry[])
       ) {
         state.energyRestored = true;
         for (const ally of ctx.teamTargetsOf(self)) {
-          const maxEnergy = ctx.def(ally).maxEnergy;
-          if (maxEnergy > 0) ctx.restoreEnergy(ally, maxEnergy * 0.25, '終結之吻：首次回合開始');
+          const def = ctx.def(ally);
+          if (hasEnergyGauge(def)) ctx.restoreEnergy(ally, def.maxEnergy * 0.25, '終結之吻：首次回合開始');
         }
       }
 

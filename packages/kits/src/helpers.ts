@@ -1,8 +1,17 @@
-import type { Ctx, DamageKind, Element, HitSpec, StatusInstance, StatusSpec } from '../../engine/src/index.ts';
+import type { Ctx, DamageKind, Element, HitSpec, StatusInstance, StatusSpec, UnitDef } from '../../engine/src/index.ts';
 import { skillParam, skillLevel, type CharacterData } from '../../data/src/index.ts';
 import { scaleStats } from '../../engine/src/stats.ts';
 
 export type SkillKind = 'basic' | 'skill' | 'ult' | 'talent';
+
+/**
+ * True when the unit's Ultimate is powered by Energy: it has an Energy cap and the kit does not
+ * declare a non-Energy meter (`meterLabel`: 新蕊, 隱藏分, 追憶, 願力, 火種, 飛黃, 殘夢 …). Percentage
+ * Energy effects ("恢復 X% 能量", "能量降低 X%") apply only to these units.
+ */
+export function hasEnergyGauge(def: UnitDef): boolean {
+  return def.maxEnergy > 0 && def.kit.meterLabel === undefined;
+}
 
 /** Configured level of one of a character's skills (clamped to 1..15 / 1..10). */
 export function skLevel(ctx: Ctx, self: number, char: CharacterData, kind: SkillKind): number {

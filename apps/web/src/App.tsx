@@ -176,11 +176,11 @@ const STANDARD_BUILD: Record<string, { set4: string; set2: string; mains: Partia
   '1314': { set4: '108', set2: '301', mains: { body: 'CR', feet: 'SPD', sphere: 'Quantum_DMG', rope: 'ATK_P' } },
   // Later additions: common community builds (signature cone only where it is unambiguous).
   '1402': { set4: '123', set2: '323', mains: { body: 'CD', feet: 'SPD', sphere: 'Lightning_DMG', rope: 'ERR' }, lightCone: '23036' },
-  '1407': { set4: '124', set2: '319', mains: { body: 'CD', feet: 'SPD', sphere: 'HP_P', rope: 'HP_P' }, lightCone: '23042' },
-  '1409': { set4: '125', set2: '320', mains: { body: 'HP_P', feet: 'SPD', sphere: 'HP_P', rope: 'HP_P' }, lightCone: '23052' },
+  '1407': { set4: '124', set2: '319', mains: { body: 'CD', feet: 'HP_P', sphere: 'HP_P', rope: 'HP_P' }, lightCone: '23040' },
+  '1409': { set4: '125', set2: '320', mains: { body: 'HP_P', feet: 'SPD', sphere: 'HP_P', rope: 'HP_P' }, lightCone: '23042' },
   '1413': { set4: '127', set2: '323', mains: { body: 'CD', feet: 'HP_P', sphere: 'Ice_DMG', rope: 'HP_P' }, lightCone: '23049' },
-  '1415': { set4: '130', set2: '323', mains: { body: 'HP_P', feet: 'SPD', sphere: 'HP_P', rope: 'ERR' }, lightCone: '23063' },
-  '1512': { set4: '121', set2: '323', mains: { body: 'HP_P', feet: 'SPD', sphere: 'HP_P', rope: 'ERR' }, lightCone: '23052' },
+  '1415': { set4: '130', set2: '323', mains: { body: 'HP_P', feet: 'SPD', sphere: 'HP_P', rope: 'HP_P' }, lightCone: '23052' },
+  '1512': { set4: '121', set2: '323', mains: { body: 'HP_P', feet: 'SPD', sphere: 'HP_P', rope: 'ERR' }, lightCone: '23063' },
   '1511': { set4: '129', set2: '325', mains: { body: 'CD', feet: 'SPD', sphere: 'Quantum_DMG', rope: 'ATK_P' } },
   '1502': { set4: '129', set2: '325', mains: { body: 'CD', feet: 'SPD', sphere: 'Physical_DMG', rope: 'ERR' } },
   '1503': { set4: '129', set2: '325', mains: { body: 'DEF_P', feet: 'SPD', sphere: 'DEF_P', rope: 'ERR' } },
@@ -1909,7 +1909,7 @@ export function App() {
             const res = event.data.result!;
             const b = createSimulation(cfg, { ...simOptions, log: true });
             const fs = runFrames(b, planDriver(res.plan));
-            const s = summarize(b);
+            const s = summarize(b, cfg.scenario);
             setPlan(res);
             setFrames(fs);
             setFrameIdx(0);

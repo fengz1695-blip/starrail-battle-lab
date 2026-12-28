@@ -144,6 +144,28 @@ describe('endgame environment effects', () => {
     expect(getScenarioEffectSupport(effect).status).toBe('full');
   });
 
+  it('grants 捧腹大笑 10 Punchlines at every Aha Instant start (no per-battle limit)', () => {
+    const b = createSimulation(peak([
+      { name: '捧腹大笑', desc: '我方全体目标欢愉度提高50%，阿哈时刻开始时，我方额外获得10个笑点。' },
+    ]), { log: false, techniques: false, battleStart: false });
+    b.ctx.emit({ type: 'ahaInstantStart', punchlines: 0, extra: false });
+    expect(b.st.punchlines).toBe(10);
+    b.st.punchlines = 0;
+    b.ctx.emit({ type: 'ahaInstantStart', punchlines: 0, extra: false });
+    expect(b.st.punchlines).toBe(10);
+  });
+
+  it('percentage Energy effects skip non-Energy meters: Final Kiss leaves 銀狼LV.999 隱藏分 untouched', () => {
+    const b = createSimulation(peak([
+      { name: '终结之吻', desc: '我方任意目标回合开始时，我方全体目标固定恢复25%能量，全场仅触发1次。我方全体目标造成的战技和终结技伤害提高40%。' },
+    ], ['1102', '1506']), { log: false, techniques: false, battleStart: false, startEnergyRatio: 0 });
+    expect(b.defs[1].kit.meterLabel).toBe('隱藏分');
+    const before = b.st.units[1].energy;
+    b.ctx.emit({ type: 'turnStart', unit: 0, extra: false });
+    expect(b.st.units[0].energy).toBeCloseTo(b.defs[0].maxEnergy * 0.25, 9);
+    expect(b.st.units[1].energy).toBe(before);
+  });
+
   it('reports unknown effects as unmodeled rather than guessing from their descriptions', () => {
     expect(getScenarioEffectSupport({ name: '完全未知', desc: '造成伤害提高999%。' }).status).toBe('none');
     expect(getScenarioEffectSupport({ name: '清扫时间', desc: '普攻提高。' }).status).toBe('none');

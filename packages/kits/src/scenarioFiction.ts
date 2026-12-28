@@ -1,7 +1,7 @@
 import type { BattleState } from '../../engine/src/index.ts';
 import type { Ctx, DamageKind, Module, Stats } from '../../engine/src/index.ts';
 import { getEndgameBuffsForSeason, type EndgameBuff } from '../../data/src/index.ts';
-import { adjacentFoes, detonateDots, modState } from './helpers.ts';
+import { adjacentFoes, detonateDots, hasEnergyGauge, modState } from './helpers.ts';
 import { triggerAhaInstant } from './elation.ts';
 import type { ScenarioEffectEntry, ScenarioEffectSupportInfo } from './scenarioEffects.ts';
 import { buffParam, fictionBuffs, pct, plainDesc, type FictionBuffs, type FictionOptions, type ScenarioContext } from './scenarioEndgame.ts';
@@ -501,7 +501,7 @@ function enterFever(ctx: Ctx, rules: FictionRules, state: FictionState): void {
   for (let i = 0; i < ctx.count(); i++) {
     const def = ctx.def(i);
     if (def.side !== 'ally' || def.summon || def.countdown || !ctx.alive(i)) continue;
-    if (fever?.energy && def.maxEnergy > 0) {
+    if (fever?.energy && hasEnergyGauge(def)) {
       const amount = fever.energy.ratio * def.maxEnergy;
       if (fever.energy.overcap) {
         // The rule's own wording lets this restore exceed the Energy cap, so it bypasses `restoreEnergy`.

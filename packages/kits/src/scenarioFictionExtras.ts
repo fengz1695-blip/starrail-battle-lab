@@ -1,6 +1,6 @@
 import type { Ctx, DamageKind, HitMods, HitSpec, Module, StatKey, Stats } from '../../engine/src/index.ts';
 import { getCharacter } from '../../data/src/index.ts';
-import { adjacentFoes, detonateDotStatus, detonateDots, modState } from './helpers.ts';
+import { adjacentFoes, detonateDotStatus, detonateDots, hasEnergyGauge, modState } from './helpers.ts';
 import type { ScenarioEffectEntry, ScenarioEffectSupportInfo } from './scenarioEffects.ts';
 import { FICTION_MODULE_ID, fictionGainEcho, fictionState } from './scenarioFiction.ts';
 import { activateUltimate, plainDesc } from './scenarioEndgame.ts';
@@ -332,7 +332,7 @@ export function buildFictionExtrasModule(effects: readonly ScenarioEffectEntry[]
             state.ultStacks = 0;
             state.dotStacks = 0;
             touchAllies(ctx);
-            for (const piece of of('feverExit')) for (const ally of livingAllies(ctx)) ctx.restoreEnergy(ally, piece.energy * ctx.def(ally).maxEnergy, '戰意洶湧結束');
+            for (const piece of of('feverExit')) for (const ally of livingAllies(ctx)) { const def = ctx.def(ally); if (hasEnergyGauge(def)) ctx.restoreEnergy(ally, piece.energy * def.maxEnergy, '戰意洶湧結束'); }
           } else if (event.tag === 'fiction:echoConsumed') {
             for (const piece of of('echoConsume')) {
               if (piece.sp) ctx.changeSp(piece.sp);

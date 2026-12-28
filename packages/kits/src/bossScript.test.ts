@@ -201,7 +201,7 @@ describe('boss behaviour scripts', () => {
       if (res) {
         landed++;
         expect(res.remaining).toBe(2);
-        expect(res.stats?.RES).toBeCloseTo(-0.15, 9);
+        expect(res.stats?.VULN).toBeCloseTo(0.15, 9);
       }
     }
     expect(landed).toBeGreaterThan(0);
