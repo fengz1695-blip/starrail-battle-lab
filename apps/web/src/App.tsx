@@ -3,7 +3,7 @@ import { advance, autoDriver, type Battle, type Driver, type StatKey } from '../
 import {
   CHARACTERS, CAVERN_SLOTS, ENEMIES, LIGHT_CONES, MAIN_STATS_5, MODES, RELIC_SETS,
   SCENARIO_MODES, SCENARIO_MODE_LABEL, loadScenarioCatalog,
-  getCharacter, getLightCone, getEnemySkillSet, relicMainValue, relicSetCounts, computeEnemyStats, DATA_VERSION, ENEMY_SKILLS_VERSION, ENEMY_SKILLS_COVERAGE, loadEnemyDataForIds, loadEnemyWikiData, isEnemyDataLoaded,
+  getCharacter, getLightCone, getEnemySkillSet, relicMainValue, relicSetCounts, computeEnemyStats, DATA_VERSION, ENEMY_SKILLS_VERSION, ENEMY_SKILLS_COVERAGE, loadCharacterDataForIds, loadEnemyDataForIds, loadEnemyWikiData, isEnemyDataLoaded,
   type EnemyData, type RelicLoadout, type RelicPiece, type RelicSlot, type ScenarioMode, type ScenarioGroup,
 } from '../../../packages/data/src/index.ts';
 import {
@@ -620,7 +620,7 @@ function statusStatText(stat: { key: string; value: number }): string {
 interface TeamInfo { allyCount: number; samePathAllies: number; hasSummon: boolean; position: number; maxEnergy: number; isFellowship?: boolean; otherFellowshipAllies?: number }
 
 function AllyEditor({
-  draft, onChange, onRemove, onSave, saved, teamInfo, blockedIds,
+  draft, onChange, onRemove, onSave, saved, teamInfo, blockedIds, kitLoadEpoch,
 }: {
   draft: AllyDraft;
   onChange: (d: AllyDraft) => void;
@@ -629,6 +629,7 @@ function AllyEditor({
   saved: boolean;
   teamInfo: TeamInfo;
   blockedIds: Set<string>;
+  kitLoadEpoch: number;
 }) {
   const char = getCharacter(draft.characterId);
   const [tab, setTab] = useState<'basic' | 'relic' | 'stats'>('basic');
@@ -641,7 +642,7 @@ function AllyEditor({
     } catch {
       return undefined;
     }
-  }, [draft]);
+  }, [draft, kitLoadEpoch]);
   const counts = useMemo(() => relicSetCounts(toRelicLoadout(draft)), [draft]);
   const checks = useMemo(() => (stats ? relicThresholdChecks(toRelicLoadout(draft), stats, teamInfo) : []), [draft, stats, teamInfo]);
   const sources = useMemo(() => {
@@ -650,7 +651,7 @@ function AllyEditor({
     } catch {
       return undefined;
     }
-  }, [draft]);
+  }, [draft, kitLoadEpoch]);
   if (!char) return null;
   const cavernSets = Object.values(RELIC_SETS).filter((s) => s.type === 'cavern').map((s) => ({ id: s.id, name: s.name }));
   const planarSets = Object.values(RELIC_SETS).filter((s) => s.type === 'planar').map((s) => ({ id: s.id, name: s.name }));
@@ -1014,7 +1015,7 @@ function RosterPanel({
 }
 
 function TeamSlotCard({
-  draft, index, selected, saved, onSelect, onRemove,
+  draft, index, selected, saved, onSelect, onRemove, kitLoadEpoch,
 }: {
   draft: AllyDraft | null;
   index: number;
@@ -1022,12 +1023,13 @@ function TeamSlotCard({
   saved: boolean;
   onSelect: () => void;
   onRemove: () => void;
+  kitLoadEpoch: number;
 }) {
   const char = draft ? getCharacter(draft.characterId) : undefined;
   const stats = useMemo(() => {
     if (!draft) return undefined;
     try { return previewAllyStats(toAllyConfig(draft)); } catch { return undefined; }
-  }, [draft]);
+  }, [draft, kitLoadEpoch]);
   return (
     <div
       className={`slot-card ${selected ? 'selected' : ''} ${draft ? '' : 'empty'}`}
@@ -1596,11 +1598,18 @@ export function App() {
       setError(cause instanceof Error ? `載入敵人戰鬥資料失敗：${cause.message}` : String(cause));
     });
   }, [enemySkillIdsKey]);
-  const teamCharacterIdsKey = useMemo(() => [...new Set(team.map((member) => member.characterId))].sort().join(','), [team]);
+  const teamCharacterIdsKey = useMemo(
+    () => [...new Set([...team.map((member) => member.characterId), ...Object.keys(savedBuilds)])].sort().join(','),
+    [team, savedBuilds],
+  );
   useEffect(() => {
     if (!teamCharacterIdsKey) return;
     let active = true;
-    void loadCharacterKits(teamCharacterIdsKey.split(',')).then(() => {
+    const ids = teamCharacterIdsKey.split(',');
+    void loadCharacterDataForIds(ids).then(() => {
+      if (active) setKitLoadEpoch((value) => value + 1);
+    });
+    void loadCharacterKits(ids).then(() => {
       if (active) setKitLoadEpoch((value) => value + 1);
     }).catch((cause) => {
       if (active) setError(cause instanceof Error ? `載入角色戰鬥腳本失敗：${cause.message}` : String(cause));
@@ -2015,6 +2024,7 @@ export function App() {
                   draft={team[slot] ?? null}
                   selected={activeSlot === slot}
                   saved={!!team[slot] && !!savedBuilds[team[slot].characterId]}
+                  kitLoadEpoch={kitLoadEpoch}
                   onSelect={() => setSelectedSlot(slot)}
                   onRemove={() => removeFromTeam(slot)}
                 />
@@ -2025,6 +2035,7 @@ export function App() {
                 key={activeSlot}
                 draft={selectedDraft}
                 saved={!!savedBuilds[selectedDraft.characterId]}
+                kitLoadEpoch={kitLoadEpoch}
                 blockedIds={new Set(
                   team
                     .filter((_, k) => k !== activeSlot)
