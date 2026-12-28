@@ -173,4 +173,127 @@ describe('boss behaviour scripts', () => {
     expect(casts.slice(0, 4)).toEqual(['唾弃深渊的黑', '啼哭落在岸上', '雨自初生便落坠', '唾弃深渊的黑']);
     expect(b.defs[enemy].kit.id).toBe('enemy-script');
   });
+
+  it('set B — 天谴先锋: sweeps from both edges, then charges into the unmodelled 沉溺', () => {
+    const b = battleWith('4013010');
+    const enemy = enemyOf(b, '4013010');
+    const left = castRecording(b, enemy, 'Skill01');
+    expect(left).toHaveLength(1);
+    expect([...left[0].targets].sort()).toEqual([0, 1, 2]);
+    expect(left[0].specs.every((spec) => spec.atk === 2.8 && spec.toughness === 10)).toBe(true);
+    const right = castRecording(b, enemy, 'Skill02');
+    expect([...right[0].targets].sort()).toEqual([1, 2, 3]);
+    expect(right[0].specs.every((spec) => spec.atk === 2.8 && spec.toughness === 10)).toBe(true);
+    expect(castRecording(b, enemy, 'Skill03')).toEqual([]);
+    expect(scriptState(b, enemy).charged).toBe('Skill04');
+    const before = b.st.log.length;
+    castRecording(b, enemy, 'Skill04');
+    expect(scriptState(b, enemy).charged).toBeUndefined();
+    expect(b.st.log.slice(before).some((entry) => entry.text.includes('未建模'))).toBe(true);
+  });
+
+  it('set B — 吞神子嗣: 暴食祭 hits for 2× and may lower DEF by 20% for 1 turn; 群兽的飨宴 is a 2.4× AoE', () => {
+    const b = battleWith('5023020');
+    const enemy = enemyOf(b, '5023020');
+    const bite = castRecording(b, enemy, 'Skill01');
+    expect(bite).toHaveLength(1);
+    expect(bite[0].specs[0]).toMatchObject({ atk: 2, toughness: 10 });
+    let landed = 0;
+    for (let ally = 0; ally < 4; ally++) {
+      const st = b.ctx.status(ally, 'enemy:glutton:def-down');
+      if (!st) continue;
+      landed++;
+      expect(st.remaining).toBe(1);
+      expect(st.stats?.DEF_P).toBeCloseTo(-0.2, 9);
+    }
+    expect(landed).toBeGreaterThan(0);
+    const feast = castRecording(b, enemy, 'Skill04');
+    expect(feast[0].targets).toHaveLength(4);
+    expect(feast[0].specs.every((spec) => spec.atk === 2.4 && spec.toughness === 5)).toBe(true);
+    const before = b.st.log.length;
+    castRecording(b, enemy, 'Skill02');
+    expect(b.st.log.slice(before).some((entry) => entry.text.includes('未建模'))).toBe(true);
+  });
+
+  it('set B — 乐变化天人: 欢乐笑语 bounces four 3× hits (Toughness 5 each), then 笑蕾 charges into 极乐螺旋 (5× AoE)', () => {
+    const b = battleWith('5023010');
+    const enemy = enemyOf(b, '5023010');
+    const joke = castRecording(b, enemy, 'Skill02');
+    expect(joke).toHaveLength(1);
+    expect(joke[0].targets).toHaveLength(4);
+    expect(joke[0].specs.every((spec) => spec.atk === 3 && spec.toughness === 5)).toBe(true);
+    expect(castRecording(b, enemy, 'Skill03')).toEqual([]);
+    expect(scriptState(b, enemy).charged).toBe('Skill04');
+    const spiral = castRecording(b, enemy, 'Skill04');
+    expect(spiral[0].targets).toHaveLength(4);
+    expect(spiral[0].specs.every((spec) => spec.atk === 5 && spec.toughness === 10)).toBe(true);
+    // 樂變化天人•始／•終 run their own numbers through the same shape.
+    const first = battleWith('5023011');
+    const firstEnemy = enemyOf(first, '5023011');
+    expect(castRecording(first, firstEnemy, 'Skill01')[0].specs[0].atk).toBe(3);
+    expect(castRecording(first, firstEnemy, 'Skill04')[0].specs[0].atk).toBe(3.8);
+    const last = battleWith('5023012');
+    const lastEnemy = enemyOf(last, '5023012');
+    expect(castRecording(last, lastEnemy, 'Skill01')[0].specs[0].atk).toBe(2.5);
+    expect(castRecording(last, lastEnemy, 'Skill02')[0].specs[0].atk).toBe(1.3);
+  });
+
+  it('set B — 合金机铠•帕姆王: 强效肥皂泡 (1.5× AoE) and the charge into 饱和式大扫除 (5× AoE, Toughness 15)', () => {
+    const b = battleWith('5014020');
+    const enemy = enemyOf(b, '5014020');
+    const foam = castRecording(b, enemy, 'Skill04');
+    expect(foam[0].targets).toHaveLength(4);
+    expect(foam[0].specs.every((spec) => spec.atk === 1.5 && spec.toughness === 10)).toBe(true);
+    expect(castRecording(b, enemy, 'Skill05')).toEqual([]);
+    expect(scriptState(b, enemy).charged).toBe('Skill06');
+    const sweep = castRecording(b, enemy, 'Skill06');
+    expect(sweep[0].specs.every((spec) => spec.atk === 5 && spec.toughness === 15)).toBe(true);
+    // The Pure Fiction variant 5014023 is wired to its own script.
+    expect(buildEnemyUnit({ enemyId: '5014023' }, 4).kit.id).toBe('enemy-script');
+  });
+
+  it('set B — 至黑之剑，盗火行者: 亡死的黑云 blasts 4×/2× and 将尽的命数 is a 3× AoE; phase 2 charges into 莫因舍弃而哭泣 (1× AoE)', () => {
+    const b = battleWith('4034010');
+    const enemy = enemyOf(b, '4034010');
+    const cloud = castRecording(b, enemy, 'Skill01');
+    expect(cloud).toHaveLength(1);
+    expect(cloud[0].specs[0]).toMatchObject({ atk: 4, toughness: 10 });
+    expect(cloud[0].specs.slice(1).map((spec) => spec.atk)).toEqual(cloud[0].targets.slice(1).map(() => 2));
+    const fate = castRecording(b, enemy, 'Skill02');
+    expect(fate[0].targets).toHaveLength(4);
+    expect(fate[0].specs.every((spec) => spec.atk === 3 && spec.toughness === 10)).toBe(true);
+    expect(castRecording(b, enemy, 'Skill04')).toEqual([]);
+    expect(scriptState(b, enemy).charged).toBe('Skill07');
+    const grief = castRecording(b, enemy, 'Skill07');
+    expect(grief[0].specs.every((spec) => spec.atk === 1 && spec.toughness === 15)).toBe(true);
+    // The Pure Fiction variant runs its own lowered numbers.
+    const f = battleWith('4034014');
+    const fe = enemyOf(f, '4034014');
+    expect(castRecording(f, fe, 'Skill05')[0].specs.every((spec) => spec.atk === 1 && spec.toughness === 15)).toBe(true);
+  });
+
+  it('set B — 丰饶灵兽•长右 / 深魇蝗灾 / 火花大会: buff, blast and skips', () => {
+    const b = battleWith('2023020');
+    const longyou = enemyOf(b, '2023020');
+    const bite = castRecording(b, longyou, 'Skill01');
+    expect(bite[0].specs[0]).toMatchObject({ atk: 4.75, toughness: 15 });
+    castRecording(b, longyou, 'Skill03');
+    expect(b.ctx.status(longyou, 'enemy:script:Skill03')?.stats?.DMG_P).toBeCloseTo(0.2, 9);
+    expect(b.ctx.status(longyou, 'enemy:script:Skill03')?.remaining).toBe(3);
+    const before = b.st.log.length;
+    castRecording(b, longyou, 'Skill04');
+    expect(b.st.log.slice(before).some((entry) => entry.text.includes('未建模'))).toBe(true);
+    // The Pure Fiction variant 202302008 shares the script.
+    expect(buildEnemyUnit({ enemyId: '202302008' }, 4).kit.id).toBe('enemy-script');
+    const c = battleWith('3024030');
+    const locust = enemyOf(c, '3024030');
+    const wing = castRecording(c, locust, 'Skill02');
+    expect(wing[0].specs[0]).toMatchObject({ atk: 2.4, toughness: 10 });
+    expect(wing[0].specs.slice(1).map((spec) => spec.atk)).toEqual(wing[0].targets.slice(1).map(() => 1.8));
+    expect(castRecording(c, locust, 'Skill05')[0].specs.every((spec) => spec.atk === 3 && spec.toughness === 10)).toBe(true);
+    const d = battleWith('5014010');
+    const tok = enemyOf(d, '5014010');
+    expect(castRecording(d, tok, 'Skill01')[0].specs[0]).toMatchObject({ atk: 3.5, toughness: 10 });
+    expect(castRecording(d, tok, 'Skill02')[0].specs.every((spec) => spec.atk === 3.5 && spec.toughness === 10)).toBe(true);
+  });
 });
