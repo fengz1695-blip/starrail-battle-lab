@@ -163,7 +163,7 @@ function hoolayOwnedUnits(ctx: Ctx, self: number, kind?: 'wolf' | 'queue' | 'moo
 
 /** Resolve each wolf's own Moon Rage speed from its passive record instead of copying Hoolay's value. */
 function hoolayMoonRageSpeed(ctx: Ctx, unit: number, fallback: number): number {
-  const match = /^enemy:(\\d+):/.exec(ctx.def(unit).key);
+  const match = /^enemy:(\d+):/.exec(ctx.def(unit).key);
   if (!match) return fallback;
   const enemy = getEnemy(match[1]);
   if (!isHoolayWolfEnemy(enemy)) return fallback;
