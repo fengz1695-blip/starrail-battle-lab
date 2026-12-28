@@ -110,6 +110,42 @@ describe('Hoolay native summon and Moon Rage mechanics', () => {
     expect(battle.st.log.some((entry) => entry.text.includes('ParamList[1]=0.3'))).toBe(true);
   });
 
+  it('delays every living unit except Hoolay when Skill04 is used', () => {
+    const battle = createSimulation({
+      team: [{ characterId: '1102', technique: false }],
+      enemies: [
+        { enemyId: '2034010', level: 85, growth: 1, hpMult: 100, atkMult: 0.05 },
+        { enemyId: '1005010', level: 85, growth: 1, hpMult: 100, atkMult: 0.05 },
+      ],
+    });
+    const hoolay = indexOf(battle, (i) => battle.defs[i].key.startsWith('enemy:2034010:'));
+    const queue = indexOf(battle, (i) => battle.defs[i].enemySummonKind === 'queue');
+    const wolf = indexOf(battle, (i) => battle.defs[i].enemySummonKind === 'wolf');
+    const otherBoss = indexOf(battle, (i) => battle.defs[i].key.startsWith('enemy:1005010:'));
+
+    expect(hoolay).toBeGreaterThanOrEqual(0);
+    expect(queue).toBeGreaterThanOrEqual(0);
+    expect(wolf).toBeGreaterThanOrEqual(0);
+    expect(otherBoss).toBeGreaterThanOrEqual(0);
+    battle.defs[queue].kit.abilities.queue!.use(battle.ctx, queue, []);
+    expect(battle.st.units[wolf].alive).toBe(true);
+
+    // Skill04 is phase-two only. Its raw description says every target except Hoolay is delayed.
+    battle.st.units[hoolay].phase = 1;
+    const before = battle.st.units.map((unit) => unit.av);
+    battle.defs[hoolay].kit.abilities.skill!.use(battle.ctx, hoolay, []);
+
+    expect(battle.st.units[hoolay].av).toBeCloseTo(before[hoolay], 9);
+    for (let unit = 0; unit < battle.defs.length; unit++) {
+      if (unit === hoolay || !battle.st.units[unit].alive) continue;
+      const expected = before[unit] + (0.3 * battle.rules.cycleAv) / battle.st.units[unit].spd;
+      expect(battle.st.units[unit].av, battle.defs[unit].key).toBeCloseTo(expected, 6);
+    }
+    expect(battle.st.units[wolf].av).toBeGreaterThan(before[wolf]);
+    expect(battle.st.units[queue].av).toBeGreaterThan(before[queue]);
+    expect(battle.st.units[otherBoss].av).toBeGreaterThan(before[otherBoss]);
+  });
+
   it('allows an ally to remove Fear Lingering by attacking Hoolay outside Moon Rage', () => {
     const battle = createSimulation(baseConfig());
     const hoolay = indexOf(battle, (i) => battle.defs[i].key.startsWith('enemy:2034010:'));
