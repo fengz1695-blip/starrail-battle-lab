@@ -3,7 +3,7 @@ import { advance, autoDriver } from '../../engine/src/index.ts';
 import { loadAllEnemyData, loadScenarioCatalog, type EnemySkillSetData } from '../../data/src/index.ts';
 import { loadAllEnemySkillData } from '../../data/src/enemySkills-loader.ts';
 import { loadAllCharacterKits } from './registry.ts';
-import { BOSS_SCRIPT_IDS, auditBossScriptAI, bossScriptFor, bossScriptReport, bossScriptStatus, buildEnemyUnit, createSimulation, verifyBossScript, type BossScript } from './index.ts';
+import { BOSS_SCRIPT_IDS, auditBossScriptAI, bossScriptAiAudit, bossScriptFor, bossScriptReport, bossScriptStatus, buildEnemyUnit, createSimulation, verifyBossScript, type BossScript } from './index.ts';
 import { getEnemySkillSet } from '../../data/src/index.ts';
 
 /**
@@ -76,8 +76,8 @@ describe('boss behaviour scripts', () => {
     const source = {
       id: 'audit-fixture',
       skills: [
-        { name: 'Attack', triggerKey: 'Skill01' },
-        { name: 'Blast', triggerKey: 'Skill02' },
+        { id: 'audit-fixture-01', name: 'Attack', triggerKey: 'Skill01' },
+        { id: 'audit-fixture-02', name: 'Blast', triggerKey: 'Skill02' },
       ],
       aiProfileStatus: 'matched',
       aiSkillLinkStatus: 'complete',
@@ -90,6 +90,7 @@ describe('boss behaviour scripts', () => {
         axes: [],
         sequenceBased: true,
       }],
+      sequenceSkillIds: ['audit-fixture-01', 'audit-fixture-02'],
       aiSkillCycles: [{ phase: 1, skills: ['Skill01', 'Skill02'], transitions: [], loop: true }],
     } as unknown as EnemySkillSetData;
     const script: BossScript = {
@@ -101,6 +102,9 @@ describe('boss behaviour scripts', () => {
     expect(audit.decisionCount).toBe(1);
     expect(audit.decisionSkillNames).toEqual(['Attack', 'Missing']);
     expect(audit.unmatchedDecisionSkillNames).toEqual(['Missing']);
+    expect(audit.sequenceSkillIds).toEqual(['audit-fixture-01', 'audit-fixture-02']);
+    expect(audit.sequenceSkills).toEqual(['Skill01', 'Skill02']);
+    expect(audit.sequenceBasedDecisionCount).toBe(1);
     expect(audit.cycles).toEqual([{
       phase: 1,
       sourceSkills: ['Skill01', 'Skill02'],
@@ -117,7 +121,7 @@ describe('boss behaviour scripts', () => {
   it('flags a source AI cycle that diverges from the scripted rotation', () => {
     const source = {
       id: 'audit-fixture',
-      skills: [{ name: 'Attack', triggerKey: 'Skill01' }, { name: 'Blast', triggerKey: 'Skill02' }],
+      skills: [{ id: 'audit-fixture-01', name: 'Attack', triggerKey: 'Skill01' }, { id: 'audit-fixture-02', name: 'Blast', triggerKey: 'Skill02' }],
       aiProfileStatus: 'matched',
       aiSkillLinkStatus: 'complete',
       aiDecisions: [],
@@ -127,6 +131,13 @@ describe('boss behaviour scripts', () => {
     const audit = auditBossScriptAI(script, source);
     expect(audit.cycles[0].matchesScript).toBe(false);
     expect(audit.warnings).toContain('階段 1 的原始 AI 循環與腳本 rotation 不一致');
+  });
+
+  it('returns an AI audit row for every scripted enemy after source data is loaded', () => {
+    const audit = bossScriptAiAudit();
+    expect(audit).toHaveLength(BOSS_SCRIPT_IDS.length);
+    expect(audit.map((row) => row.id)).toEqual(BOSS_SCRIPT_IDS);
+    expect(audit.some((row) => row.warnings.some((warning) => warning.includes('AI Profile 狀態')))).toBe(true);
   });
 
   it('a scripted enemy gets the script kit; any other enemy keeps the generic AI', () => {
