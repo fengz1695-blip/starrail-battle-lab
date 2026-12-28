@@ -174,8 +174,8 @@ describe('Evernight (1413) and the memosprite 「長夜」', () => {
     expect(b.defs[n].modules?.some((m) => m.id === 'aura:1413memo')).toBe(true);
     expect(b.defs[ica].modules?.some((m) => m.id === 'aura:1413memo')).toBe(true);
     // E4: Weakness Break Efficiency for every memosprite (+25% more for 「長夜」).
-    expect(b.ctx.stats(ica).BE ?? 0).toBeGreaterThanOrEqual(0.25);
-    expect((b.ctx.stats(n).BE ?? 0) - (b.ctx.stats(ica).BE ?? 0)).toBeCloseTo(0.25, 9);
+    expect(b.ctx.stats(ica).BREAK_EFF ?? 0).toBeCloseTo(0.25, 9);
+    expect(b.ctx.stats(n).BREAK_EFF ?? 0).toBeCloseTo(0.5, 9);
     // E6: 20% RES PEN for every ally.
     for (const i of [0, 1]) expect(b.ctx.stats(i).RES_PEN ?? 0).toBeCloseTo(0.2, 9);
     // E1: with 2 enemies left, memosprite damage is ×130%.
@@ -186,6 +186,30 @@ describe('Evernight (1413) and the memosprite 「長夜」', () => {
     expect(r.breakdown.finalDmg).toBeCloseTo(0.3, 9);
     const [r2] = b.ctx.hit(n, f, { element: 'Ice', kind: 'fua', baseOverride: 100, name: 'probe' });
     expect(r2.breakdown.finalDmg).toBeCloseTo(0.3, 9);
+  });
+
+  it('「長夜」 reads its own memosprite skill levels; 長夜月 herself gains 孤獨，浮游，漆黑 while it is on the field', () => {
+    const b = make();
+    const n = night(b);
+    const f = foes(b)[0];
+    // 「長夜」 on the field: both 長夜月 and 「長夜」 deal +50% DMG (憶靈天賦 Lv6).
+    expect(b.ctx.hit(0, f, { element: 'Ice', kind: 'basic', baseOverride: 100, name: 'probe' })[0].breakdown.dmgBoost).toBeCloseTo(0.5, 9);
+    expect(b.ctx.hit(n, f, { element: 'Ice', kind: 'fua', baseOverride: 100, name: 'probe' })[0].breakdown.dmgBoost).toBeCloseTo(0.5, 9);
+    // With 「長夜」 gone, 長夜月 loses the +DMG.
+    b.ctx.dismissMemosprite(n);
+    expect(b.ctx.hit(0, f, { element: 'Ice', kind: 'basic', baseOverride: 100, name: 'probe' })[0].breakdown.dmgBoost).toBeCloseTo(0, 9);
+    // skillLevels on the memosprite override its 憶靈技 / 憶靈天賦 levels: Lv10 → 追憶 70% + 14% per 4 motes, talent 70%.
+    const c = make();
+    const cn = night(c);
+    c.defs[cn].skillLevels = { skill: 10, talent: 10 };
+    const cf = foes(c)[0];
+    expect(c.ctx.hit(0, cf, { element: 'Ice', kind: 'basic', baseOverride: 100, name: 'probe' })[0].breakdown.dmgBoost).toBeCloseTo(0.7, 9);
+    for (let i = 0; i < c.defs.length; i++) c.st.units[i].av = i === cn ? 0 : 50;
+    const mark = c.st.log.length;
+    advance(c, { ults: () => [], action: () => ({ ability: 'recall', targets: [] }) });
+    const hit = hitsSince(c, mark, '追憶，蹁躚，如雨');
+    expect(hit).toHaveLength(1);
+    expect(hit[0].data.base).toBeCloseTo(c.st.units[cn].maxHp * 0.7, 3); // 1 mote: floor(1/4) = 0
   });
 
   it('runs a full auto battle without errors (Skill → Ultimate → 迷夢 loop)', () => {

@@ -161,14 +161,16 @@ function evernightLv(ctx: Ctx, self: number, char: CharacterData, kind: SkillKin
   return Math.min(15, base + (e >= 5 ? 2 : 0));
 }
 
-/** 憖靈技 level of 「長夜」: base 6, +1 at E5. */
-function memoSkillLv(ctx: Ctx, master: number): number {
-  return Math.min(10, MEMO_BASE_LEVEL + (eid(ctx, master) >= 5 ? 1 : 0));
+/** 憖靈技 level of 「長夜」: base 6, +1 at E5 (`skillLevels.skill` overrides the base). */
+function memoSkillLv(ctx: Ctx, master: number, night: number): number {
+  const base = ctx.def(night).skillLevels?.skill ?? MEMO_BASE_LEVEL;
+  return Math.min(10, base + (eid(ctx, master) >= 5 ? 1 : 0));
 }
 
-/** 憖靈天賦 level of 「長夜」: base 6, +1 at E3. */
-function memoTalentLv(ctx: Ctx, master: number): number {
-  return Math.min(10, MEMO_BASE_LEVEL + (eid(ctx, master) >= 3 ? 1 : 0));
+/** 憖靈天賦 level of 「長夜」: base 6, +1 at E3 (`skillLevels.talent` overrides the base). */
+function memoTalentLv(ctx: Ctx, master: number, night: number): number {
+  const base = ctx.def(night).skillLevels?.talent ?? MEMO_BASE_LEVEL;
+  return Math.min(10, base + (eid(ctx, master) >= 3 ? 1 : 0));
 }
 
 /** Motes needed for 迷夢，流失，如露 / the control immunity (Talent params[5]). */
@@ -337,7 +339,7 @@ export function evernightMemospriteAura(): Module {
     stats: (ctx, self) => {
       const e = evernightEidolon(ctx);
       if (!evernightAlive(ctx) || e < 4) return undefined;
-      return { BE: E4_BE + (ctx.def(self).kit.id === NIGHT_KIT_ID ? E4_NIGHT_BE : 0) };
+      return { BREAK_EFF: E4_BE + (ctx.def(self).kit.id === NIGHT_KIT_ID ? E4_NIGHT_BE : 0) };
     },
     modifyHit: (ctx, self, mods, target) => {
       if (!ctx.isEnemy(target) || evernightEidolon(ctx) < 1) return;
@@ -364,7 +366,7 @@ export function evernightAllyAura(): Module {
 function castDream(ctx: Ctx, master: number, night: number): void {
   if (!ctx.alive(master) || !ctx.unit(night).alive) return;
   const st = stateOf(ctx, master);
-  const row = DREAM[memoSkillLv(ctx, master) - 1];
+  const row = DREAM[memoSkillLv(ctx, master, night) - 1];
   if (st.motes < row[2]) return;
   const name = '迷夢，流失，如露';
   const foes = ctx.enemiesOf(night);
@@ -405,7 +407,7 @@ export function evernightNightDef(masterIndex: number, level: number, char: Char
       const master = ctx.def(night).master ?? -1;
       if (master < 0 || !ctx.alive(master) || !ctx.unit(night).alive) return;
       const st = stateOf(ctx, master);
-      const row = RECALL[memoSkillLv(ctx, master) - 1];
+      const row = RECALL[memoSkillLv(ctx, master, night) - 1];
       const foes = ctx.enemiesOf(night);
       const t = st.lastTarget >= 0 && foes.includes(st.lastTarget) ? st.lastTarget : foes[0];
       if (t === undefined) return;
@@ -428,7 +430,7 @@ export function evernightNightDef(masterIndex: number, level: number, char: Char
 
   const canDream = (ctx: Ctx, night: number): boolean => {
     const master = ctx.def(night).master ?? -1;
-    return master >= 0 && !ctx.unit(master).statuses.some((s) => s.control === 'frozen' || s.control === 'stun') && stateOf(ctx, master).motes >= DREAM[memoSkillLv(ctx, master) - 1][2];
+    return master >= 0 && !ctx.unit(master).statuses.some((s) => s.control === 'frozen' || s.control === 'stun') && stateOf(ctx, master).motes >= DREAM[memoSkillLv(ctx, master, night) - 1][2];
   };
 
   const kit: Kit = {
@@ -442,7 +444,7 @@ export function evernightNightDef(masterIndex: number, level: number, char: Char
     modifyHit: (ctx, self, mods, target) => {
       if (!ctx.isEnemy(target)) return;
       const master = ctx.def(self).master ?? -1;
-      if (master >= 0) mods.dmgBoost += NIGHT_TALENT[memoTalentLv(ctx, master) - 1];
+      if (master >= 0) mods.dmgBoost += NIGHT_TALENT[memoTalentLv(ctx, master, self) - 1];
     },
     abilities: { recall, dream },
     options: (ctx, self) => [{ ability: canDream(ctx, self) ? 'dream' : 'recall', targets: [] }],
@@ -569,6 +571,12 @@ export function evernightKit(char: CharacterData): Kit {
     stats: (ctx, self): Stats => ({ CR: A2_PARAMS[0], ...(eid(ctx, self) >= 2 ? { CD: E2_CD } : {}) }),
     // 16+ motes or 【至暗之謎】: immune to control.
     immune: (ctx, self, spec) => spec.kind === 'control' && controlImmune(ctx, self, char),
+    // 孤獨，浮游，漆黑: 「長夜」在場時，長夜月造成的傷害提高（與「長夜」自身的份相同）.
+    modifyHit: (ctx, self, mods, target) => {
+      if (!ctx.isEnemy(target)) return;
+      const night = nightOnField(ctx, self);
+      if (night >= 0) mods.dmgBoost += NIGHT_TALENT[memoTalentLv(ctx, self, night) - 1];
+    },
     on: (event, ctx, self) => {
       const st = stateOf(ctx, self);
       switch (event.type) {
