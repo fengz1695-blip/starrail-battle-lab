@@ -32,14 +32,26 @@ export interface ScriptDebuff {
   dot?: { element: Element; levelDotMul: number };
 }
 
+/** Resources a skill hands to the allies after it resolves (敵方「使我方獲得笑點」). */
+export interface ScriptGrant {
+  /** 笑點 for the allies. */
+  punchlines?: number;
+  /** Skill points for the allies; negative takes them away. */
+  sp?: number;
+}
+
 export type ScriptSkill =
   /** A damaging skill. `main` / `adjacent` are multiples of the caster's ATK. */
   | {
       kind: 'attack';
       key: string;
       params: readonly number[];
-      /** `single`: one target. `blast`: target and its neighbours. `aoe`: every ally. `bounce`: `hits` random single targets. `sweep`: the three allies nearest one edge of the lineup. */
-      shape: 'single' | 'blast' | 'aoe' | 'bounce' | 'sweep';
+      /**
+       * `single`: one target. `blast`: target and its neighbours. `aoe`: every ally. `bounce`: `hits` random
+       * single targets. `sweep`: the three allies nearest one edge of the lineup. `split`: every ally,
+       * `main` being the total multiplier the targets share equally (分攤).
+       */
+      shape: 'single' | 'blast' | 'aoe' | 'bounce' | 'sweep' | 'split';
       main: number;
       /** Multiple for the neighbours of a blast target. */
       adjacent?: number;
@@ -50,17 +62,20 @@ export type ScriptSkill =
       /** Toughness damage per target; the record's `spHitBase` when omitted. */
       toughness?: number;
       debuffs?: ScriptDebuff[];
+      /** Delays every target hit by this fraction of an action (行動延後). */
+      delay?: number;
+      grant?: ScriptGrant;
       /** Why a number was read the way it was, when the description leaves room for doubt. */
       inferred?: string;
     }
   /** A charge-up: the unit takes no action now and casts `next` on its following turn. */
-  | { kind: 'charge'; key: string; params: readonly number[]; next: string }
+  | { kind: 'charge'; key: string; params: readonly number[]; next: string; grant?: ScriptGrant }
   /** A self-buff with the stats the description states. */
-  | { kind: 'buff'; key: string; params: readonly number[]; name: string; stats: Stats; turns?: number; maxStacks?: number }
+  | { kind: 'buff'; key: string; params: readonly number[]; name: string; stats: Stats; turns?: number; maxStacks?: number; grant?: ScriptGrant }
   /** A skill that only puts negative statuses on the allies. */
-  | { kind: 'debuff'; key: string; params: readonly number[]; shape: 'single' | 'aoe'; effects: ScriptDebuff[] }
+  | { kind: 'debuff'; key: string; params: readonly number[]; shape: 'single' | 'aoe'; effects: ScriptDebuff[]; grant?: ScriptGrant }
   /** A skill the script does not model: the turn is spent with a visible note. */
-  | { kind: 'skip'; key: string; params: readonly number[]; reason: string };
+  | { kind: 'skip'; key: string; params: readonly number[]; reason: string; grant?: ScriptGrant };
 
 export interface BossScript {
   /** Monster ids that run this script (variants of the same boss included). */
@@ -72,6 +87,11 @@ export interface BossScript {
   rotationSource: 'aiCycle' | 'inferred';
   rotationNote: string;
   skills: Readonly<Record<string, ScriptSkill>>;
+  /**
+   * A talent of the form 「其他敵方被消滅時，自身立即行動」: the key of the skill cast out of turn when
+   * another enemy falls. One scripted unit reacts per defeat; the reaction leaves the rotation untouched.
+   */
+  onAllyDown?: string;
   /** Mechanics of the boss the script leaves out. */
   unmodelled: readonly string[];
 }
@@ -81,9 +101,14 @@ interface ScriptState {
   step: number;
   /** The skill a charge-up has queued. */
   charged: string | undefined;
+  /** The skill an out-of-turn reaction has queued. */
+  forced: string | undefined;
 }
 
 const CHARGE_STATUS = 'enemy:script:charge';
+
+/** Defeat events a scripted unit has already reacted to (one reaction per defeat). */
+const reactedDefeats = new WeakSet<object>();
 
 /** The script that runs `enemyId`, if any. */
 export function bossScriptFor(enemyId: string): BossScript | undefined {
@@ -114,6 +139,7 @@ export function verifyBossScript(script: BossScript, skillSet: ReturnType<typeof
     for (const key of keys) if (!(key in script.skills)) problems.push(`階段 ${phase}的行動序列引用了未定義的技能 ${key}`);
   }
   for (const skill of Object.values(script.skills)) if (skill.kind === 'charge' && !(skill.next in script.skills)) problems.push(`${skill.key}：蓄力後的技能 ${skill.next} 未定義`);
+  if (script.onAllyDown && !(script.onAllyDown in script.skills)) problems.push(`敵方被消滅時的反應技能 ${script.onAllyDown} 未定義`);
   return problems;
 }
 
@@ -159,17 +185,18 @@ export function scriptedEnemyKit(enemy: EnemyData, _type: 'normal' | 'elite' | '
   const stateOf = (ctx: Ctx, self: number): ScriptState => ctx.unit(self).mods[0] as ScriptState;
 
   const rotationOf = (ctx: Ctx, self: number): readonly string[] => script.rotation[ctx.unit(self).phase + 1] ?? script.rotation[1];
+  /** The skill the unit casts on its next action: a queued reaction, then a charge-up, then the rotation. */
   const nextCommand = (ctx: Ctx, self: number): ActionCommand => {
     const state = stateOf(ctx, self);
     const rotation = rotationOf(ctx, self);
-    return { ability: `s_${state.charged ?? rotation[state.step % rotation.length]}`, targets: [] };
+    return { ability: `s_${state.forced ?? state.charged ?? rotation[state.step % rotation.length]}`, targets: [] };
   };
 
   /** Living allies in lineup order, the three nearest one edge for a sweep. */
   const targetsOf = (ctx: Ctx, self: number, skill: Extract<ScriptSkill, { kind: 'attack' }>): number[] => {
     const allies = ctx.enemiesOf(self);
     if (allies.length === 0) return [];
-    if (skill.shape === 'aoe') return allies;
+    if (skill.shape === 'aoe' || skill.shape === 'split') return allies;
     if (skill.shape === 'sweep') return (skill.edge === 'right' ? [...allies].reverse() : allies).slice(0, 3);
     if (skill.shape === 'bounce') return Array.from({ length: skill.hits ?? 1 }, () => pickAlly(ctx, self)).filter((unit) => unit >= 0);
     return [pickAlly(ctx, self)].filter((unit) => unit >= 0);
@@ -185,6 +212,13 @@ export function scriptedEnemyKit(enemy: EnemyData, _type: 'normal' | 'elite' | '
     }
   };
 
+  /** Hands the allies the resources the skill grants. */
+  const putGrant = (ctx: Ctx, self: number, name: string, grant: ScriptGrant | undefined): void => {
+    if (!grant) return;
+    if (grant.punchlines) ctx.note(`【${name}】我方獲得笑點 +${ctx.addPunchlines(grant.punchlines, self)}`);
+    if (grant.sp) ctx.changeSp(grant.sp, self);
+  };
+
   const cast = (ctx: Ctx, self: number, key: string): void => {
     const skill = script.skills[key];
     const raw = rawOf(key);
@@ -195,15 +229,21 @@ export function scriptedEnemyKit(enemy: EnemyData, _type: 'normal' | 'elite' | '
       const toughness = skill.toughness ?? raw.spHitBase ?? 0;
       const primary = targetsOf(ctx, self, skill);
       if (primary.length === 0) return;
+      // A split skill's multiplier is the total over the targets that share it.
+      const main = skill.shape === 'split' ? skill.main / primary.length : skill.main;
+      let hitTargets: number[];
       if (skill.shape === 'blast') {
         const target = primary[0];
         const neighbours = adjacentFoes(ctx, self, target);
-        ctx.attack(self, [target, ...neighbours], [{ ...atkHit(damage, 'skill', skill.main, toughness, { name }) }, ...neighbours.map(() => atkHit(damage, 'skill', skill.adjacent ?? 0, toughness, { name }))], 'skill', name);
+        hitTargets = [target, ...neighbours];
+        ctx.attack(self, hitTargets, [{ ...atkHit(damage, 'skill', main, toughness, { name }) }, ...neighbours.map(() => atkHit(damage, 'skill', skill.adjacent ?? 0, toughness, { name }))], 'skill', name);
       } else {
-        const specs = primary.map(() => atkHit(damage, 'skill', skill.main, toughness, { name }));
+        hitTargets = primary;
+        const specs = primary.map(() => atkHit(damage, 'skill', main, toughness, { name }));
         ctx.attack(self, primary, specs, 'skill', name);
       }
       putDebuffs(ctx, self, primary, skill.debuffs);
+      if (skill.delay) for (const target of hitTargets) ctx.delay(target, skill.delay);
     } else if (skill.kind === 'charge') {
       ctx.apply(self, { id: CHARGE_STATUS, name: `${name}（蓄力）`, kind: 'buff', durationLabel: '下次行動' }, self);
       ctx.note(`【${name}】進入蓄力，下次行動施放「${nameOf(skill.next)}」`);
@@ -218,6 +258,7 @@ export function scriptedEnemyKit(enemy: EnemyData, _type: 'normal' | 'elite' | '
     } else {
       ctx.note(`【${name}】未建模（${skill.reason}），本回合不行動`);
     }
+    putGrant(ctx, self, name, skill.grant);
   };
 
   const abilities: Record<string, Ability> = {};
@@ -231,8 +272,11 @@ export function scriptedEnemyKit(enemy: EnemyData, _type: 'normal' | 'elite' | '
       use: (ctx, self) => {
         const state = stateOf(ctx, self);
         const rotation = rotationOf(ctx, self);
-        const key = state.charged ?? rotation[state.step % rotation.length];
-        if (state.charged) {
+        const key = state.forced ?? state.charged ?? rotation[state.step % rotation.length];
+        if (state.forced) {
+          // A reaction neither consumes a charge-up nor moves the rotation.
+          state.forced = undefined;
+        } else if (state.charged) {
           ctx.removeStatus(self, CHARGE_STATUS);
           state.charged = undefined;
         } else {
@@ -246,17 +290,23 @@ export function scriptedEnemyKit(enemy: EnemyData, _type: 'normal' | 'elite' | '
   return {
     id: 'enemy-script',
     name: `${script.name}・行為腳本`,
-    createState: (): ScriptState => ({ step: 0, charged: undefined }),
+    createState: (): ScriptState => ({ step: 0, charged: undefined, forced: undefined }),
     abilities,
     options: (ctx, self) => [nextCommand(ctx, self)],
     decide: nextCommand,
-    // A new phase opens a new rotation.
+    // A new phase opens a new rotation; a fallen enemy may trigger an immediate reaction.
     on: (event, ctx, self) => {
       if (event.type === 'phaseChange' && event.unit === self) {
         const state = stateOf(ctx, self);
         state.step = 0;
         state.charged = undefined;
+        state.forced = undefined;
         ctx.removeStatus(self, CHARGE_STATUS);
+      } else if (event.type === 'unitDown' && script.onAllyDown && event.unit !== self && ctx.alive(self) && ctx.def(event.unit).side === ctx.def(self).side && !reactedDefeats.has(event)) {
+        reactedDefeats.add(event);
+        stateOf(ctx, self).forced = script.onAllyDown;
+        ctx.note(`【${nameOf(script.onAllyDown)}】因敵方被消滅而立即行動`);
+        ctx.extraTurn(self);
       }
     },
     modifyHit: (_ctx, _self, mods) => {

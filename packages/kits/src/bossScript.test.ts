@@ -22,9 +22,11 @@ beforeAll(async () => {
 type Battle = ReturnType<typeof createSimulation>;
 // maxAv bounds the battle: a boss whose script does not kill the party must still end in a 'limit' result.
 const battleWith = (enemyId: string): Battle => createSimulation({ team, enemies: [{ enemyId, level: 80, atkMult: 0.02 }], scenario: { mode: 'peak' } }, { ...IDLE, seed: 1, maxAv: 400 });
+/** The same battle with a smaller party, for skills that share a total among the targets. */
+const battleWithTeam = (enemyId: string, members: readonly string[]): Battle => createSimulation({ team: members.map((characterId) => ({ characterId, technique: false })), enemies: [{ enemyId, level: 80, atkMult: 0.02 }], scenario: { mode: 'peak' } }, { ...IDLE, seed: 1, maxAv: 400 });
 const enemyOf = (b: Battle, id: string): number => b.defs.findIndex((def) => def.key.startsWith(`enemy:${id}:`));
 /** The script's own state on a scripted enemy (the kit's module state). */
-const scriptState = (b: Battle, enemy: number): { step: number; charged?: string } => b.ctx.unit(enemy).mods[0] as { step: number; charged?: string };
+const scriptState = (b: Battle, enemy: number): { step: number; charged?: string; forced?: string } => b.ctx.unit(enemy).mods[0] as { step: number; charged?: string; forced?: string };
 interface Recorded {
   targets: number[];
   specs: { atk?: number; toughness: number; name?: string }[];
@@ -174,7 +176,7 @@ describe('boss behaviour scripts', () => {
     expect(b.defs[enemy].kit.id).toBe('enemy-script');
   });
 
-  it('set B — 天谴先锋: sweeps from both edges, then charges into the unmodelled 沉溺', () => {
+  it('set B — 天谴先锋: sweeps from both edges, then charges into the split 沉溺 (12× shared by everyone)', () => {
     const b = battleWith('4013010');
     const enemy = enemyOf(b, '4013010');
     const left = castRecording(b, enemy, 'Skill01');
@@ -186,10 +188,16 @@ describe('boss behaviour scripts', () => {
     expect(right[0].specs.every((spec) => spec.atk === 2.8 && spec.toughness === 10)).toBe(true);
     expect(castRecording(b, enemy, 'Skill03')).toEqual([]);
     expect(scriptState(b, enemy).charged).toBe('Skill04');
-    const before = b.st.log.length;
-    castRecording(b, enemy, 'Skill04');
+    const drown = castRecording(b, enemy, 'Skill04');
     expect(scriptState(b, enemy).charged).toBeUndefined();
-    expect(b.st.log.slice(before).some((entry) => entry.text.includes('未建模'))).toBe(true);
+    expect(drown).toHaveLength(1);
+    expect(drown[0].targets).toHaveLength(4);
+    expect(drown[0].specs.every((spec) => spec.atk === 3 && spec.toughness === 20)).toBe(true);
+    // The same total is shared by fewer targets once allies have fallen.
+    const pair = battleWithTeam('4013010', ['1102', '1101']);
+    const pairDrown = castRecording(pair, enemyOf(pair, '4013010'), 'Skill04');
+    expect(pairDrown[0].targets).toHaveLength(2);
+    expect(pairDrown[0].specs.every((spec) => spec.atk === 6 && spec.toughness === 20)).toBe(true);
   });
 
   it('set B — 吞神子嗣: 暴食祭 hits for 2× and may lower DEF by 20% for 1 turn; 群兽的飨宴 is a 2.4× AoE', () => {
@@ -399,5 +407,80 @@ describe('boss behaviour scripts', () => {
     expect(castRecording(cocolia, e, 'Skill04')[0].specs[0]).toMatchObject({ atk: 1.5, toughness: 10 });
     expect(castRecording(cocolia, e, 'Skill05')).toEqual([]);
     expect(scriptState(cocolia, e).charged).toBe('Skill03');
+  });
+
+  it('split skills share one total across the targets: 贊達爾 Skill16 (18×), 兵戈擾攘 Skill06 (22×), 身陷樊籠 Skill05 (15×), 黑潮蝕斧 Skill02 (14×)', () => {
+    const zandar = battleWith('4044010');
+    expect(castRecording(zandar, enemyOf(zandar, '4044010'), 'Skill16')[0].specs.every((spec) => spec.atk === 4.5 && spec.toughness === 15)).toBe(true);
+    const army = battleWith('401401304');
+    expect(castRecording(army, enemyOf(army, '401401304'), 'Skill06')[0].specs.every((spec) => spec.atk === 5.5 && spec.toughness === 15)).toBe(true);
+    const cage = battleWith('3003030');
+    const caged = enemyOf(cage, '3003030');
+    expect(castRecording(cage, caged, 'Skill04')).toEqual([]);
+    const gospel = castRecording(cage, caged, 'Skill05');
+    expect(gospel[0].targets).toHaveLength(4);
+    expect(gospel[0].specs.every((spec) => spec.atk === 3.75 && spec.toughness === 15)).toBe(true);
+    const axe = battleWith('4032030');
+    expect(castRecording(axe, enemyOf(axe, '4032030'), 'Skill02')[0].specs.every((spec) => spec.atk === 3.5 && spec.toughness === 10)).toBe(true);
+  });
+
+  it('delay: 永冬灾影 pushes its target back by half an action; 兵戈擾攘 phase-2 skills delay every target they hit', () => {
+    const shadow = battleWith('1022010');
+    const before = shadow.st.units.map((u) => u.av);
+    const hit = castRecording(shadow, enemyOf(shadow, '1022010'), 'Skill01');
+    const target = hit[0].targets[0];
+    expect(shadow.st.units[target].av).toBeCloseTo(before[target] + (0.5 * shadow.rules.cycleAv) / shadow.st.units[target].spd, 6);
+    for (let ally = 0; ally < 4; ally++) if (ally !== target) expect(shadow.st.units[ally].av).toBeCloseTo(before[ally], 6);
+    const army = battleWith('401401304');
+    const foe = enemyOf(army, '401401304');
+    const snap = () => army.st.units.map((u) => u.av);
+    for (const [key, delay] of [['Skill11', 0.1], ['Skill12', 0.15], ['Skill13', 0.1]] as const) {
+      const prior = snap();
+      const struck = castRecording(army, foe, key)[0].targets;
+      for (const unit of new Set(struck)) expect(army.st.units[unit].av).toBeCloseTo(prior[unit] + (delay * army.rules.cycleAv) / army.st.units[unit].spd, 6);
+      for (let ally = 0; ally < 4; ally++) if (!struck.includes(ally)) expect(army.st.units[ally].av).toBeCloseTo(prior[ally], 6);
+    }
+    // A bounce delays per hit: an ally struck twice is pushed back twice.
+    const prior = snap();
+    const hits = castRecording(army, foe, 'Skill14')[0].targets;
+    const struck = new Map<number, number>();
+    for (const unit of hits) struck.set(unit, (struck.get(unit) ?? 0) + 1);
+    for (let ally = 0; ally < 4; ally++) expect(army.st.units[ally].av).toBeCloseTo(prior[ally] + (((struck.get(ally) ?? 0) * 0.1 * army.rules.cycleAv) / army.st.units[ally].spd), 6);
+  });
+
+  it('ally 笑點: 帕姆王 无死角洗涤 grants 3 and 饱和式大扫除 8 in every variant; 强效肥皂泡 grants none', () => {
+    for (const id of ['5014020', '5014021', '5014023', '5014025']) {
+      const b = battleWith(id);
+      const king = enemyOf(b, id);
+      const start = b.st.punchlines;
+      castRecording(b, king, 'Skill02');
+      expect(b.st.punchlines, id).toBe(start + 3);
+      castRecording(b, king, 'Skill04');
+      expect(b.st.punchlines, `${id} Skill04`).toBe(start + 3);
+      castRecording(b, king, 'Skill06');
+      expect(b.st.punchlines, `${id} Skill06`).toBe(start + 11);
+    }
+  });
+
+  it('黑潮蚀斧: another enemy falling makes it act at once with 仇心忿火; one reaction per defeat, rotation untouched', () => {
+    const b = createSimulation({ team, enemies: [{ enemyId: '4032030', level: 80, atkMult: 0.02 }, { enemyId: '4032030', level: 80, atkMult: 0.02 }, { enemyId: '501211002', level: 80, atkMult: 0.02 }], scenario: { mode: 'peak' } }, { ...IDLE, seed: 1, maxAv: 400 });
+    const axes = b.defs.map((def, i) => (def.key.startsWith('enemy:4032030:') ? i : -1)).filter((i) => i >= 0);
+    expect(axes).toHaveLength(2);
+    b.ctx.emit({ type: 'unitDown', unit: enemyOf(b, '501211002'), source: 0 });
+    const reacting = axes.filter((axe) => scriptState(b, axe).forced === 'Skill02');
+    expect(reacting).toHaveLength(1);
+    const axe = reacting[0];
+    expect(b.st.units[axe].extraNext).toBe(true);
+    const step = scriptState(b, axe).step;
+    const driver = autoDriver();
+    let cast: string[] = [];
+    for (let n = 0; n < 20 && cast.length === 0; n++) {
+      advance(b, driver);
+      cast = b.st.log.filter((entry) => entry.kind === 'action' && entry.unit === axe).map((entry) => (entry.text.match(/【([^】]+)】/) ?? ['', ''])[1]);
+    }
+    expect(cast[0]).toBe('仇心忿火');
+    expect(scriptState(b, axe).forced).toBeUndefined();
+    expect(scriptState(b, axe).step).toBe(step);
+    expect(b.st.log.some((entry) => entry.text.includes('因敵方被消滅而立即行動'))).toBe(true);
   });
 });

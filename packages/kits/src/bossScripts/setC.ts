@@ -81,14 +81,14 @@ export const SET_C: readonly BossScript[] = [
   {
     // 第一位天才，隐德来希，赞达尔 (Quantum, two forms). The form switch is driven by summon /
     // death counters the framework cannot track, so the two forms are laid out in one looping
-    // sequence with the switch turns and the summon-empowerment turns as skips. Skill16 is a
-    // split-among-targets ultimate the framework cannot express. Scenario variant 4044012 uses
-    // different Skill16/PassiveSkill01 parameters and is NOT merged.
+    // sequence with the switch turns and the summon-empowerment turns as skips. Skill16 is the
+    // split-among-targets ultimate (total 18); its 纠缠 and the enhancement-count bonus are left out.
+    // Scenario variant 4044012 uses different Skill16/PassiveSkill01 parameters and is NOT merged.
     ids: ['4044010'],
     name: '第一位天才，隐德来希，赞达尔',
     rotation: { 1: ['Skill01', 'Skill04', 'Skill02', 'Skill03', 'Skill05', 'Skill12', 'Skill11', 'Skill14', 'Skill13', 'Skill16'] },
     rotationSource: 'inferred',
-    rotationNote: 'AI 決策 Decision01 為條件式分支——演化形態含 Skill01／Skill04>Skill02／Skill01>Skill03，論證形態含 Skill12／Skill14>Skill13／Skill11／Skill13；依此排列兩形態，Skill05 與 Skill16（形態切換）及召喚物強化（Skill02、Skill12）為跳過回合。',
+    rotationNote: 'AI 決策 Decision01 為條件式分支——演化形態含 Skill01／Skill04>Skill02／Skill01>Skill03，論證形態含 Skill12／Skill14>Skill13／Skill11／Skill13；依此排列兩形態，Skill05 與 Skill16（形態切換）及召喚物強化（Skill02、Skill12）為跳過回合；Skill16 的分攤傷害有建模，其糾纏與形態切換未建模。',
     skills: {
       Skill01: { kind: 'attack', key: 'Skill01', params: [2, 2], shape: 'blast', main: 2, adjacent: 2, inferred: '前兩個參數為主目標與相鄰目標的倍率' },
       Skill02: { kind: 'skip', key: 'Skill02', params: [0.3, 0.5], reason: '使我方（敵方視角）單位獲得【潛能實現】並立即行動，召喚物與該效果未建模' },
@@ -108,13 +108,16 @@ export const SET_C: readonly BossScript[] = [
         kind: 'attack', key: 'Skill14', params: [0.6], shape: 'single', main: 0.6,
         inferred: '第 1 個參數為每段倍率（單參數傷害候選值）；「連續隨機單體」的段數資料未提供，僅以單段建模（低推）',
       },
-      Skill16: { kind: 'skip', key: 'Skill16', params: [18, 0.5, 1, 0.5, 0.6, 1], reason: '傷害由目標平均分攤（總倍率 18），框架無分攤形狀；糾纏狀態與強化次數計數亦無法建模' },
+      Skill16: {
+        kind: 'attack', key: 'Skill16', params: [18, 0.5, 1, 0.5, 0.6, 1], shape: 'split', main: 18,
+        inferred: '第 1 個參數 18 為全體平均分攤的總倍率（每個目標 18／目標數，削韌取記錄值 15）；依強化次數的增傷、糾纏（大概率）與切換形態未建模，其餘參數未使用',
+      },
     },
     unmodelled: [
       '形态切换（演化形态↔论证形态）与化形公式（切换时受伤提高）',
       '召唤泰坦眷属／黑潮造物／神话生命演化系统／CALL _毁灭论证法及其行动',
       '潜能实现、风行、「律法」的惩戒、二律背反等效果',
-      '求解：第一因之果的强化次数计数与纠缠状态',
+      '求解：第一因之果的强化次数计数增伤与纠缠状态',
       '虚数几何演绎法／FORMAT 故障空间的连续段数（资料未提供）',
     ],
   },

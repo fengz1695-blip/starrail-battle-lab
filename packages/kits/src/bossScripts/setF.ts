@@ -102,11 +102,16 @@ export const SET_F: readonly BossScript[] = [
     name: '黑潮蚀斧',
     rotation: { 1: ['Skill01'] },
     rotationSource: 'inferred',
-    rotationNote: 'AI 決策 UseSkill01（Skill01）、UseSkill02（仇心忿火）；仇心忿火為分攤技能且由仇隙觸發，不列入循環。',
+    rotationNote: 'AI 決策 UseSkill01（Skill01）、UseSkill02（仇心忿火）；仇心忿火為分攤技能，只由天賦【仇隙】在其他敵方被消滅時立即行動施放，不列入循環。',
     skills: {
       Skill01: { kind: 'attack', key: 'Skill01', params: [3], shape: 'single', main: 3 },
+      Skill02: {
+        kind: 'attack', key: 'Skill02', params: [14], shape: 'split', main: 14,
+        inferred: '第 1 個參數 14 為全體平均分攤的總倍率（每個目標 14／目標數）；由【仇隙】在我方（敵方視角）單位被消滅時立即行動施放',
+      },
     },
-    unmodelled: ['仇心忿火（Skill02：全體分攤總倍率 14，框架無分攤形狀）', '仇隙（SkillP01：其他敵方被消滅時立即行動施放仇心忿火）'],
+    onAllyDown: 'Skill02',
+    unmodelled: ['【仇隙】「場上同時最多只能觸發 1 個」僅對走腳本的單位生效；被控制時的立即行動改為下次常規回合施放'],
   },
   {
     ids: ['3002030'],
@@ -130,11 +135,11 @@ export const SET_F: readonly BossScript[] = [
     rotationNote: 'AI 只有 UseSequenceSkill；以唯一技能霜冻重击為循環。',
     skills: {
       Skill01: {
-        kind: 'attack', key: 'Skill01', params: [3, 0.5], shape: 'single', main: 3,
-        inferred: '第 1 個參數 3 為倍率；第 2 個 0.5 為行動延後（框架無延後，未建模）',
+        kind: 'attack', key: 'Skill01', params: [3, 0.5], shape: 'single', main: 3, delay: 0.5,
+        inferred: '第 1 個參數 3 為倍率；第 2 個 0.5 為受擊目標的行動延後幅度（50%）',
       },
     },
-    unmodelled: ['霜冻重击的行动延后（參數 0.5）'],
+    unmodelled: [],
   },
   {
     ids: ['3012020'],
@@ -212,11 +217,11 @@ export const SET_F: readonly BossScript[] = [
       },
       Skill04: { kind: 'charge', key: 'Skill04', params: [], next: 'Skill05' },
       Skill05: {
-        kind: 'skip', key: 'Skill05', params: [15],
-        reason: '笼中传福音：對被鎖定目標的傷害由目標平均分攤（總倍率 15），框架無分攤形狀',
+        kind: 'attack', key: 'Skill05', params: [15], shape: 'split', main: 15,
+        inferred: '第 1 個參數 15 為平均分攤的總倍率（每個目標 15／目標數，削韌取記錄值 15）；「被鎖定的目標」以全體存活目標計，蓄力期間受擊追加鎖定未建模',
       },
     },
-    unmodelled: ['笼中传福音（Skill05）的平均分攤傷害與鎖定多目標', 'Skill06 召喚（無名稱）、Skill07（無名稱的 3 倍全體群攻）與 PassiveSkillInitiate'],
+    unmodelled: ['笼中传福音（Skill05）的鎖定目標與蓄力期間受擊追加鎖定', 'Skill06 召喚（無名稱）、Skill07（無名稱的 3 倍全體群攻）與 PassiveSkillInitiate'],
   },
   {
     ids: ['8003020'],

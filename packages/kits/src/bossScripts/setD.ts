@@ -44,25 +44,25 @@ export const SET_D: readonly BossScript[] = [
       Skill03: { kind: 'attack', key: 'Skill03', params: [2.8], shape: 'aoe', main: 2.8, inferred: '第 1 個參數 2.8 為全體倍率' },
       Skill04: { kind: 'attack', key: 'Skill04', params: [1.2, 5], shape: 'bounce', hits: 5, main: 1.2, inferred: '第 1 個參數 1.2 為每段倍率、第 2 個參數 5 為段數' },
       Skill05: { kind: 'attack', key: 'Skill05', params: [0.8, 25, 0.5, 0.5], shape: 'aoe', main: 0.8, inferred: '第 1 個參數 0.8 為全體倍率；第 2 個參數 25 疑為【战甲】上限提高量，其餘與戰甲相關未確認，未使用' },
-      Skill06: { kind: 'skip', key: 'Skill06', params: [22], reason: '【千邦荡平，万军成灰】的 22 倍率由我方全體平均分攤，框架無法表達分攤（按總倍率打全體會高估，故不建模）' },
+      Skill06: { kind: 'attack', key: 'Skill06', params: [22], shape: 'split', main: 22, inferred: '第 1 個參數 22 為全體平均分攤的總倍率（每個目標 22／目標數）；【荣耀】降為 1 層未建模' },
       Skill11: {
-        kind: 'attack', key: 'Skill11', params: [2.2, 1.8, 0.1], shape: 'blast', main: 2.2, adjacent: 1.8,
-        inferred: '前兩個參數為主目標與相鄰目標倍率；第 3 個參數 0.1 為行動延後幅度（10%），框架沒有延後機制，未建模',
+        kind: 'attack', key: 'Skill11', params: [2.2, 1.8, 0.1], shape: 'blast', main: 2.2, adjacent: 1.8, delay: 0.1,
+        inferred: '前兩個參數為主目標與相鄰目標倍率；第 3 個參數 0.1 為受擊目標的行動延後幅度（10%）',
       },
       Skill12: {
-        kind: 'attack', key: 'Skill12', params: [4, 0.15], shape: 'single', main: 4,
-        inferred: '第 1 個參數 4 為單體倍率；第 2 個參數 0.15 為行動延後幅度（15%），未建模',
+        kind: 'attack', key: 'Skill12', params: [4, 0.15], shape: 'single', main: 4, delay: 0.15,
+        inferred: '第 1 個參數 4 為單體倍率；第 2 個參數 0.15 為受擊目標的行動延後幅度（15%）',
       },
       Skill13: {
-        kind: 'attack', key: 'Skill13', params: [3.2, 0.1], shape: 'aoe', main: 3.2,
-        inferred: '第 1 個參數 3.2 為全體倍率；第 2 個參數 0.1 為行動延後幅度（10%），未建模',
+        kind: 'attack', key: 'Skill13', params: [3.2, 0.1], shape: 'aoe', main: 3.2, delay: 0.1,
+        inferred: '第 1 個參數 3.2 為全體倍率；第 2 個參數 0.1 為受擊目標的行動延後幅度（10%）',
       },
       Skill14: {
-        kind: 'attack', key: 'Skill14', params: [1.2, 10, 0.1], shape: 'bounce', hits: 10, main: 1.2,
-        inferred: '第 1 個參數 1.2 為每段倍率、第 2 個參數 10 為段數；第 3 個參數 0.1 為行動延後幅度（10%），未建模',
+        kind: 'attack', key: 'Skill14', params: [1.2, 10, 0.1], shape: 'bounce', hits: 10, main: 1.2, delay: 0.1,
+        inferred: '第 1 個參數 1.2 為每段倍率、第 2 個參數 10 為段數；第 3 個參數 0.1 為每段受擊目標的行動延後幅度（10%）',
       },
     },
-    unmodelled: ['【战甲】／【百炼战甲】（孤高王座、最后的君主：受击减层、破坏时自伤削韧并恢复战技点、韧性保护）', '【荣耀】（斩断归乡之路、死亡赐予光荣）与纷争意志（每回合行動 4 次）', '二階段攻擊的「行動延後 10%／15%」（框架沒有延後機制）', '二階段 Skill05 與颁赐者，千军首，天谴之矛共同施放的【天谴降，皆奠纷争昂藏】', '召唤物 被征服者（401402104）', '資料中無名稱無描述的 SkillEX01–05'],
+    unmodelled: ['【战甲】／【百炼战甲】（孤高王座、最后的君主：受击减层、破坏时自伤削韧并恢复战技点、韧性保护）', '【荣耀】（斩断归乡之路、死亡赐予光荣；千邦荡平时降层）与纷争意志（每回合行動 4 次）', '二階段 Skill05 與颁赐者，千军首，天谴之矛共同施放的【天谴降，皆奠纷争昂藏】', '召唤物 被征服者（401402104）', '資料中無名稱無描述的 SkillEX01–05'],
   },
   {
     // 万众瞩目的超偶像 (doom mode). The 连麦PK sub-stage is the whole fight and has no model.

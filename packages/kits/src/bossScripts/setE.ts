@@ -183,17 +183,17 @@ export const SET_E: readonly BossScript[] = [
     name: '天谴先锋（吸收變體）',
     rotation: { 1: ['Skill01', 'Skill02', 'Skill03'] },
     rotationSource: 'inferred',
-    rotationNote: '同 4013010：左右橫掃後蓄力、下回合施放被平均分攤的沉溺（未建模）。',
+    rotationNote: '同 4013010：左右橫掃後蓄力、下回合施放被全體平均分攤的沉溺。',
     skills: {
       Skill01: { kind: 'attack', key: 'Skill01', params: [2.8], shape: 'sweep', edge: 'left', main: 2.8 },
       Skill02: { kind: 'attack', key: 'Skill02', params: [2.8], shape: 'sweep', edge: 'right', main: 2.8 },
       Skill03: { kind: 'charge', key: 'Skill03', params: [66000, 1100, 800], next: 'Skill04' },
       Skill04: {
-        kind: 'skip', key: 'Skill04', params: [12, 1.2, 4, 2],
-        reason: '傷害與【易伤】由全體目標平均分攤（總倍率 12），框架無分攤形狀；吸收相鄰目標與【战甲】未建模',
+        kind: 'attack', key: 'Skill04', params: [12, 1.2, 4, 2], shape: 'split', main: 12,
+        inferred: '第 1 個參數 12 為全體平均分攤的總倍率（每個目標 12／目標數，削韌取記錄值 20）；【易伤】與參數 1.2／4／2 的對應未確認，未施加',
       },
     },
-    unmodelled: ['【战甲】與其恢復', 'Skill03 的 [66000, 1100, 800] 與吸收相鄰目標相關（未使用）', 'Skill04 的平均分攤、易伤與 Skill05 召喚【天谴斗士】'],
+    unmodelled: ['【战甲】與其恢復', 'Skill03 的 [66000, 1100, 800] 與吸收相鄰目標相關（未使用）', 'Skill04 的【易伤】效果與 Skill05 召喚【天谴斗士】'],
   },
 
   // -------------------------------------------------------------------------------------------
@@ -229,13 +229,13 @@ export const SET_E: readonly BossScript[] = [
     rotationNote: '同 5014020：一階段的單體／全體／高溫消毒；二階段加入蓄力（值日准备中…→饱和式大扫除！）；三階段再加入强效肥皂泡。',
     skills: {
       Skill01: { kind: 'attack', key: 'Skill01', params: [3, 0], shape: 'single', main: 3, inferred: '第 1 個參數 3 為單體倍率；第 2 個 0 未使用' },
-      Skill02: { kind: 'attack', key: 'Skill02', params: [2.7, 3], shape: 'aoe', main: 2.7, inferred: '第 1 個參數 2.7 為全體倍率；第 2 個 3 為笑點（未使用）' },
+      Skill02: { kind: 'attack', key: 'Skill02', params: [2.7, 3], shape: 'aoe', main: 2.7, grant: { punchlines: 3 }, inferred: '第 1 個參數 2.7 為全體倍率；第 2 個 3 為笑點（文本未寫數量，推定）' },
       Skill03: { kind: 'skip', key: 'Skill03', params: [0.2, 2, 0.15, 0.1, 2, 0.25], reason: '【蒸汽洗涤】／【长效抗菌】的狀態與層數未建模' },
-      Skill04: { kind: 'attack', key: 'Skill04', params: [1.5, 1, 0.02, 5, 2, 1], shape: 'aoe', main: 1.5, inferred: '第 1 個參數 1.5 為全體倍率；其餘與【劳动最快乐！】及笑點相關（未使用）' },
+      Skill04: { kind: 'attack', key: 'Skill04', params: [1.5, 1, 0.02, 5, 2, 1], shape: 'aoe', main: 1.5, inferred: '第 1 個參數 1.5 為全體倍率；其餘與【劳动最快乐！】及笑點相關（無法辨識笑點數量，未使用）' },
       Skill05: { kind: 'charge', key: 'Skill05', params: [], next: 'Skill06' },
-      Skill06: { kind: 'attack', key: 'Skill06', params: [3.5, 8], shape: 'aoe', main: 3.5, inferred: '第 1 個參數 3.5 為全體倍率；第 2 個 8 為笑點（未使用）' },
+      Skill06: { kind: 'attack', key: 'Skill06', params: [3.5, 8], shape: 'aoe', main: 3.5, grant: { punchlines: 8 }, inferred: '第 1 個參數 3.5 為全體倍率；第 2 個 8 為笑點（文本未寫數量，推定）' },
     },
-    unmodelled: ['【蒸汽洗涤】與【长效抗菌】層數', '【摩拳擦掌】的【弱点无效】與韌性保護', '【劳动最快乐！】與笑點', '會場秩序維持與合金保姆'],
+    unmodelled: ['【蒸汽洗涤】與【长效抗菌】層數', '【摩拳擦掌】的【弱点无效】與韌性保護', '【劳动最快乐！】與笑點（Skill04）', '會場秩序維持與合金保姆'],
   },
   {
     // 5014025（單階段，強化抗菌變體）: Skill03 [0.3, 0.99, 0.0025000002, 24, 1, 3]; Skill04 [1.5, 1, 0.01, 5, 2, 1].
@@ -246,13 +246,13 @@ export const SET_E: readonly BossScript[] = [
     rotationNote: '同 5014023：單體→全體→高溫消毒→肥皂泡→蓄力（饱和式大扫除！）。',
     skills: {
       Skill01: { kind: 'attack', key: 'Skill01', params: [3, 0], shape: 'single', main: 3, inferred: '第 1 個參數 3 為單體倍率；第 2 個 0 未使用' },
-      Skill02: { kind: 'attack', key: 'Skill02', params: [3, 3], shape: 'aoe', main: 3, inferred: '第 1 個參數 3 為全體倍率；第 2 個 3 為笑點（未使用）' },
+      Skill02: { kind: 'attack', key: 'Skill02', params: [3, 3], shape: 'aoe', main: 3, grant: { punchlines: 3 }, inferred: '第 1 個參數 3 為全體倍率；第 2 個 3 為笑點（文本未寫數量，推定）' },
       Skill03: { kind: 'skip', key: 'Skill03', params: [0.3, 0.99, 0.0025000002, 24, 1, 3], reason: '【蒸汽洗涤】與韌性保護／【长效抗菌】層數未建模（參數 0.0025000002 等未使用）' },
-      Skill04: { kind: 'attack', key: 'Skill04', params: [1.5, 1, 0.01, 5, 2, 1], shape: 'aoe', main: 1.5, inferred: '第 1 個參數 1.5 為全體倍率；其餘與【劳动最快乐！】及笑點相關（未使用）' },
+      Skill04: { kind: 'attack', key: 'Skill04', params: [1.5, 1, 0.01, 5, 2, 1], shape: 'aoe', main: 1.5, inferred: '第 1 個參數 1.5 為全體倍率；其餘與【劳动最快乐！】及笑點相關（無法辨識笑點數量，未使用）' },
       Skill05: { kind: 'charge', key: 'Skill05', params: [], next: 'Skill06' },
-      Skill06: { kind: 'attack', key: 'Skill06', params: [5, 8], shape: 'aoe', main: 5, inferred: '第 1 個參數 5 為全體倍率；第 2 個 8 為笑點（未使用）' },
+      Skill06: { kind: 'attack', key: 'Skill06', params: [5, 8], shape: 'aoe', main: 5, grant: { punchlines: 8 }, inferred: '第 1 個參數 5 為全體倍率；第 2 個 8 為笑點（文本未寫數量，推定）' },
     },
-    unmodelled: ['【蒸汽洗涤】與【长效抗菌】層數、韌性保護', '【劳动最快乐！】與笑點', '合金保姆'],
+    unmodelled: ['【蒸汽洗涤】與【长效抗菌】層數、韌性保護', '【劳动最快乐！】與笑點（Skill04）', '合金保姆'],
   },
 
   // -------------------------------------------------------------------------------------------
