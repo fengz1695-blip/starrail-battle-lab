@@ -32,6 +32,7 @@ describe('Hoolay native summon and Moon Rage mechanics', () => {
 
     battle.defs[queue].kit.abilities.queue!.use(battle.ctx, queue, []);
     expect(wolves.filter((wolf) => battle.st.units[wolf].alive)).toHaveLength(1);
+    expect(battle.st.units[queue].av).toBeCloseTo(33, 4);
     battle.defs[queue].kit.abilities.queue!.use(battle.ctx, queue, []);
     expect(wolves.filter((wolf) => battle.st.units[wolf].alive)).toHaveLength(2);
   });
@@ -112,16 +113,18 @@ describe('Hoolay native summon and Moon Rage mechanics', () => {
     battle.st.units[wolf].extraNext = true;
     battle.st.units[wolf].scheduledExtraAv = 123;
     battle.st.units[wolf].av = 456;
+    battle.st.units[wolf].mods[0] = { phaseTurns: 99, forceFinisher: true, skipNextIrateEvent: true };
 
     expect(battle.ctx.dismissEnemySummonUnit(wolf)).toBe(true);
     expect(battle.ctx.status(wolf, 'test:stale-wolf-debuff')).toBeDefined();
     expect(battle.ctx.summonEnemyUnit(wolf, hoolay)).toBe(true);
 
-    // Enemy summon reuse must not carry old statuses, break state or queued extra-turn timing.
+    // Enemy summon reuse must not carry old statuses, break state, module state or queued extra-turn timing.
     expect(battle.ctx.status(wolf, 'test:stale-wolf-debuff')).toBeUndefined();
     expect(battle.st.units[wolf].broken).toBe(false);
     expect(battle.st.units[wolf].extraNext).toBe(false);
     expect(battle.st.units[wolf].scheduledExtraAv).toBeUndefined();
+    expect(battle.st.units[wolf].mods[0]).toBeNull();
     expect(battle.st.units[wolf].hp).toBeCloseTo(battle.st.units[wolf].maxHp, 6);
     expect(battle.st.units[wolf].av).toBeGreaterThan(0);
   });

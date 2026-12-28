@@ -932,9 +932,10 @@ function hoolayWolfQueueDef(ownerKey: string, order: number, intervalRatio: numb
           } else {
             ctx.note('「召集狼群」行动：当前狼群已满员，本次不追加召唤。');
           }
-          // The raw P03 parameters expose queue timing candidates. They are used as a
-          // deterministic AV approximation until the separate timeline task schema is decoded.
-          ctx.scheduleExtraTurn(self, Math.max(1, ctx.rules.cycleAv * intervalRatio));
+          // The raw P03 parameters expose queue timing candidates. Convert the fraction against the
+          // queue marker's natural 100-SPD action bar (10000 / 100 = 100 AV), not raw cycleAv (10000).
+          const naturalBarAv = ctx.rules.cycleAv / Math.max(1, ctx.unit(self).spd || 100);
+          ctx.scheduleExtraTurn(self, Math.max(1, naturalBarAv * intervalRatio));
         },
       },
     },
