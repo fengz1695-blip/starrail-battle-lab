@@ -317,4 +317,87 @@ describe('boss behaviour scripts', () => {
     const h = battleWith('5014016');
     expect(castRecording(h, enemyOf(h, '5014016'), 'Skill02')[0].specs.every((spec) => spec.atk === 3.5)).toBe(true);
   });
+
+  it('set F — 虚卒•践踏者 / 外宇宙之炎 / 兴风者 / 蚕食者之影 / 金人司阍: attack shapes and debuffs from the records', () => {
+    const a = battleWith('8013010');
+    const antimatter = enemyOf(a, '8013010');
+    const blast = castRecording(a, antimatter, 'Skill03');
+    expect(blast[0].specs[0]).toMatchObject({ atk: 2.5, toughness: 10 });
+    expect(blast[0].specs.slice(1).map((spec) => spec.atk)).toEqual(blast[0].targets.slice(1).map(() => 1.25));
+    expect(castRecording(a, antimatter, 'Skill04')).toEqual([]);
+    expect(scriptState(a, antimatter).charged).toBe('Skill05');
+    const finisher = castRecording(a, antimatter, 'Skill05');
+    expect(finisher[0].specs[0]).toMatchObject({ atk: 6, toughness: 25 });
+    // 外宇宙之炎: 咆哮之火 2.5× single + 焚烧 (Fire break DoT, 2 turns); 净炎之雨 5 bounces of 1×.
+    const b = battleWith('8003020');
+    const starflame = enemyOf(b, '8003020');
+    expect(castRecording(b, starflame, 'Skill01')[0].specs[0]).toMatchObject({ atk: 2.5, toughness: 10 });
+    const burns = [0, 1, 2, 3].map((i) => b.ctx.status(i, 'enemy:starflame:burn')).filter((s) => s !== undefined);
+    expect(burns.length).toBe(1); // 咆哮之火 is single-target
+    expect(burns[0]?.remaining).toBe(2);
+    const rain = castRecording(b, starflame, 'Skill05');
+    expect(rain[0].targets).toHaveLength(5);
+    expect(rain[0].specs.every((spec) => spec.atk === 1 && spec.toughness === 10)).toBe(true);
+    // 兴风者: 风化 on Skill01, charge Skill04 → 风落暴矢 4.5× AoE (Toughness 15).
+    const c = battleWith('8003050');
+    const windmaker = enemyOf(c, '8003050');
+    expect(castRecording(c, windmaker, 'Skill01')[0].specs[0]).toMatchObject({ atk: 3, toughness: 10 });
+    const shears = [0, 1, 2, 3].map((i) => c.ctx.status(i, 'enemy:windmaker:windshear')).filter((st) => st !== undefined);
+    expect(shears).toHaveLength(1);
+    expect(shears[0].dot?.element).toBe('Wind');
+    expect(shears[0].remaining).toBe(3);
+    expect(castRecording(c, windmaker, 'Skill04')).toEqual([]);
+    expect(scriptState(c, windmaker).charged).toBe('Skill05');
+    expect(castRecording(c, windmaker, 'Skill05')[0].specs.every((spec) => spec.atk === 4.5 && spec.toughness === 15)).toBe(true);
+    // 蚕食者之影: charge then 黄金年代的解放 bounces 9× at 2.25 (initial stacks).
+    const d = battleWith('8003040');
+    const echo = enemyOf(d, '8003040');
+    const volley = castRecording(d, echo, 'Skill04');
+    expect(volley[0].targets).toHaveLength(9);
+    expect(volley[0].specs.every((spec) => spec.atk === 2.25 && spec.toughness === 5)).toBe(true);
+    // 金人司阍: 儆惧 AoE 1.5× with 虚弱; 缚束 5× single with 禁锢.
+    const e = battleWith('2013010');
+    const goldman = enemyOf(e, '2013010');
+    const shock = castRecording(e, goldman, 'Skill01');
+    expect(shock[0].specs.every((spec) => spec.atk === 1.5 && spec.toughness === 5)).toBe(true);
+    const weakened = [0, 1, 2, 3].map((i) => e.ctx.status(i, 'enemy:goldman:weaken')).filter((st) => st !== undefined);
+    expect(weakened.length).toBeGreaterThanOrEqual(1);
+    expect(weakened[0].stats?.WEAKEN).toBeCloseTo(0.2, 9);
+    expect(weakened[0].remaining).toBe(2);
+    const bind = castRecording(e, goldman, 'Skill03');
+    expect(bind[0].specs[0]).toMatchObject({ atk: 5, toughness: 15 });
+  });
+
+  it('set F — the endgame minions are scripted with their own records (王下一桶, 器元士, 银鬃炮手, 灯昼龙鱼, 魔仙棒, 永冬灾影, 气泡锂犬, 阅读物, 基层员工, 我心支离破碎)', () => {
+    for (const id of ['300205006', '1002030', '2012010', '2022060', '4032050', '5012010', '4032030', '3002030', '1022010', '3012020', '8032020', '5012030', '302401204', '100402014', '100401012', '1003010']) {
+      expect(buildEnemyUnit({ enemyId: id }, 4).kit.id, id).toBe('enemy-script');
+    }
+    const barrel = battleWith('300205006');
+    const hit = castRecording(barrel, enemyOf(barrel, '300205006'), 'Skill01');
+    expect(hit[0].specs[0]).toMatchObject({ atk: 4, toughness: 0 });
+    const crossbow = battleWith('2022060');
+    const bolts = castRecording(crossbow, enemyOf(crossbow, '2022060'), 'Skill01');
+    expect(bolts[0].targets).toHaveLength(6);
+    expect(bolts[0].specs.every((spec) => spec.atk === 1 && spec.toughness === 15)).toBe(true);
+    const gunner = battleWith('1002030');
+    const shot = castRecording(gunner, enemyOf(gunner, '1002030'), 'Skill01');
+    expect(shot[0].specs[0]).toMatchObject({ atk: 1.3, toughness: 10 });
+    expect(shot[0].specs.slice(1).map((spec) => spec.atk)).toEqual(shot[0].targets.slice(1).map(() => 1));
+    const fish = battleWith('2012010');
+    expect(castRecording(fish, enemyOf(fish, '2012010'), 'Skill01')[0].specs.every((spec) => spec.atk === 1.5 && spec.toughness === 5)).toBe(true);
+    expect(fish.ctx.status(0, 'enemy:lantern:def-down')?.stats?.DEF_P).toBeCloseTo(-0.3, 9);
+    const wand = battleWith('5012010');
+    const magic = enemyOf(wand, '5012010');
+    expect(castRecording(wand, magic, 'Skill01')[0].specs[0]).toMatchObject({ atk: 2, toughness: 10 });
+    const before = wand.st.log.length;
+    castRecording(wand, magic, 'Skill02');
+    expect(wand.st.log.slice(before).some((entry) => entry.text.includes('未建模'))).toBe(true);
+    const silver = battleWith('302401204');
+    expect(castRecording(silver, enemyOf(silver, '302401204'), 'Skill05')[0].specs.every((spec) => spec.atk === 3.6 && spec.toughness === 10)).toBe(true);
+    const cocolia = battleWith('100401012');
+    const e = enemyOf(cocolia, '100401012');
+    expect(castRecording(cocolia, e, 'Skill04')[0].specs[0]).toMatchObject({ atk: 1.5, toughness: 10 });
+    expect(castRecording(cocolia, e, 'Skill05')).toEqual([]);
+    expect(scriptState(cocolia, e).charged).toBe('Skill03');
+  });
 });
