@@ -98,6 +98,12 @@ describe('Hoolay native summon and Moon Rage mechanics', () => {
     expect(battle.ctx.status(wolf, MOON_RAGE)).toBeDefined();
     expect(battle.ctx.stats(hoolay).SPD).toBeCloseTo(hoolayBaseSpeed * 1.4, 6);
     expect(battle.ctx.stats(wolf).SPD).toBeCloseTo(wolfBaseSpeed * 1.3, 6);
+
+    // A wolf that returns to action after its Moon Rage status is cleared must use its own value again.
+    battle.ctx.removeStatus(wolf, MOON_RAGE);
+    battle.ctx.emit({ type: 'turnStart', unit: wolf, extra: false });
+    expect(battle.ctx.status(wolf, MOON_RAGE)).toBeDefined();
+    expect(battle.ctx.stats(wolf).SPD).toBeCloseTo(wolfBaseSpeed * 1.3, 6);
   });
 
   it('builds Irate from enemy attacks and inserts the special finisher at its threshold', () => {
