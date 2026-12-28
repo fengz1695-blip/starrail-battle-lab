@@ -8,7 +8,7 @@
 > V11（敵人行為腳本：28 個終局常駐 Boss）的記錄見 [V11_RELEASE_NOTES.md](V11_RELEASE_NOTES.md)；V10（虛構敘事具名附加效果＋末日「激活終結技」）見 [V10_RELEASE_NOTES.md](V10_RELEASE_NOTES.md)；V9（全賽季規則覆蓋＋前端分包）見 [V9_RELEASE_NOTES.md](V9_RELEASE_NOTES.md)；V8 的見 [V8_RELEASE_NOTES.md](V8_RELEASE_NOTES.md)。
 > 角色 **99 / 99（有技能資料）**、角色加強 **10 / 10**、光錐 **172 / 174**、遺器 **64 / 64** 已建模。
 >
-> 本文只列「還沒建模」或「只近似」的部分；頂部測試／建置數字是來源資料快照，並非本次修復後的重新驗證結果。已建模的完整範圍見 [COVERAGE.md](COVERAGE.md)，
+> 本文只列「還沒建模」或「只近似」的部分；頂部測試／建置數字是 V15 提交記錄的來源快照（906 項／91 檔），並非 V15.1 本次工作階段重新執行的結果；V15.1 Actions 驗證狀態見 [V15_1_BASELINE.md](V15_1_BASELINE.md)。已建模的完整範圍見 [COVERAGE.md](COVERAGE.md)，
 > 逐項近似與測試依據見 [VALIDATION.md](VALIDATION.md)（§1–§82）。
 > 依據原始碼：`packages/kits/src/enemies.ts`、`packages/kits/src/team.ts`、`packages/engine/src/`、
 > `packages/data/src/generated/scenarios.json`、`packages/data/src/generated/endgame.json`、`apps/web/src/App.tsx`。
