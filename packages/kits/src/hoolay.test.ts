@@ -42,6 +42,7 @@ describe('Hoolay native summon and Moon Rage mechanics', () => {
     const queue = indexOf(battle, (i) => battle.defs[i].enemySummonKind === 'queue');
     const ally = 0;
     const wolves = battle.defs.map((def, i) => def.enemySummonKind === 'wolf' ? i : -1).filter((i) => i >= 0);
+    const wolfBaseSpeed = battle.ctx.stats(wolves[0]).SPD ?? 0;
 
     for (let n = 0; n < 4; n++) battle.ctx.emit({ type: 'afterAttack', unit: hoolay, kind: 'skill', targets: [ally] });
     expect(battle.ctx.status(hoolay, MOON_RAGE)).toBeDefined();
@@ -51,6 +52,7 @@ describe('Hoolay native summon and Moon Rage mechanics', () => {
     const summoned = wolves.find((wolf) => battle.st.units[wolf].alive);
     expect(summoned).toBeDefined();
     expect(battle.ctx.status(summoned!, MOON_RAGE)).toBeDefined();
+    expect(battle.ctx.stats(summoned!).SPD).toBeCloseTo(wolfBaseSpeed * 1.3, 6);
   });
 
 
