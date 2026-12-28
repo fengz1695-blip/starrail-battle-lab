@@ -159,6 +159,10 @@ describe('Hoolay native summon and Moon Rage mechanics', () => {
     battle.ctx.emit({ type: 'afterAttack', unit: ally, kind: 'ult', targets: [hoolay] });
     expect(battle.ctx.stacks(hoolay, IRATE)).toBe(3);
     battle.ctx.emit({ type: 'afterAttack', unit: ally, kind: 'fua', targets: [hoolay] });
+    expect(battle.ctx.stacks(hoolay, IRATE)).toBe(2);
+    battle.ctx.emit({ type: 'afterAttack', unit: ally, kind: 'skill', targets: [hoolay] });
+    expect(battle.ctx.stacks(hoolay, IRATE)).toBe(1);
+    battle.ctx.emit({ type: 'afterAttack', unit: ally, kind: 'ult', targets: [hoolay] });
     expect(battle.ctx.stacks(hoolay, IRATE)).toBe(4);
   });
 
