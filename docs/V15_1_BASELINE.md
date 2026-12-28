@@ -53,6 +53,6 @@ V15.1 不改動戰鬥規則，先固定可重現的品質門檻，避免 V16 的
 
 ### CI 追蹤更新
 
-- Pull Request #1 的 `專案驗證` run #7（commit `5297698`）結果為 failure。
+- Pull Request #1 的 `專案驗證` run #7（commit `5297698`）、run #11／#14／#17（後續程式碼與文件提交）均回報 failure；push run #10／#13／#16 亦回報 failure，run #12 為 cancelled。
 - GitHub 回報 job failure，但工作日誌下載端點回傳 BlobNotFound，步驟摘要亦未提供；目前無法可靠定位失敗步驟。
-- 已嘗試重新執行失敗工作，但 GitHub 尚未回報新的 run。不得把此狀態標記為通過。
+- 已嘗試重新執行失敗工作；後續提交觸發的新 run 仍回報 failure。工作摘要沒有 steps，日誌下載端點回傳 BlobNotFound，無法可靠定位根因。不得把此狀態標記為通過。
