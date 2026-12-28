@@ -180,14 +180,14 @@ function stateOf(ctx: Ctx, master: number): AglaeaState {
   return modState<AglaeaState>(ctx, master, `char:1402`);
 }
 
-/** SKILL / TALENT / ULTIMATE / BASIC level with the eidolon bumps (E3: skill +2; E5: ult +2, basic +1). */
+/** SKILL / TALENT / ULTIMATE / BASIC level with the eidolon bumps (E3: skill +2, basic +1; E5: ult +2, talent +2). */
 function aglaeaLv(ctx: Ctx, self: number, char: CharacterData, kind: SkillKind): number {
   const e = eid(ctx, self);
   const base = skLevel(ctx, self, char, kind);
-  if (kind === 'basic') return Math.min(10, base + (e >= 5 ? 1 : 0));
+  if (kind === 'basic') return Math.min(10, base + (e >= 3 ? 1 : 0));
   if (kind === 'skill') return Math.min(15, base + (e >= 3 ? 2 : 0));
   if (kind === 'ult') return Math.min(15, base + (e >= 5 ? 2 : 0));
-  return Math.min(15, base + (e >= 3 ? 2 : 0));
+  return Math.min(15, base + (e >= 5 ? 2 : 0));
 }
 
 /** 憖靈技 level of 刺紋之陷: base 6, +1 at E5 (`skillLevels.skill` of the memosprite overrides the base). */
@@ -568,7 +568,8 @@ export function aglaeaKit(char: CharacterData): Kit {
       const t = targets[0] ?? ctx.enemiesOf(self)[0];
       if (t === undefined || !ctx.alive(t)) return;
       beginAttack(ctx, self);
-      applyMark(ctx, self, t);
+      // 金玫之指: the mark is only inflicted while 衣匠 is on the field.
+      if (memoOnField(ctx, self) >= 0) applyMark(ctx, self, t);
       ctx.attack(self, t, { element: el, kind: 'basic', scaling: { ATK: sv(char, 'basic', aglaeaLv(ctx, self, char, 'basic'), 0) }, toughness: char.skills.basic?.toughness ?? 10, name: char.skills.basic?.name }, 'basic', char.skills.basic?.name);
     },
   };
@@ -586,7 +587,7 @@ export function aglaeaKit(char: CharacterData): Kit {
       const row = ENHANCED_BASIC[aglaeaLv(ctx, self, char, 'basic') - 1];
       const memo = memoOnField(ctx, self);
       beginAttack(ctx, self);
-      applyMark(ctx, self, t);
+      if (memo >= 0) applyMark(ctx, self, t);
       jointHit(ctx, self, self, t, row[0], ENHANCED_BASIC_TOUGHNESS / 2, '孤鋒千吻·阿格萊雅');
       if (memo >= 0) jointHit(ctx, self, memo, t, row[2], ENHANCED_BASIC_TOUGHNESS / 2, '孤鋒千吻·衣匠');
       for (const a of adjacentFoes(ctx, self, t)) {
@@ -699,8 +700,9 @@ export function aglaeaKit(char: CharacterData): Kit {
             st.stackDone = true;
             addMemoStack(ctx, self, char);
           }
-          // 天賦 金玫之指: after attacking the marked enemy, Additional Lightning DMG equal to #1[i]% ATK.
-          if (!st.procDone) {
+          // 天賦 金玫之指: after attacking the marked enemy, Additional Lightning DMG equal to #1[i]% ATK,
+          // while 衣匠 is on the field.
+          if (!st.procDone && memoOnField(ctx, self) >= 0) {
             st.procDone = true;
             ctx.hit(self, marked, { element: el, kind: 'additional', scaling: { ATK: sv(char, 'talent', aglaeaLv(ctx, self, char, 'talent'), 0) }, name: '金玫之指·附加' });
             ctx.gainEnergy(self, TALENT_PROC_ENERGY, '金玫之指');
@@ -761,8 +763,8 @@ export function aglaeaKit(char: CharacterData): Kit {
           break;
         case 'memospriteDisappear':
           if (event.unit === memo) {
-            // A4 織運之竭: up to 1 SPD stack is kept while 衣匠 is absent.
-            st.stacks = Math.min(st.stacks, e >= 4 ? A4_KEPT_STACKS : 0);
+            // A4 織運之竭: up to 1 SPD stack is kept while 衣匠 is absent (E4 raises the cap, not the retention).
+            st.stacks = Math.min(st.stacks, A4_KEPT_STACKS);
             leaveSupreme(ctx, self);
             ctx.removeStatus(self, A2_ATK);
             // 枯草之盈: 衣匠消失時，使阿格萊雅恢復20點能量.
