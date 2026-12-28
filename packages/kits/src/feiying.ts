@@ -158,7 +158,7 @@ export function feiyingKit(char: CharacterData): Kit {
       }
       // 持有好活當賞時：追加攻擊對敵方全體造成 #2 物理歡愉傷害.
       if (certifiedBangerOf(ctx, self) > 0) {
-        const p = Math.max(0, ctx.st.punchlines);
+        const p = certifiedBangerOf(ctx, self);
         for (const t of ctx.enemiesOf(self)) {
           if (ctx.alive(t)) ctx.hit(self, t, { element: el, kind: 'elation', elationScaling: sv(char, 'talent', l, 1), punchlines: p, name: `${name}·歡愉` });
         }
@@ -167,7 +167,7 @@ export function feiyingKit(char: CharacterData): Kit {
     ctx.restoreEnergy(self, Math.round(sv(char, 'talent', l, 3)), FOXY_REASON);
     // E1: 狐狸老師攻擊後額外觸發一次歡愉技.
     if (eid(ctx, self) >= 1 && ctx.alive(self)) {
-      invokeElationSkill(ctx, self, Math.max(0, ctx.st.punchlines), { inAhaInstant: false, extraAhaTurn: false });
+      invokeElationSkill(ctx, self, certifiedBangerOf(ctx, self), { inAhaInstant: false, extraAhaTurn: false });
     }
   };
 
@@ -254,7 +254,7 @@ export function feiyingKit(char: CharacterData): Kit {
       // 持有好活當賞時：對受到攻擊的敵方目標（主目標與相鄰）造成 #7 物理歡愉傷害.
       if (certifiedBangerOf(ctx, self) > 0) {
         const tl = lv(ctx, self, 'talent');
-        const p = Math.max(0, ctx.st.punchlines);
+        const p = certifiedBangerOf(ctx, self);
         for (const x of [t, ...adj]) {
           if (ctx.alive(x)) ctx.hit(self, x, { element: el, kind: 'elation', elationScaling: sv(char, 'talent', tl, 6), punchlines: p, name: '青春•韶華無限·戰技' });
         }
@@ -296,7 +296,7 @@ export function feiyingKit(char: CharacterData): Kit {
       }
       // 持有好活當賞時的天賦歡愉傷害：至少計入等同於能量上限的好活當賞.
       if (held && foes.length) {
-        const p = Math.max(0, ctx.st.punchlines, ctx.def(self).maxEnergy);
+        const p = Math.max(certifiedBangerOf(ctx, self), ctx.def(self).maxEnergy);
         const ae = sv(char, 'talent', tl, 5) * boost;
         for (const t of ctx.enemiesOf(self)) {
           if (ctx.alive(t)) ctx.hit(self, t, { element: el, kind: 'elation', elationScaling: ae, punchlines: p, name: '青春•韶華無限·終結技' });

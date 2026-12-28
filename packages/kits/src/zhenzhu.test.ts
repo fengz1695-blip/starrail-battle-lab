@@ -113,10 +113,16 @@ describe('Pearl (1503)', () => {
     expect(aoe[0].data.base).toBeCloseTo(def * 1.0, 3);
     expect(b.st.units[0].hp).toBeCloseTo(1 + 2 * heal, 1);
     expect(b.st.units[1].hp).toBeCloseTo(b.st.units[1].maxHp * 0.5 + heal, 1);
-    // Elation extra hit: 15% (Lv6) × 爻光's stats (歡愉度 20%), one per enemy.
+    // 150308 行筆，幻造星月·好活當賞: 15% (Lv6) × 真珠's stats (歡愉度 10%, P = 25 = technique 20 + A2 5 at her turn start);
+    // 150303 終結技: 60% (Lv10) × 爻光's stats (P = max(爻光 0, 真珠 25) = 25).
+    const pSelf = certifiedBangerOf(b.ctx, 0);
+    expect(pSelf).toBe(25);
+    const selfHits = hitsSince(b, mark, '行筆，幻造星月·好活當賞');
+    expect(selfHits).toHaveLength(2);
+    expect(selfHits[0].data.base).toBeCloseTo(elation(b, 0.15, 0.1, pSelf), 3);
     const elHits = hitsSince(b, mark, '行筆，幻造星月·歡愉');
     expect(elHits).toHaveLength(2);
-    expect(elHits[0].data.base).toBeCloseTo(elation(b, 0.15, ygEl, b.st.punchlines), 3);
+    expect(elHits[0].data.base).toBeCloseTo(elation(b, 0.6, ygEl, pSelf), 3);
     expect(st(b).charges).toBe(1);
     expect(b.st.units[0].energy).toBe(20);
     // Second enhanced Basic uses the last charge; 深度學習 ends (the 美學底本 status stays), the next Basic is normal.
@@ -147,7 +153,9 @@ describe('Pearl (1503)', () => {
     // Source = 美學底本 (1102): 歡愉度 0, MERRYMAKE +15% (E2), E1 gives +10% 歡愉度 (2 Elation chars: 真珠 + 阿哈? no → 真珠 only).
     const srcEl = e.ctx.stats(1).ELATION ?? 0;
     expect(srcEl).toBe(0); // only one Elation character (真珠) → E1 gives nothing
-    expect(hit6[0].data.base).toBeCloseTo(elation(e, 2.4, srcEl, e.st.punchlines, 0.15), 3);
+    // P = max(美學底本 0, 真珠's 好活當賞 25 = technique 20 + A2 5 at her turn start).
+    expect(certifiedBangerOf(e.ctx, 0)).toBe(25);
+    expect(hit6[0].data.base).toBeCloseTo(elation(e, 2.4, srcEl, 25, 0.15), 3);
     expect(st(e).charges).toBe(1);
   });
 
@@ -307,6 +315,11 @@ describe('Pearl (1503)', () => {
     const full = hit(d, 1, 100);
     const low = hit(e, 1, 100);
     expect(low).toBeCloseTo(full * 0.7, 5);
+    // Low-HP DR (30%) + 抵禦值 block (60%) combine multiplicatively (0.7 × 0.4 = 0.28), not additively (0.1).
+    const both = make([pearl(), seele], 1);
+    addCertifiedBanger(both.ctx, 0, 5, 0);
+    both.st.units[1].hp = both.st.units[1].maxHp * 0.4;
+    expect(hit(both, 1, 100)).toBeCloseTo(full * 0.28, 5);
   });
 
   it('Elation Skill 渲染理性，解構歡愉: marks every ally; the marked next attack adds Elation DMG of its element (15% at Lv10 with 2 Elation chars, ×2 at E4)', () => {
@@ -323,7 +336,9 @@ describe('Pearl (1503)', () => {
     act(b, 2, { ability: 'basic', targets: [f] });
     const extra = hitsSince(b, mark, '渲染理性，解構歡愉');
     expect(extra).toHaveLength(1);
-    expect(extra[0].data.base).toBeCloseTo(elation(b, 0.15, 0.1, b.st.punchlines), 3);
+    // P = max(attacker 1102 0, 真珠 5 from A2 at 1102's turn start) — 好活當賞, not 笑點 (b.st.punchlines is 0 here).
+    expect(certifiedBangerOf(b.ctx, 0)).toBe(5);
+    expect(extra[0].data.base).toBeCloseTo(elation(b, 0.15, 0.1, 5), 3);
     expect(b.ctx.status(2, 'pearl:nextHit')).toBeUndefined();
     expect(b.ctx.status(1, 'pearl:nextHit')).toBeDefined();
     // E4: ratio ×2; with 4 Elation characters the multiplier is 40% (Lv10) → 80%.

@@ -310,15 +310,18 @@ export function pearlTeamAura(): Module {
       const st = stateOf(ctx, p);
       const l = plLv(ctx, p, ch, 'talent');
       const u = ctx.unit(self);
+      let moduleDr = 0;
       // Talent: allies at ≤ 50% HP take 15–37.5% less damage.
       if (u.maxHp > 0 && u.hp / u.maxHp <= sv(ch, 'talent', l, 0) + 1e-9) {
-        mods.dmgReduction = (mods.dmgReduction ?? 0) + sv(ch, 'talent', l, 3);
+        moduleDr = sv(ch, 'talent', l, 3);
       }
-      // Talent: 抵禦值 blocks 60% of the hit while the pool lasts.
+      // Talent: 抵禦值 blocks 60% of the hit while the pool lasts (stacks multiplicatively with low-HP DR).
       if (defendPool(ctx, p, ch) > 1e-9) {
-        mods.dmgReduction = (mods.dmgReduction ?? 0) + sv(ch, 'talent', l, 1);
+        const blockDr = sv(ch, 'talent', l, 1);
+        moduleDr = 1 - (1 - moduleDr) * (1 - blockDr);
         st.blockPending[String(self)] = (st.blockPending[String(self)] ?? 0) + 1;
       }
+      if (moduleDr > 0) mods.dmgReduction = (mods.dmgReduction ?? 0) + moduleDr;
     },
     preventDeath: (ctx, _self, target) => {
       const p = pearlIndex(ctx);
@@ -355,18 +358,49 @@ export function zhenzhuKit(char: CharacterData): Kit {
       ctx.attack(self, foes, { element: el, kind: 'basic', scaling: { DEF: row[0] }, toughness: TOPPLES_BASIC, name }, 'basic', name);
     }
     healAll(ctx, self, row[1], row[3]);
-    // 額外歡愉傷害：持有好活當賞（幻造星月）時 10–20%；E6 提高至 240%，使用【美學底本】的屬性值計算.
-    const e6 = eid(ctx, self) >= 6;
-    const mult = e6 ? E6_ELATION_EXTRA : isEl && certifiedBangerOf(ctx, self) > 0 ? row[4] : 0;
-    if (mult > 0 && st.base >= 0 && ctx.alive(st.base)) {
+    const selfBanger = certifiedBangerOf(ctx, self);
+    // 150308 行筆，幻造星月：真珠持有好活當賞時，額外造成 10–20%（Lv6 15%）冰屬性歡愉傷害.
+    if (isEl && selfBanger > 0) {
+      for (const t of ctx.enemiesOf(self)) {
+        if (ctx.alive(t)) {
+          ctx.hit(self, t, {
+            element: el,
+            kind: 'elation',
+            elationScaling: row[4],
+            punchlines: selfBanger,
+            name: '行筆，幻造星月·好活當賞',
+          });
+        }
+      }
+    }
+    // 150303 鑑映靈魂的底色：美學底本為歡愉命途時，攻擊後額外造成 30–75%（Lv10 60%）冰屬性歡愉傷害（使用美學底本屬性值計算）.
+    if (isEl && st.base >= 0 && ctx.alive(st.base)) {
+      const ultMult = sv(char, 'ult', plLv(ctx, self, char, 'ult'), 1);
+      const baseBanger = Math.max(certifiedBangerOf(ctx, st.base), selfBanger);
       for (const t of ctx.enemiesOf(self)) {
         if (ctx.alive(t)) {
           ctx.hit(st.base, t, {
             element: el,
             kind: 'elation',
-            elationScaling: mult,
-            punchlines: Math.max(0, ctx.st.punchlines),
-            name: `${name}·歡愉`,
+            elationScaling: ultMult,
+            punchlines: baseBanger,
+            name: '行筆，幻造星月·歡愉',
+          });
+        }
+      }
+    }
+    // E6 用一副軀殼，演算生命：強化普攻額外造成 240% 冰屬性歡愉傷害（使用美學底本屬性值計算）.
+    if (eid(ctx, self) >= 6 && st.base >= 0 && ctx.alive(st.base)) {
+      const baseBanger = Math.max(certifiedBangerOf(ctx, st.base), selfBanger);
+      const e6Name = isEl ? '行筆，幻造星月·星魂6' : '行筆，繪製末浪·歡愉';
+      for (const t of ctx.enemiesOf(self)) {
+        if (ctx.alive(t)) {
+          ctx.hit(st.base, t, {
+            element: el,
+            kind: 'elation',
+            elationScaling: E6_ELATION_EXTRA,
+            punchlines: baseBanger,
+            name: e6Name,
           });
         }
       }
@@ -628,22 +662,22 @@ export function zhenzhuKit(char: CharacterData): Kit {
               element,
               kind: 'elation',
               elationScaling: ratio,
-              punchlines: Math.max(0, ctx.st.punchlines),
+              punchlines: Math.max(certifiedBangerOf(ctx, u), certifiedBangerOf(ctx, self)),
               minElation: ctx.stats(self).ELATION ?? 0,
               name: '渲染理性，解構歡愉',
             });
           }
           break;
         }
-        case 'damage': {
-          // 抵禦值: a blocked hit consumes 抵禦值 equal to 1.5 × the damage that came through (60% blocked).
+        case 'afterHit': {
+          // 抵禦值: a blocked hit consumes 抵禦值 equal to 1.5 × the post-reduction hit damage (60% blocked, before shields).
           const key = String(event.target);
           if ((st.blockPending[key] ?? 0) <= 0) break;
           st.blockPending[key] -= 1;
           if (st.blockPending[key] <= 0) delete st.blockPending[key];
           if (ctx.def(event.source).side !== 'enemy') break;
-          if (event.amount <= 0) break;
-          st.defendUsed += event.amount * 1.5;
+          if (event.damage <= 0) break;
+          st.defendUsed += event.damage * 1.5;
           const per = sv(char, 'talent', plLv(ctx, self, char, 'talent'), 4);
           const points = Math.floor(st.defendUsed / per);
           if (points > 0) {

@@ -130,7 +130,7 @@ describe('Silver Wolf LV.999 (1506)', () => {
     act(b, 0, { ability: 'basic', targets: [f] });
     const skillEl = hitsSince(b, mark, '有我在，把把都是順風局'); // basic elation
     expect(skillEl).toHaveLength(1);
-    expect(skillEl[0].data.base).toBeCloseTo(elation(b, 0.4, 0.1, 0), 3);
+    expect(skillEl[0].data.base).toBeCloseTo(elation(b, 0.4, 0.1, 10), 3);
     mark = b.st.log.length;
     act(b, 0, { ability: 'skill', targets: [f] });
     expect(hitsSince(b, mark, '有我在，把把都是順風局')).toHaveLength(1);
@@ -144,11 +144,11 @@ describe('Silver Wolf LV.999 (1506)', () => {
     const elBounce = hitsSince(c, mark2, '獎勵關：「狼尊時刻」');
     expect(elBounce).toHaveLength(100);
     void atk;
-    // Hidden 20 → no stack bonus; P = 笑點 at hit time (0).
+    // Hidden 20 → no stack bonus; P = Certified Banger held (10).
     const hit = elBounce[0];
-    expect(hit.data.base).toBeCloseTo(elation(c, 2.4 / 100, 0.1, 0), 3);
+    expect(hit.data.base).toBeCloseTo(elation(c, 2.4 / 100, 0.1, 10), 3);
     const elFinal = hitsSince(c, mark2, '獎勵關：「狼尊時刻」·最後一擊');
-    expect(elFinal[0].data.base).toBeCloseTo(elation(c, 1.0, 0.1, c.st.punchlines), 3);
+    expect(elFinal[0].data.base).toBeCloseTo(elation(c, 1.0, 0.1, 10), 3);
   });
 
   it('頭號補給盲盒: SP spent inside the field while holding 好活當賞 rolls the fixed probability (100% → ×0.2 after each trigger); one of 超超超大劍 / 爆爆爆炸蛋 (+2 SP) / 怪怪怪味豆 (+3 笑點) each time', () => {
@@ -159,7 +159,7 @@ describe('Silver Wolf LV.999 (1506)', () => {
     let mark = b.st.log.length;
     act(b, 1, { ability: 'skill', targets: [f] }); // 1102 spends 1 SP
     expect(hitsSince(b, mark, '頭號補給盲盒')).toHaveLength(1);
-    expect(hitsSince(b, mark, '頭號補給盲盒')[0].data.base).toBeCloseTo(elation(b, 0.9, 0.1, 0), 3);
+    expect(hitsSince(b, mark, '頭號補給盲盒')[0].data.base).toBeCloseTo(elation(b, 0.9, 0.1, 10), 3);
     expect(st(b).boxProb).toBeCloseTo(0.2, 9);
     // Forced 100% rolls: each box resolves exactly one of the three effects.
     let trueHits = 0;
@@ -205,14 +205,13 @@ describe('Silver Wolf LV.999 (1506)', () => {
     invokeElationSkill(d.ctx, 0, 50, { inAhaInstant: true, extraAhaTurn: false });
     const hits = hitsSince(d, mark, '崩壞級傷害演示');
     expect(hits).toHaveLength(6);
-    expect(hits[0].data.base).toBeCloseTo(elation(d, 0.9, 0.1, 10), 3);
+    expect(hits[0].data.base).toBeCloseTo(elation(d, 0.9, 0.1, 50), 3);
     expect(st(d).boxProb).toBe(1); // reset to the initial probability
     // E4: counts 5× more 笑點 → P = 10 × 6 = 60.
     const e = make([yl({ eidolon: 4 }), seele], 2);
     castUlt(e);
-    e.ctx.addPunchlines(10, 0);
     const markE = e.st.log.length;
-    invokeElationSkill(e.ctx, 0, 0, { inAhaInstant: true, extraAhaTurn: false });
+    invokeElationSkill(e.ctx, 0, 10, { inAhaInstant: true, extraAhaTurn: false });
     // E4 also has E3 → Elation Skill Lv11: 94.5%.
     expect(hitsSince(e, markE, '崩壞級傷害演示')[0].data.base).toBeCloseTo(elation(e, 0.945, 0.1, 60), 3);
   });
@@ -274,8 +273,8 @@ describe('Silver Wolf LV.999 (1506)', () => {
     const mark = c.st.log.length;
     act(c, 0, { ability: 'basicEnh', targets: [] });
     const hits = hitsSince(c, mark, '獎勵關：「狼尊時刻」');
-    // E6 also brings E3 → Basic Lv7 (264% total, 110% final); 隱藏分 20 → no stack bonus; P = 笑點 when the hit resolves.
-    expect(hits[0].data.base).toBeCloseTo(elation(c, 2.64 / 100, 0.1, 0, 0.5), 3);
+    // E6 also brings E3 → Basic Lv7 (264% total, 110% final); 隱藏分 20 → no stack bonus; P = Certified Banger (10).
+    expect(hits[0].data.base).toBeCloseTo(elation(c, 2.64 / 100, 0.1, 10, 0.5), 3);
     expect(c.ctx.status(0, 'yl:e6')).toBeUndefined(); // removed after the cast
   });
 

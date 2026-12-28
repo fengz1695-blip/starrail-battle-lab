@@ -204,7 +204,7 @@ export function yinlangKit(char: CharacterData): Kit {
     if (!foes.length) return;
     const l = lv(ctx, self, 'ult');
     const label = opts?.label ?? '頭號補給盲盒';
-    const p = Math.max(0, opts?.punchlines ?? ctx.st.punchlines);
+    const p = Math.max(0, opts?.punchlines ?? certifiedBangerOf(ctx, self));
     const scaling = sv(char, 'ult', l, 2); // #3: 45–112.5% (Lv10 90%), split equally
     let total = 0;
     for (const t of foes) {
@@ -321,7 +321,7 @@ export function yinlangKit(char: CharacterData): Kit {
         const t = randomFoe(ctx, self);
         if (t < 0) break;
         if (held) {
-          const spec = { element: el, kind: 'elation' as const, elationScaling: (total / segments) * dmgMult, punchlines: Math.max(0, ctx.st.punchlines), toughness: 0.2, name };
+          const spec = { element: el, kind: 'elation' as const, elationScaling: (total / segments) * dmgMult, punchlines: certifiedBangerOf(ctx, self), toughness: 0.2, name };
           if (!madeAttack) { madeAttack = true; ctx.attack(self, t, spec, 'basic', name); } else ctx.hit(self, t, spec);
         } else {
           const spec = { element: el, kind: 'basic' as const, scaling: { ATK: (total / segments) * dmgMult }, toughness: 0.2, name };
@@ -335,7 +335,7 @@ export function yinlangKit(char: CharacterData): Kit {
         const per = (finalMult * dmgMult) / foes.length;
         const finalName = '獎勵關：「狼尊時刻」·最後一擊';
         for (const t of foes) {
-          if (held) ctx.hit(self, t, { element: el, kind: 'elation', elationScaling: per, punchlines: Math.max(0, ctx.st.punchlines), toughness: 30, name: finalName });
+          if (held) ctx.hit(self, t, { element: el, kind: 'elation', elationScaling: per, punchlines: certifiedBangerOf(ctx, self), toughness: 30, name: finalName });
           else ctx.hit(self, t, { element: el, kind: 'basic', scaling: { ATK: per }, toughness: 30, name: finalName });
         }
       }
@@ -360,7 +360,7 @@ export function yinlangKit(char: CharacterData): Kit {
       ctx.attack(self, t, { element: el, kind: 'basic', scaling: { ATK: sv(char, 'basic', l, 0) }, toughness: 10, name: char.skills.basic?.name }, 'basic', char.skills.basic?.name);
       if (certifiedBangerOf(ctx, self) > 0) {
         const tl = lv(ctx, self, 'talent');
-        ctx.hit(self, t, { element: el, kind: 'elation', elationScaling: sv(char, 'talent', tl, 2), punchlines: Math.max(0, ctx.st.punchlines), name: '有我在，把把都是順風局' });
+        ctx.hit(self, t, { element: el, kind: 'elation', elationScaling: sv(char, 'talent', tl, 2), punchlines: certifiedBangerOf(ctx, self), name: '有我在，把把都是順風局' });
       }
     },
   };
@@ -389,7 +389,7 @@ export function yinlangKit(char: CharacterData): Kit {
       ctx.attack(self, foes, { element: el, kind: 'skill', scaling: { ATK: sv(char, 'skill', l, 0) }, toughness: 10, name: char.skills.skill?.name }, 'skill', char.skills.skill?.name);
       if (certifiedBangerOf(ctx, self) > 0) {
         const tl = lv(ctx, self, 'talent');
-        const p = Math.max(0, ctx.st.punchlines);
+        const p = certifiedBangerOf(ctx, self);
         for (const x of foes) {
           if (ctx.alive(x)) ctx.hit(self, x, { element: el, kind: 'elation', elationScaling: sv(char, 'talent', tl, 2), punchlines: p, name: '有我在，把把都是順風局' });
         }
@@ -507,7 +507,7 @@ export function yinlangKit(char: CharacterData): Kit {
       // 崩壞級傷害演示: 6 random hits of 45–112.5% Elation DMG; resets the box probability.
       const row = ELATION_ENHANCED[Math.max(1, Math.min(ELATION_ENHANCED.length, l)) - 1];
       const hits = Math.round(row[1]);
-      const p = Math.max(0, ctx.st.punchlines) * (eid(ctx, self) >= 4 ? 6 : 1); // E4: counts 5× more 笑點
+      const p = Math.max(0, punchlines) * (eid(ctx, self) >= 4 ? 6 : 1); // E4: counts 5× more 笑點
       const targets: number[] = [];
       const name = '崩壞級傷害演示';
       for (let k = 0; k < hits; k++) {

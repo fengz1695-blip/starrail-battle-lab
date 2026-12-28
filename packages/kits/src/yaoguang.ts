@@ -115,8 +115,8 @@ function ygLv(ctx: Ctx, self: number, char: CharacterData, kind: SkillKind): num
   const e = eid(ctx, self);
   const base = skLevel(ctx, self, char, kind);
   if (kind === 'basic') return Math.min(10, base + (e >= 3 ? 1 : 0));
-  if (kind === 'ult') return Math.min(15, base + (e >= 5 ? 2 : 0));
-  return Math.min(15, base + (e >= 3 ? 2 : 0));
+  if (kind === 'skill') return Math.min(15, base + (e >= 3 ? 2 : 0));
+  return Math.min(15, base + (e >= 5 ? 2 : 0));
 }
 
 /** Elation Skill level: base 10, +1 at E3, +1 at E5 (capped at 15). */
@@ -200,7 +200,7 @@ function happyTrigger(ctx: Ctx, self: number, char: CharacterData, attacker: num
     element,
     kind: 'elation',
     elationScaling: mult,
-    punchlines: Math.max(0, ctx.st.punchlines),
+    punchlines: Math.max(certifiedBangerOf(ctx, attacker), certifiedBangerOf(ctx, self)),
     minElation: ctx.stats(self).ELATION ?? 0,
     name: '大吉大利',
   });

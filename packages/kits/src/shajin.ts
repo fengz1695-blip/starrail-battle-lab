@@ -278,7 +278,7 @@ export function shajinKit(char: CharacterData): Kit {
       if (foes.length) {
         ctx.attack(self, foes, { element: el, kind: 'skill', scaling: { ATK: sv(char, 'skill', l, 0) }, toughness: 10, name }, 'skill', name);
         if (certifiedBangerOf(ctx, self) > 0) {
-          const p = Math.max(0, ctx.st.punchlines);
+          const p = certifiedBangerOf(ctx, self);
           for (const t of foes) {
             if (ctx.alive(t)) ctx.hit(self, t, { element: el, kind: 'elation', elationScaling: sv(char, 'talent', tl, 1), punchlines: p, name: '拋注，聽深淵回響·戰技' });
           }
@@ -311,7 +311,7 @@ export function shajinKit(char: CharacterData): Kit {
       if (foes.length) {
         ctx.attack(self, foes, { element: el, kind: 'ult', scaling: { ATK: sv(char, 'ult', l, 0) }, toughness: 20, name }, 'ult', name);
         if (certifiedBangerOf(ctx, self) > 0) {
-          const p = Math.max(0, ctx.st.punchlines);
+          const p = certifiedBangerOf(ctx, self);
           for (const t of foes) {
             if (ctx.alive(t)) ctx.hit(self, t, { element: el, kind: 'elation', elationScaling: sv(char, 'talent', tl, 2), punchlines: p, name: '拋注，聽深淵回響·終結技' });
           }

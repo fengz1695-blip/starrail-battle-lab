@@ -84,12 +84,23 @@ describe('Yao Guang (1502)', () => {
     act(b, 1, { ability: 'basic', targets: [f] });
     const one = hitsSince(b, mark, '大吉大利');
     expect(one).toHaveLength(1);
-    // Talent Lv10: 20% Elation DMG; attacker 1102's 歡愉度 0 < 爻光's 10% → hers is used; P = current 笑點.
-    expect(one[0].data.base).toBeCloseTo(elation(b, 0.2, 0.1, b.st.punchlines), 3);
+    // Talent Lv10: 20% Elation DMG; attacker 1102's 歡愉度 0 < 爻光's 10% → hers is used; P = Certified Banger (5).
+    expect(one[0].data.base).toBeCloseTo(elation(b, 0.2, 0.1, 5), 3);
     // A Skill spends a Skill Point (and the Basic before it gained one): two triggers.
     mark = b.st.log.length;
     act(b, 1, { ability: 'skill', targets: [f] });
     expect(hitsSince(b, mark, '大吉大利')).toHaveLength(2);
+    // E3 keeps Talent at Lv10 (20%); E5 raises Talent to Lv12 (22%).
+    const e3 = make([yg({ eidolon: 3 }), seele]);
+    addCertifiedBanger(e3.ctx, 0, 5, 0);
+    const m3 = e3.st.log.length;
+    act(e3, 1, { ability: 'basic', targets: [f0(e3)] });
+    expect(hitsSince(e3, m3, '大吉大利')[0].data.base).toBeCloseTo(elation(e3, 0.2, 0.1, 5), 3);
+    const e5 = make([yg({ eidolon: 5 }), seele]);
+    addCertifiedBanger(e5.ctx, 0, 5, 0);
+    const m5 = e5.st.log.length;
+    act(e5, 1, { ability: 'basic', targets: [f0(e5)] });
+    expect(hitsSince(e5, m5, '大吉大利')[0].data.base).toBeCloseTo(elation(e5, 0.22, 0.1, 5), 3);
   });
 
   it('Ultimate: +5 笑點, an Aha Instant counting a fixed 20 笑點 without consuming, allies RES PEN +20% (Lv10) for 3 turns', () => {
