@@ -290,4 +290,39 @@ describe('Hoolay native summon and Moon Rage mechanics', () => {
     expect(battle.st.units[queue].av).toBeGreaterThan(0);
     expect(battle.st.units[countdown].alive).toBe(true);
   });
+
+  it('applies the Xuanzhao wolf Moon Rage bleed only while Moon Rage is active', () => {
+    const battle = createSimulation(baseConfig());
+    const wolf = indexOf(battle, (i) => battle.defs[i].enemySummonKind === 'wolf' && /玄爪狼卒/.test(battle.defs[i].name));
+    const ally = 0;
+
+    expect(wolf).toBeGreaterThanOrEqual(0);
+    battle.ctx.summonEnemyUnit(wolf, indexOf(battle, (i) => battle.defs[i].key.startsWith('enemy:2034010:')));
+    battle.defs[wolf].kit.abilities.skill!.use(battle.ctx, wolf, []);
+    expect(battle.ctx.status(ally, 'enemy:hoolay:wolf-bleed')).toBeUndefined();
+
+    battle.ctx.apply(wolf, { id: MOON_RAGE, name: '月狂', kind: 'buff', stats: { SPD_P: 0.3 } }, wolf);
+    battle.defs[wolf].kit.abilities.skill!.use(battle.ctx, wolf, []);
+    expect(battle.ctx.status(ally, 'enemy:hoolay:wolf-bleed')).toBeDefined();
+  });
+
+  it('applies the Eclipsing Moon wolf self-heal only during Moon Rage', () => {
+    const battle = createSimulation(baseConfig('2034017'));
+    const wolf = indexOf(battle, (i) => battle.defs[i].enemySummonKind === 'wolf' && /蚀月狼卒/.test(battle.defs[i].name));
+    const hoolay = indexOf(battle, (i) => battle.defs[i].key.startsWith('enemy:2034017:'));
+    expect(wolf).toBeGreaterThanOrEqual(0);
+
+    battle.ctx.summonEnemyUnit(wolf, hoolay);
+    const maxHp = battle.defs[wolf].maxHp;
+    battle.st.units[wolf].hp = maxHp * 0.5;
+    battle.defs[wolf].kit.abilities.skill!.use(battle.ctx, wolf, []);
+    const hpWithoutMoonRage = battle.st.units[wolf].hp;
+
+    battle.st.units[wolf].hp = maxHp * 0.5;
+    battle.ctx.apply(wolf, { id: MOON_RAGE, name: '月狂', kind: 'buff', stats: { SPD_P: 0.3 } }, hoolay);
+    battle.defs[wolf].kit.abilities.skill!.use(battle.ctx, wolf, []);
+    expect(battle.st.units[wolf].hp).toBeGreaterThan(hpWithoutMoonRage);
+    expect(battle.st.units[wolf].hp).toBeCloseTo(maxHp * 0.8, 4);
+  });
+
 });
