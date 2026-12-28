@@ -296,4 +296,25 @@ describe('boss behaviour scripts', () => {
     expect(castRecording(d, tok, 'Skill01')[0].specs[0]).toMatchObject({ atk: 3.5, toughness: 10 });
     expect(castRecording(d, tok, 'Skill02')[0].specs.every((spec) => spec.atk === 3.5 && spec.toughness === 10)).toBe(true);
   });
+
+  it('set E — the remaining set B variants are scripted with their own parameters (3-phase 盗火行者／蝗災／帕姆王, 火花大會 5014016, 吞神子嗣 5023021／5023022, 天谴先锋 4013011)', () => {
+    for (const id of ['4034016', '4034017', '4034019', '3024032', '3024033', '3024034', '4013011', '5014016', '5014021', '5014025', '5022020', '5023021', '5023022']) {
+      expect(buildEnemyUnit({ enemyId: id }, 4).kit.id, id).toBe('enemy-script');
+    }
+    expect(bossScriptFor('4034016')!.rotation[3]).toEqual(['Skill08', 'Skill04']);
+    const c = battleWith('5014021');
+    const king = enemyOf(c, '5014021');
+    expect(castRecording(c, king, 'Skill02')[0].specs.every((spec) => spec.atk === 2.7 && spec.toughness === 10)).toBe(true);
+    expect(castRecording(c, king, 'Skill06')[0].specs.every((spec) => spec.atk === 3.5 && spec.toughness === 15)).toBe(true);
+    const d = battleWith('5014025');
+    expect(castRecording(d, enemyOf(d, '5014025'), 'Skill06')[0].specs.every((spec) => spec.atk === 5 && spec.toughness === 15)).toBe(true);
+    const e = battleWith('5022020');
+    expect(castRecording(e, enemyOf(e, '5022020'), 'Skill01')[0].specs[0].atk).toBe(3);
+    const f = battleWith('5023021');
+    expect(castRecording(f, enemyOf(f, '5023021'), 'Skill01')[0].specs[0].atk).toBe(1.5);
+    const g = battleWith('5023022');
+    expect(castRecording(g, enemyOf(g, '5023022'), 'Skill01')[0].specs[0].atk).toBe(2);
+    const h = battleWith('5014016');
+    expect(castRecording(h, enemyOf(h, '5014016'), 'Skill02')[0].specs.every((spec) => spec.atk === 3.5)).toBe(true);
+  });
 });
