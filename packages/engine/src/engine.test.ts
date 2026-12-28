@@ -224,6 +224,15 @@ describe('action value', () => {
     near(b.st.units[1].av, 10000 / 25); // and it starts a fresh, slower action bar
   });
 
+  it('keeps delays applied to a scheduled extra turn when its AV marker is restored', () => {
+    const b = duel({ modules: [recorder().module] }, { spd: 50, enemy: { maxToughness: 1e6 } });
+    b.ctx.scheduleExtraTurn(1, 40);
+    near(b.st.units[1].av, 40);
+    b.ctx.delay(1, 0.25); // 25% of a 200 AV bar at 50 SPD = 50 AV
+    near(b.st.units[1].av, 90);
+    near(b.st.units[1].scheduledExtraAv ?? -1, 90);
+  });
+
   it('advances, delays and grants extra turns', () => {
     const rec = recorder();
     const b = duel({ modules: [rec.module] }, { spd: 50, enemy: { maxToughness: 1e6 } }); // unbreakable: a break would delay it
