@@ -145,6 +145,60 @@ describe('Hoolay native summon and Moon Rage mechanics', () => {
     expect(battle.st.units[otherBoss].av).toBeGreaterThan(before[otherBoss]);
   });
 
+  it('reduces Irate once per ally attack and resets it to the raw reset value at zero', () => {
+    const battle = createSimulation(baseConfig());
+    const hoolay = indexOf(battle, (i) => battle.defs[i].key.startsWith('enemy:2034010:'));
+    const ally = 0;
+
+    // Four Hoolay attacks trigger Moon Rage; the triggering attack also adds its two Irate stacks.
+    for (let n = 0; n < 4; n++) battle.ctx.emit({ type: 'afterAttack', unit: hoolay, kind: 'skill', targets: [ally] });
+    expect(battle.ctx.stacks(hoolay, IRATE)).toBe(5);
+
+    battle.ctx.emit({ type: 'afterAttack', unit: ally, kind: 'skill', targets: [hoolay] });
+    expect(battle.ctx.stacks(hoolay, IRATE)).toBe(4);
+    battle.ctx.emit({ type: 'afterAttack', unit: ally, kind: 'ult', targets: [hoolay] });
+    expect(battle.ctx.stacks(hoolay, IRATE)).toBe(3);
+    battle.ctx.emit({ type: 'afterAttack', unit: ally, kind: 'fua', targets: [hoolay] });
+    expect(battle.ctx.stacks(hoolay, IRATE)).toBe(4);
+  });
+
+  it('adds one Irate stack for a deployed Hoolay wolf attack, without treating unrelated enemies as pack members', () => {
+    const battle = createSimulation({
+      ...baseConfig(),
+      enemies: [
+        { enemyId: '2034010', level: 85, growth: 1, hpMult: 100, atkMult: 0.05 },
+        { enemyId: '1005010', level: 85, growth: 1, hpMult: 100, atkMult: 0.05 },
+      ],
+    });
+    const hoolay = indexOf(battle, (i) => battle.defs[i].key.startsWith('enemy:2034010:'));
+    const wolf = indexOf(battle, (i) => battle.defs[i].enemySummonKind === 'wolf');
+    const unrelated = indexOf(battle, (i) => battle.defs[i].key.startsWith('enemy:1005010:'));
+    const queue = indexOf(battle, (i) => battle.defs[i].enemySummonKind === 'queue');
+
+    battle.defs[queue].kit.abilities.queue!.use(battle.ctx, queue, []);
+    for (let n = 0; n < 4; n++) battle.ctx.emit({ type: 'afterAttack', unit: hoolay, kind: 'skill', targets: [0] });
+    expect(battle.ctx.stacks(hoolay, IRATE)).toBe(5);
+
+    battle.ctx.emit({ type: 'afterAttack', unit: wolf, kind: 'skill', targets: [0] });
+    expect(battle.ctx.stacks(hoolay, IRATE)).toBe(6);
+    battle.ctx.emit({ type: 'afterAttack', unit: unrelated, kind: 'skill', targets: [0] });
+    expect(battle.ctx.stacks(hoolay, IRATE)).toBe(6);
+  });
+
+  it('allows Effect RES to resist Fear after Fear Lingering expires', () => {
+    const battle = createSimulation(baseConfig());
+    const hoolay = indexOf(battle, (i) => battle.defs[i].key.startsWith('enemy:2034010:'));
+    const ally = 0;
+    battle.ctx.apply(ally, { id: 'test:effect-res', name: '效果抵抗測試', kind: 'buff', stats: { EFFECT_RES: 1 } }, ally);
+    const lingering = battle.ctx.apply(ally, { id: 'enemy:hoolay:fear-lingering', name: '恐懼萦繞', kind: 'debuff', turns: 2 }, hoolay);
+    lingering.remaining = 1;
+
+    battle.ctx.emit({ type: 'turnStart', unit: ally, extra: false });
+    expect(battle.ctx.status(ally, 'enemy:hoolay:fear-lingering')).toBeUndefined();
+    expect(battle.ctx.status(ally, 'enemy:hoolay:fear')).toBeUndefined();
+    expect(battle.st.log.some((entry) => entry.text.includes('恐懼 控制被效果抵抗'))).toBe(true);
+  });
+
   it('allows an ally to remove Fear Lingering by attacking Hoolay outside Moon Rage', () => {
     const battle = createSimulation(baseConfig());
     const hoolay = indexOf(battle, (i) => battle.defs[i].key.startsWith('enemy:2034010:'));
