@@ -78,6 +78,26 @@ describe('Hoolay native summon and Moon Rage mechanics', () => {
     expect(battle.ctx.status(wolf, MOON_RAGE)).toBeUndefined();
   });
 
+  it('uses each summoned wolf passive speed for Moon Rage instead of Hoolay speed', () => {
+    const battle = createSimulation(baseConfig());
+    const hoolay = indexOf(battle, (i) => battle.defs[i].key.startsWith('enemy:2034010:'));
+    const queue = indexOf(battle, (i) => battle.defs[i].enemySummonKind === 'queue');
+    const wolf = indexOf(battle, (i) => battle.defs[i].enemySummonKind === 'wolf');
+    const hoolayBaseSpeed = battle.ctx.stats(hoolay).SPD ?? 0;
+
+    battle.defs[queue].kit.abilities.queue!.use(battle.ctx, queue, []);
+    const wolfBaseSpeed = battle.ctx.stats(wolf).SPD ?? 0;
+    expect(wolfBaseSpeed).toBeGreaterThan(0);
+
+    for (let n = 0; n < 4; n++) battle.ctx.emit({ type: 'afterAttack', unit: hoolay, kind: 'skill', targets: [0] });
+
+    // Standard Hoolay P01 uses +40% SPD; the wolf's own Skill02 uses +30% SPD.
+    expect(battle.ctx.status(hoolay, MOON_RAGE)).toBeDefined();
+    expect(battle.ctx.status(wolf, MOON_RAGE)).toBeDefined();
+    expect(battle.ctx.stats(hoolay).SPD).toBeCloseTo(hoolayBaseSpeed * 1.4, 6);
+    expect(battle.ctx.stats(wolf).SPD).toBeCloseTo(wolfBaseSpeed * 1.3, 6);
+  });
+
   it('builds Irate from enemy attacks and inserts the special finisher at its threshold', () => {
     const battle = createSimulation(baseConfig());
     const hoolay = indexOf(battle, (i) => battle.defs[i].key.startsWith('enemy:2034010:'));
