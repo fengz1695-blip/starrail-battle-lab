@@ -80,6 +80,32 @@ describe('Hoolay native summon and Moon Rage mechanics', () => {
     expect(battle.ctx.status(wolf, MOON_RAGE)).toBeUndefined();
   });
 
+  it('clears transient combat state when a defeated Hoolay wolf is summoned again', () => {
+    const battle = createSimulation(baseConfig());
+    const hoolay = indexOf(battle, (i) => battle.defs[i].key.startsWith('enemy:2034010:'));
+    const wolf = indexOf(battle, (i) => battle.defs[i].enemySummonKind === 'wolf');
+
+    expect(wolf).toBeGreaterThanOrEqual(0);
+    expect(battle.ctx.summonEnemyUnit(wolf, hoolay)).toBe(true);
+    battle.ctx.apply(wolf, { id: 'test:stale-wolf-debuff', name: '舊狀態', kind: 'debuff', turns: 3 }, hoolay);
+    battle.st.units[wolf].broken = true;
+    battle.st.units[wolf].extraNext = true;
+    battle.st.units[wolf].scheduledExtraAv = 123;
+    battle.st.units[wolf].av = 456;
+
+    expect(battle.ctx.dismissEnemySummonUnit(wolf)).toBe(true);
+    expect(battle.ctx.status(wolf, 'test:stale-wolf-debuff')).toBeDefined();
+    expect(battle.ctx.summonEnemyUnit(wolf, hoolay)).toBe(true);
+
+    // Enemy summon reuse must not carry old statuses, break state or queued extra-turn timing.
+    expect(battle.ctx.status(wolf, 'test:stale-wolf-debuff')).toBeUndefined();
+    expect(battle.st.units[wolf].broken).toBe(false);
+    expect(battle.st.units[wolf].extraNext).toBe(false);
+    expect(battle.st.units[wolf].scheduledExtraAv).toBeUndefined();
+    expect(battle.st.units[wolf].hp).toBeCloseTo(battle.st.units[wolf].maxHp, 6);
+    expect(battle.st.units[wolf].av).toBeGreaterThan(0);
+  });
+
   it('uses each summoned wolf passive speed for Moon Rage instead of Hoolay speed', () => {
     const battle = createSimulation(baseConfig());
     const hoolay = indexOf(battle, (i) => battle.defs[i].key.startsWith('enemy:2034010:'));
