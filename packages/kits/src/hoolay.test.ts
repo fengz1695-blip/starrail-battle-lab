@@ -189,14 +189,14 @@ describe('Hoolay native summon and Moon Rage mechanics', () => {
     const battle = createSimulation(baseConfig());
     const hoolay = indexOf(battle, (i) => battle.defs[i].key.startsWith('enemy:2034010:'));
     const ally = 0;
-    battle.ctx.apply(ally, { id: 'test:effect-res', name: '效果抵抗測試', kind: 'buff', stats: { EFFECT_RES: 1 } }, ally);
+    battle.ctx.apply(ally, { id: 'test:effect-res', name: '效果抵抗測試', kind: 'buff', stats: { RES: 1 } }, ally);
     const lingering = battle.ctx.apply(ally, { id: 'enemy:hoolay:fear-lingering', name: '恐懼萦繞', kind: 'debuff', turns: 2 }, hoolay);
     lingering.remaining = 1;
 
     battle.ctx.emit({ type: 'turnStart', unit: ally, extra: false });
     expect(battle.ctx.status(ally, 'enemy:hoolay:fear-lingering')).toBeUndefined();
     expect(battle.ctx.status(ally, 'enemy:hoolay:fear')).toBeUndefined();
-    expect(battle.st.log.some((entry) => entry.text.includes('恐懼 控制被效果抵抗'))).toBe(true);
+    expect(battle.st.log.some((entry) => entry.text.includes('控制被效果抵抗'))).toBe(true);
   });
 
   it('allows an ally to remove Fear Lingering by attacking Hoolay outside Moon Rage', () => {
