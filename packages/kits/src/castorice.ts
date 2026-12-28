@@ -40,7 +40,8 @@ import { adjacentFoes, eid, modState, pick, skLevel, sv, type SkillKind } from '
  * Approximations / known gaps:
  *   - 死龍's turn dumps every breath at once (the community rotation); the player may also spread them over its
  *     3 turns.
- *   - Only characters (not other memosprites / summons) pay the Skills' HP cost.
+ *   - Non-memosprite summons (e.g. countdown markers) do not pay the Skills' HP cost; every ally target
+ *     (characters and deployed memosprites, 死龍 excluded) does.
  *   - Damage that scales with 遐蝶's Max HP is dealt by 死龍 through `baseOverride` (its own HP pool is the 新蕊
  *     cap), so 死龍's hits use its inherited CRIT / DMG panel.
  *   - E1 is evaluated per target before each hit; hits that carry it are resolved one `ctx.attack` per target.
@@ -274,10 +275,10 @@ function syncDomain(ctx: Ctx, master: number, char: CharacterData): void {
   }
 }
 
-/** E4 擁悲憐哀歌安眠: while 遐蝶 is in the team, allies receive 20% more healing. */
+/** E4 擁悲憐哀歌安眠: while 遐蝶 is in the team, ally targets receive 20% more healing. */
 function syncE4(ctx: Ctx, master: number): void {
   if (eid(ctx, master) < 4) return;
-  for (const a of ctx.alliesOf(master)) {
+  for (const a of ctx.teamTargetsOf(master)) {
     if (ctx.alive(a) && !ctx.status(a, E4_HEAL)) ctx.apply(a, { id: E4_HEAL, name: '擁悲憐哀歌安眠', kind: 'buff', stats: { HEAL_RECEIVED: E4_HEAL_RECEIVED }, manualTurns: true, durationLabel: '遐蝶在場' }, master);
   }
 }
@@ -305,8 +306,8 @@ function summonDragon(ctx: Ctx, master: number, char: CharacterData, hpRatio = 1
   syncDomain(ctx, master, char);
   if (eid(ctx, master) >= 6) ctx.apply(dragon, { id: E6_DRAGON, name: '待流年奔湧破繭', kind: 'buff', stats: { Quantum_RES_PEN: E6_RES_PEN }, manualTurns: true, durationLabel: '死龍在場' }, master);
   if (fresh) {
-    // 震徹寂壤的怒嘯: 死龍被召喚時，我方全體造成的傷害提高10%，持續3回合.
-    for (const a of ctx.alliesOf(master)) {
+    // 震徹寂壤的怒嘯: 死龍被召喚時，我方全體造成的傷害提高10%，持續3回合（含死龍自身與其他憶靈）.
+    for (const a of ctx.teamTargetsOf(master)) {
       if (ctx.alive(a)) ctx.apply(a, { id: ROAR, name: '震徹寂壤的怒嘯', kind: 'buff', stats: { DMG_P: ROAR_DMG }, turns: ROAR_TURNS }, master);
     }
     // E2 以撲翼繁花加冕: 2 層【熾意】 and 遐蝶 advances 100%.
@@ -334,7 +335,7 @@ function runWing(ctx: Ctx, master: number): void {
     ctx.attack(master, t, { element: 'Quantum', kind: 'fua', scaling: { HP: row[0] }, toughness: WING_TOUGHNESS, ...(boost > 0 ? { finalDmg: boost } : {}), name }, 'fua', name);
   }
   // 同時為我方全體回復等同於遐蝶 #3[i]% 生命上限 + #4[i] 點的生命值.
-  for (const a of ctx.alliesOf(master)) {
+  for (const a of ctx.teamTargetsOf(master)) {
     if (ctx.alive(a)) ctx.heal(master, a, { HP: row[2] }, row[3]);
   }
   ctx.note(`天賦·灼掠幽墟的晦翼：${hits} 次隨機單體傷害，並為全體回復生命`);
@@ -356,11 +357,12 @@ function hurtDragon(ctx: Ctx, master: number, dragon: number, amount: number): v
   void master;
 }
 
-/** Both Skills: consume `ratio` of every ally's current HP (never below 1). Returns the HP lost in total. */
+/** Both Skills: consume `ratio` of every ally target's current HP (never below 1; 死龍 excluded). Returns the HP lost in total. */
 function drainAllies(ctx: Ctx, master: number, ratio: number): number {
+  const dragon = dragonOf(ctx, master);
   let total = 0;
-  for (const a of ctx.alliesOf(master)) {
-    if (!ctx.alive(a)) continue;
+  for (const a of ctx.teamTargetsOf(master)) {
+    if (!ctx.alive(a) || a === dragon) continue;
     total += ctx.consumeHp(a, ctx.unit(a).hp * ratio, master);
   }
   return total;
@@ -675,11 +677,17 @@ export function castoriceKit(char: CharacterData): Kit {
           syncE4(ctx, self);
           syncDomain(ctx, self, char);
           break;
+        case 'memospriteSummon':
+          // E4 covers memosprites summoned mid-battle too.
+          syncE4(ctx, self);
+          break;
         case 'enemyEnter':
           syncDomain(ctx, self, char);
           break;
         case 'hpLoss': {
-          if (ctx.def(event.unit).side !== 'ally' || ctx.def(event.unit).summon) break;
+          const d = ctx.def(event.unit);
+          // 我方全體（含其他憶靈）每損失 1 點生命值：天賦層數 + 新蕊／死龍生命轉化.
+          if (d.side !== 'ally' || (d.summon && !d.memosprite)) break;
           onAllyHpLoss(ctx, self, char, event.unit, event.amount);
           break;
         }
@@ -688,7 +696,7 @@ export function castoriceKit(char: CharacterData): Kit {
           if (event.amount <= 0) break;
           const t = event.target;
           const d = ctx.def(t);
-          if (d.side !== 'ally' || d.memosprite || !ctx.alive(self)) break;
+          if (d.side !== 'ally' || (d.summon && !d.memosprite) || d.kit.id === NETHERWING_KIT_ID || !ctx.alive(self)) break;
           const cap = A2_PARAMS[1] * ctx.def(self).maxEnergy;
           const key = String(t);
           const room = Math.max(0, cap - (st.converted[key] ?? 0));

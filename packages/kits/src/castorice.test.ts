@@ -63,6 +63,8 @@ describe('Castorice (1407) and the memosprite 死龍', () => {
     expect(b.st.units[d].av).toBeCloseTo(0, 6);
     expect(b.ctx.status(foe(b), 'castorice:domain')?.stats?.RES_PEN).toBeCloseTo(0.2, 9); // Ult Lv10
     expect(b.ctx.status(1, 'castorice:roar')?.stats?.DMG_P).toBeCloseTo(0.1, 9);
+    // 震徹寂壤的怒嘯 covers 死龍 itself as an ally target.
+    expect(b.ctx.status(d, 'castorice:roar')?.stats?.DMG_P).toBeCloseTo(0.1, 9);
     const abilities = (b.defs[0].kit.options?.(b.ctx, 0) ?? []).map((o) => o.ability);
     expect(abilities).toContain('skillEnh');
     expect(abilities).not.toContain('skill');
@@ -222,6 +224,27 @@ describe('Castorice (1407) and the memosprite 死龍', () => {
       const f = foe(b);
       b.ctx.hit(f, 1, { element: 'Wind', kind: 'basic', baseOverride: 1e9, name: 'probe' });
     }
+  });
+
+  it('other deployed memosprites pay the Skill HP cost, their HP loss feeds 新蕊, and E4 reaches them', () => {
+    const b = make([castorice(), { characterId: '1402', technique: false }]);
+    const garment = b.defs.findIndex((d) => d.kit.id === 'aglaea-garmentmaker');
+    expect(garment).toBeGreaterThanOrEqual(0);
+    act(b, 1, { ability: 'skill', targets: [] }); // Aglaea summons 衣匠
+    expect(b.st.units[garment].deployed).toBe(true);
+    const hp0 = [b.st.units[0].hp, b.st.units[1].hp, b.st.units[garment].hp];
+    const e0 = b.st.units[0].energy;
+    act(b, 0, { ability: 'skill', targets: [foe(b)] });
+    expect(b.st.units[garment].hp).toBeCloseTo(hp0[2] * 0.7, 3);
+    const lost = hp0[0] - b.st.units[0].hp + (hp0[1] - b.st.units[1].hp) + (hp0[2] - b.st.units[garment].hp);
+    expect(b.st.units[0].energy - e0).toBeCloseTo(lost, 3);
+
+    const e4 = make([castorice({ eidolon: 4 }), { characterId: '1402', technique: false }]);
+    const g4 = e4.defs.findIndex((d) => d.kit.id === 'aglaea-garmentmaker');
+    act(e4, 1, { ability: 'skill', targets: [] });
+    expect(e4.ctx.status(g4, 'castorice:e4')?.stats?.HEAL_RECEIVED).toBeCloseTo(0.2, 9);
+    ultNow(e4);
+    expect(e4.ctx.status(dragon(e4), 'castorice:e4')?.stats?.HEAL_RECEIVED).toBeCloseTo(0.2, 9);
   });
 
   it('runs a full auto battle without errors (Skill → Ultimate → 死龍 → 晦翼 loop)', () => {
