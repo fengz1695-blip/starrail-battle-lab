@@ -144,7 +144,7 @@
 
 - 檢查引擎 `delayUnit` 與 `scheduleExtraTurn` 後發現一個實際時序問題：queue 每次行動會排定 `scheduledExtraAv`；呼雷進入月狂時雖呼叫 `ctx.delay(queue, fraction)` 並增加可見 `av`，但 queue 結束行動後 `endTurn` 會用舊的 `scheduledExtraAv` 覆寫 AV，導致延後效果被吃掉。
 - 已修正 `delayUnit`：對已排定的額外行動，延後時同步增加 `scheduledExtraAv`，避免行動結束時恢復舊排程。一般自然行動與目前行動者的延後邏輯維持不變。
-- 新增引擎回歸測試：以 50 SPD、200 AV 行動條為例，排定 40 AV 額外行動，再延後 25% 行動條，確認可見 AV 與 scheduledExtraAv 都由 40 增至 90。
+- 新增引擎回歸測試：以 50 SPD、100 cycle AV 規則為例，排定 40 AV 額外行動，再延後 25% 自身自然行動條（0.5 AV），確認可見 AV 與 scheduledExtraAv 都由 40 增至 40.5。
 - 這修正的是 queue 延後會被引擎覆寫的問題；完整呼雷第三階段提速與其多參數語意仍未確認，不改猜測倍率。
 - 新增測試尚未執行；本輪未宣稱 test/typecheck/build 通過。
 
