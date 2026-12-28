@@ -228,9 +228,12 @@ describe('action value', () => {
     const b = duel({ modules: [recorder().module] }, { spd: 50, enemy: { maxToughness: 1e6 } });
     b.ctx.scheduleExtraTurn(1, 40);
     near(b.st.units[1].av, 40);
-    b.ctx.delay(1, 0.25); // 25% of this unit's 2 AV natural bar = 0.5 AV
-    near(b.st.units[1].av, 40.5);
-    near(b.st.units[1].scheduledExtraAv ?? -1, 40.5);
+    b.ctx.delay(1, 0.25); // 25% of this unit's 200 AV natural bar (10000 / 50) = 50 AV
+    near(b.st.units[1].av, 90);
+    near(b.st.units[1].scheduledExtraAv ?? -1, 90);
+    b.ctx.advance(1, 0.2); // 20% of 200 AV = 40 AV
+    near(b.st.units[1].av, 50);
+    near(b.st.units[1].scheduledExtraAv ?? -1, 50);
   });
 
   it('advances, delays and grants extra turns', () => {

@@ -1,5 +1,5 @@
 import { computeDamage, NOT_BROKEN_MULTIPLIER } from './damage.ts';
-import { alive, cannotAct, core, emit, foes, friends, push, stats, syncAll, syncSpeed, teamTargets, touch, type Battle } from './internal.ts';
+import { alive, cannotAct, core, emit, foes, friends, isOffField, push, stats, syncAll, syncSpeed, teamTargets, touch, type Battle } from './internal.ts';
 import type { Ctx } from './kit.ts';
 import { nextRandom } from './rng.ts';
 import { combineReduction, scaleStats } from './stats.ts';
@@ -169,20 +169,22 @@ export function heal(b: Battle, src: number, target: number, scaling: Scaling, f
  */
 export function advanceUnit(b: Battle, i: number, fraction: number): void {
   const u = b.st.units[i];
-  if (!u.deployed || !u.alive || fraction <= 0 || cannotAct(b, i)) return;
+  if (!u.deployed || !u.alive || fraction <= 0 || cannotAct(b, i) || isOffField(b, i)) return;
   if (i === b.st.current) {
     u.nextAdvance = Math.min(1, u.nextAdvance + fraction);
     return;
   }
   syncSpeed(b, i);
   if (u.spd <= 0) return;
-  u.av = Math.max(0, u.av - (fraction * b.rules.cycleAv) / u.spd);
+  const nextAv = Math.max(0, u.av - (fraction * b.rules.cycleAv) / u.spd);
+  u.av = nextAv;
+  if (u.extraNext && u.scheduledExtraAv !== undefined) u.scheduledExtraAv = nextAv;
 }
 
 /** Push the unit's next turn away by `fraction` of its own action bar. */
 export function delayUnit(b: Battle, i: number, fraction: number): void {
   const u = b.st.units[i];
-  if (!u.deployed || !u.alive || fraction <= 0) return;
+  if (!u.deployed || !u.alive || fraction <= 0 || isOffField(b, i)) return;
   // Delaying the unit whose turn is already starting pushes back its *next* action instead
   // (negative accumulated advance, applied when its action value resets at the end of the turn).
   if (i === b.st.current) {
@@ -314,6 +316,8 @@ export function summonMemosprite(b: Battle, unitIdx: number, opts?: { hpRatio?: 
   u.spawned = true;
   u.alive = true;
   u.statuses = [];
+  // Module state is left alone: memosprite kits prime the sprite's modules before calling this
+  // (衣匠's base SPD is written into its module state just before the summon).
   u.extraNext = false;
   u.nextAdvance = 0;
   u.thawing = false;
@@ -347,6 +351,7 @@ export function summonEnemyUnit(
   u.spawned = true;
   u.alive = true;
   u.statuses = [];
+  u.mods = b.mods[unitIdx].map((m) => (m.createState ? m.createState() : null));
   u.extraNext = false;
   u.scheduledExtraAv = undefined;
   u.nextAdvance = 0;
@@ -397,7 +402,7 @@ export function consumeHp(b: Battle, target: number, amount: number, source = -1
   return direct;
 }
 
-function damageUnit(b: Battle, target: number, amount: number, source: number, kind: DamageKind, element: Element, minimumHp = 0): boolean {
+function damageUnit(b: Battle, target: number, amount: number, source: number, kind: DamageKind, element: Element, minimumHp = 0, trueDamage = false): boolean {
   const u = b.st.units[target];
   // Shields absorb damage before HP, consumed in status order; depleted shields expire immediately.
   let { incoming } = consumeShields(b, target, amount, true);
@@ -412,6 +417,7 @@ function damageUnit(b: Battle, target: number, amount: number, source: number, k
   u.hp -= dealt;
   touch(b, target);
   b.st.units[source].damageDealt += dealt;
+  if (!trueDamage) b.st.units[source].nonTrueDamageDealt += dealt;
   emit(b, { type: 'damage', source, target, amount: dealt, kind, element });
   if (dealt > 0) emit(b, { type: 'hpLoss', unit: target, amount: dealt, source, consumed: false });
   // Being hit by an attack restores energy.
@@ -520,6 +526,7 @@ function redirectedDamage(b: Battle, owner: number, amount: number, source: numb
   u.hp -= dealt;
   touch(b, owner);
   b.st.units[source].damageDealt += dealt;
+  b.st.units[source].nonTrueDamageDealt += dealt;
   emit(b, { type: 'damage', source, target: owner, amount: dealt, kind, element });
   push(b, 'info', `${b.defs[owner].name} 分攤傷害 ${dealt.toFixed(0)}${absorbed > 0 ? `（護盾吸收 ${absorbed.toFixed(0)}）` : ''}`, {
     unit: source,
@@ -900,7 +907,7 @@ export function hit(b: Battle, src: number, target: number, spec: HitSpec): HitR
       }
     }
     const phaseBefore = b.st.units[target].phase;
-    const killed = damageUnit(b, target, bd.damage, src, spec.kind, spec.element, mods.minHp ?? 0);
+    const killed = damageUnit(b, target, bd.damage, src, spec.kind, spec.element, mods.minHp ?? 0, Boolean(spec.trueDamage));
     const toughness = spec.toughness && b.st.units[target].phase === phaseBefore ? toughnessAndRecord(b, src, target, spec.toughness, spec.element, !!spec.ignoreWeakness, spec.toughnessFactor) : { broke: false, eff: 0 };
     const { broke } = toughness;
     const result: HitResult = { source: src, target, kind: spec.kind, element: spec.element, damage: bd.damage, crit: bd.crit, killed, broke, breakdown: bd, ...(toughness.eff > 0 ? { toughness: toughness.eff } : {}) };

@@ -148,6 +148,7 @@ function createState(defs: UnitDef[], seed: number, firstCycleAv: number): Battl
       nextAdvance: 0,
       turns: 0,
       damageDealt: 0,
+      nonTrueDamageDealt: 0,
     })),
     sp: 0,
     techniquePoints: 0,

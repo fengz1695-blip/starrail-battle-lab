@@ -63,6 +63,8 @@ export interface UnitState {
   turns: number;
   /** Total damage this unit has dealt to the other side. */
   damageDealt: number;
+  /** Non-true damage this unit has dealt to the other side (for Aha Instant non-true damage tallies). */
+  nonTrueDamageDealt: number;
   /** True after a memosprite has been summoned at least once in this battle. */
   summonedOnce?: boolean;
 }
