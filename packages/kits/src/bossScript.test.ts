@@ -122,6 +122,7 @@ describe('boss behaviour scripts', () => {
     const source = {
       id: 'audit-fixture',
       skills: [{ id: 'audit-fixture-01', name: 'Attack', triggerKey: 'Skill01' }, { id: 'audit-fixture-02', name: 'Blast', triggerKey: 'Skill02' }],
+      sequenceSkillIds: [],
       aiProfileStatus: 'matched',
       aiSkillLinkStatus: 'complete',
       aiDecisions: [],
