@@ -1,9 +1,9 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { advance, autoDriver } from '../../engine/src/index.ts';
-import { loadAllEnemyData, loadScenarioCatalog } from '../../data/src/index.ts';
+import { loadAllEnemyData, loadScenarioCatalog, type EnemySkillSetData } from '../../data/src/index.ts';
 import { loadAllEnemySkillData } from '../../data/src/enemySkills-loader.ts';
 import { loadAllCharacterKits } from './registry.ts';
-import { BOSS_SCRIPT_IDS, bossScriptFor, bossScriptReport, bossScriptStatus, buildEnemyUnit, createSimulation, verifyBossScript, type BossScript } from './index.ts';
+import { BOSS_SCRIPT_IDS, auditBossScriptAI, bossScriptFor, bossScriptReport, bossScriptStatus, buildEnemyUnit, createSimulation, verifyBossScript, type BossScript } from './index.ts';
 import { getEnemySkillSet } from '../../data/src/index.ts';
 
 /**
@@ -70,6 +70,63 @@ describe('boss behaviour scripts', () => {
     const broken: BossScript = { ...script, rotation: { 1: ['Skill09'] } };
     expect(verifyBossScript(broken, getEnemySkillSet('5013010'))).toEqual(['階段 1的行動序列引用了未定義的技能 Skill09']);
     expect(bossScriptStatus('1002011').state).toBe('none');
+  });
+
+  it('audits source AI decisions and verifies each recorded cycle against the executable rotation', () => {
+    const source = {
+      id: 'audit-fixture',
+      skills: [
+        { name: 'Attack', triggerKey: 'Skill01' },
+        { name: 'Blast', triggerKey: 'Skill02' },
+      ],
+      aiProfileStatus: 'matched',
+      aiSkillLinkStatus: 'complete',
+      aiDecisions: [{
+        decisionName: 'fixture decision',
+        weight: 99,
+        skillNames: ['Attack', 'Missing'],
+        taskTypes: [],
+        targetSelectors: [],
+        axes: [],
+        sequenceBased: true,
+      }],
+      aiSkillCycles: [{ phase: 1, skills: ['Skill01', 'Skill02'], transitions: [], loop: true }],
+    } as unknown as EnemySkillSetData;
+    const script: BossScript = {
+      ...bossScriptFor('5013010')!,
+      rotationSource: 'aiCycle',
+      rotation: { 1: ['Skill01', 'Skill02'] },
+    };
+    const audit = auditBossScriptAI(script, source);
+    expect(audit.decisionCount).toBe(1);
+    expect(audit.decisionSkillNames).toEqual(['Attack', 'Missing']);
+    expect(audit.unmatchedDecisionSkillNames).toEqual(['Missing']);
+    expect(audit.cycles).toEqual([{
+      phase: 1,
+      sourceSkills: ['Skill01', 'Skill02'],
+      scriptedSkills: ['Skill01', 'Skill02'],
+      matchesScript: true,
+      missingFromScript: [],
+      missingFromCycle: [],
+      loop: true,
+    }]);
+    expect(audit.warnings).toContain('有 1 個決策技能名稱無法對應技能記錄');
+    // A decision weight is reported nowhere as a probability or execution chance.
+  });
+
+  it('flags a source AI cycle that diverges from the scripted rotation', () => {
+    const source = {
+      id: 'audit-fixture',
+      skills: [{ name: 'Attack', triggerKey: 'Skill01' }, { name: 'Blast', triggerKey: 'Skill02' }],
+      aiProfileStatus: 'matched',
+      aiSkillLinkStatus: 'complete',
+      aiDecisions: [],
+      aiSkillCycles: [{ phase: 1, skills: ['Skill02', 'Skill01'], transitions: [], loop: true }],
+    } as unknown as EnemySkillSetData;
+    const script: BossScript = { ...bossScriptFor('5013010')!, rotationSource: 'aiCycle', rotation: { 1: ['Skill01', 'Skill02'] } };
+    const audit = auditBossScriptAI(script, source);
+    expect(audit.cycles[0].matchesScript).toBe(false);
+    expect(audit.warnings).toContain('階段 1 的原始 AI 循環與腳本 rotation 不一致');
   });
 
   it('a scripted enemy gets the script kit; any other enemy keeps the generic AI', () => {
