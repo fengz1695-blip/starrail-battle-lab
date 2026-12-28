@@ -336,6 +336,9 @@ export interface BossAiAudit {
   decisionCount: number;
   decisionSkillNames: string[];
   unmatchedDecisionSkillNames: string[];
+  sequenceSkillIds: string[];
+  sequenceSkills: string[];
+  sequenceBasedDecisionCount: number;
   cycles: BossAiCycleAudit[];
   warnings: string[];
 }
@@ -360,6 +363,9 @@ export function auditBossScriptAI(script: BossScript, skillSet: EnemySkillSetDat
       decisionCount: 0,
       decisionSkillNames: [],
       unmatchedDecisionSkillNames: [],
+      sequenceSkillIds: [],
+      sequenceSkills: [],
+      sequenceBasedDecisionCount: 0,
       cycles: [],
       warnings,
     };
@@ -368,6 +374,9 @@ export function auditBossScriptAI(script: BossScript, skillSet: EnemySkillSetDat
   const rawSkillNames = new Set(skillSet.skills.flatMap((skill) => [skill.name, skill.triggerKey]).filter(Boolean));
   const decisionSkillNames = [...new Set(skillSet.aiDecisions.flatMap((decision) => decision.skillNames).filter(Boolean))];
   const unmatchedDecisionSkillNames = decisionSkillNames.filter((name) => !rawSkillNames.has(name));
+  const sequenceSkillIds = [...skillSet.sequenceSkillIds];
+  const sequenceSkills = sequenceSkillIds.map((id) => skillSet.skills.find((skill) => skill.id === id)?.triggerKey ?? id);
+  const sequenceBasedDecisionCount = skillSet.aiDecisions.filter((decision) => decision.sequenceBased).length;
   const cycles: BossAiCycleAudit[] = (skillSet.aiSkillCycles ?? []).map((cycle) => {
     const scriptedSkills = [...(script.rotation[cycle.phase] ?? [])];
     const sourceSkills = [...cycle.skills];
@@ -382,7 +391,8 @@ export function auditBossScriptAI(script: BossScript, skillSet: EnemySkillSetDat
     };
   });
 
-  if (skillSet.aiProfileStatus === 'mismatch' || skillSet.aiProfileStatus === 'missing') warnings.push(`AI Profile 狀態為 ${skillSet.aiProfileStatus}`);
+  if (skillSet.aiProfileStatus !== 'matched') warnings.push(`AI Profile 狀態為 ${skillSet.aiProfileStatus ?? 'missing'}；不應直接將其決策摘要當成已驗證的實體 AI 條件`);
+  warnings.push(...(skillSet.aiProfileWarnings ?? []));
   if (skillSet.aiSkillLinkStatus !== 'complete') warnings.push(`AI 技能連結狀態為 ${skillSet.aiSkillLinkStatus ?? '未標記'}`);
   if (decisionSkillNames.length === 0) warnings.push('沒有可稽核的 AI 決策技能名稱');
   if (unmatchedDecisionSkillNames.length > 0) warnings.push(`有 ${unmatchedDecisionSkillNames.length} 個決策技能名稱無法對應技能記錄`);
@@ -400,6 +410,9 @@ export function auditBossScriptAI(script: BossScript, skillSet: EnemySkillSetDat
     decisionCount: skillSet.aiDecisions.length,
     decisionSkillNames,
     unmatchedDecisionSkillNames,
+    sequenceSkillIds,
+    sequenceSkills,
+    sequenceBasedDecisionCount,
     cycles,
     warnings,
   };
