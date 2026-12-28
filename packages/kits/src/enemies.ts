@@ -1095,7 +1095,7 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
           runtime.phaseTurns = 0;
           if (isFullHoolay && event.phase >= 2) {
             enterMoonRage();
-            ctx.note('呼雷进入第三阶段，触发「呼召」：立即进入月狂，并加速狼群行动序列。');
+            ctx.note('呼雷进入第三阶段，触发「呼召」：立即进入月狂；召集狼群提速效果已见于原始描述，但其阶段参数映射尚未确认，暂不改变 queue 间隔。');
           }
         }
         if (event.type === 'enemySummon') {
