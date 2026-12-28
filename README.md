@@ -13,6 +13,7 @@
 > V13 補完其餘 set B 變體（54 份腳本／127 個怪物 id）的記錄見 [docs/V13_RELEASE_NOTES.md](docs/V13_RELEASE_NOTES.md)；
 > V14 補上高頻未腳本化的終局小怪與精英（78 份腳本／151 個怪物 id）的記錄見 [docs/V14_RELEASE_NOTES.md](docs/V14_RELEASE_NOTES.md)；
 > V15 行為腳本框架補完（分攤、行動延後、敵方給笑點、敵方被消滅時立即行動；11 份腳本、19 個技能鍵轉為有建模）的記錄見 [docs/V15_RELEASE_NOTES.md](docs/V15_RELEASE_NOTES.md)。
+> V15.1 基線整理（GitHub Actions 自動測試／型別檢查／建置、文件數字差異註記）的記錄見 [docs/V15_1_BASELINE.md](docs/V15_1_BASELINE.md)；V16 敵人 AI 與 Boss 深化計畫見 [docs/V16_DEVELOPMENT_PLAN.md](docs/V16_DEVELOPMENT_PLAN.md)。
 > 已建模與未建模範圍列在 [docs/COVERAGE.md](docs/COVERAGE.md)；
 > 敵方行動、終局環境與其他機制的詳細缺口盤點與補完順序見 [docs/GAPS.md](docs/GAPS.md)。
 
