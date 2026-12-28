@@ -250,6 +250,25 @@ describe('action value', () => {
     expect(rec.events.filter((e) => e.type === 'turnStart').map((e) => (e as { extra: boolean }).extra)).toEqual([false, true]);
     near(b.st.units[1].av, 50); // an extra turn moves nobody else
   });
+
+  it('leaves off-field units untouched by advance, delay and extra turns', () => {
+    let off = false;
+    const offField: Module = { id: 'off', offField: () => off };
+    const b = duel({ spd: 100, modules: [offField] }, { spd: 50, enemy: { maxToughness: 1e6 } });
+    advance(b, basics); // the ally's own turn, still on the field
+    off = true; // now off the field
+    const av = b.st.units[0].av;
+    b.ctx.advance(0, 0.5);
+    near(b.st.units[0].av, av);
+    b.ctx.delay(0, 0.25);
+    near(b.st.units[0].av, av);
+    b.ctx.extraTurn(0);
+    expect(b.st.units[0].extraNext).toBe(false);
+    near(b.st.units[0].av, av);
+    b.ctx.scheduleExtraTurn(0, 10);
+    expect(b.st.units[0].extraNext).toBe(false);
+    near(b.st.units[0].av, av);
+  });
 });
 
 describe('resources', () => {

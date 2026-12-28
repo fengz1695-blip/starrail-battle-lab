@@ -969,20 +969,17 @@ export function buildTeamDefs(config: SimConfig): UnitDef[] {
   const scenario = config.scenario ?? {};
   const defs: UnitDef[] = [];
   const auras = teamAuraModules(config.team);
+  // Scenario buffs: shared by the characters and by every allied summon / memosprite.
+  const buff = scenario.allyDmgBoost ?? 0;
+  const dr = scenario.allyDmgReduction ?? 0;
+  const scenarioAlly: Module | undefined = buff || dr
+    ? { id: 'scenario:ally', name: '場景增益', stats: () => ({ DMG_P: buff, DMG_REDUCTION: dr }) }
+    : undefined;
 
   for (let i = 0; i < config.team.length; i++) {
     const cfg = config.team[i];
     const def = buildAllyUnit(cfg, i);
-    // Scenario buffs
-    const buff = scenario.allyDmgBoost ?? 0;
-    const dr = scenario.allyDmgReduction ?? 0;
-    if (buff || dr) {
-      def.modules!.push({
-        id: 'scenario:ally',
-        name: '場景增益',
-        stats: () => ({ DMG_P: buff, DMG_REDUCTION: dr }),
-      });
-    }
+    if (scenarioAlly) def.modules!.push(scenarioAlly);
     if (scenario.allySpdBonus) def.equipment.SPD_F = (def.equipment.SPD_F ?? 0) + scenario.allySpdBonus;
     // Team auras (character bonus abilities)
     def.modules!.push(...auras);
@@ -1040,13 +1037,15 @@ export function buildTeamDefs(config: SimConfig): UnitDef[] {
       defs.push(teamFeature<(master: number, level: number, char: CharacterData) => UnitDef>('1512', 'robinSummerettoCountdownDef')(i, 80, char));
     }
   }
-  const sundayE6Aura = auras.find((m) => m.id === 'aura:1313e6');
-  if (sundayE6Aura) {
-    for (const d of defs) {
-      if (d.side === 'ally' && d.summon && !d.countdown) {
-        d.modules = [...(d.modules ?? []), sundayE6Aura];
-      }
-    }
+  // Team auras and scenario ally buffs also cover every allied summon / memosprite (countdown
+  // markers excluded). Modules already on the unit (e.g. Sunday E6's aura, Evernight's memosprite
+  // aura) are not added twice.
+  for (const d of defs) {
+    if (d.side !== 'ally' || d.countdown || !(d.summon || d.memosprite)) continue;
+    const mods = d.modules ?? (d.modules = []);
+    const have = new Set(mods.map((m) => m.id));
+    for (const auraModule of auras) if (!have.has(auraModule.id)) { mods.push(auraModule); have.add(auraModule.id); }
+    if (scenarioAlly && !have.has(scenarioAlly.id)) mods.push(scenarioAlly);
   }
   // Evernight's E1 / E4 apply to every allied memosprite: attach the aura to all of them.
   if (config.team.some((cfg) => cfg.characterId === '1413')) {

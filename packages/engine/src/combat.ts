@@ -203,7 +203,7 @@ export function delayUnit(b: Battle, i: number, fraction: number): void {
 /** Grant an extra turn: the unit acts right after the turn in progress, without moving anyone else. */
 export function grantExtraTurn(b: Battle, i: number): void {
   const u = b.st.units[i];
-  if (!u.alive || cannotAct(b, i)) return;
+  if (!u.alive || cannotAct(b, i) || isOffField(b, i)) return;
   u.extraNext = true;
   u.scheduledExtraAv = 0;
   if (i !== b.st.current) u.av = 0;
@@ -212,7 +212,7 @@ export function grantExtraTurn(b: Battle, i: number): void {
 /** Schedule an extra turn at `av` action value (e.g. Khaslana's speed-spaced extra turns). */
 export function scheduleExtraTurn(b: Battle, i: number, av: number): void {
   const u = b.st.units[i];
-  if (!u.alive || cannotAct(b, i)) return;
+  if (!u.alive || cannotAct(b, i) || isOffField(b, i)) return;
   const clamped = Math.max(0, av);
   u.extraNext = true;
   u.scheduledExtraAv = clamped;
