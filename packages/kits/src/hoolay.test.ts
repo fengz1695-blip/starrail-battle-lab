@@ -36,6 +36,26 @@ describe('Hoolay native summon and Moon Rage mechanics', () => {
     expect(wolves.filter((wolf) => battle.st.units[wolf].alive)).toHaveLength(2);
   });
 
+  it('round-robins the two predeclared wolves and reuses a defeated slot on the next queue action', () => {
+    const battle = createSimulation(baseConfig());
+    const queue = indexOf(battle, (i) => battle.defs[i].enemySummonKind === 'queue');
+    const wolves = battle.defs.map((def, i) => def.enemySummonKind === 'wolf' ? i : -1).filter((i) => i >= 0);
+
+    expect(wolves).toHaveLength(2);
+    battle.defs[queue].kit.abilities.queue!.use(battle.ctx, queue, []);
+    expect(battle.st.units[wolves[0]!].alive).toBe(true);
+    expect(battle.st.units[wolves[1]!].alive).toBe(false);
+
+    battle.defs[queue].kit.abilities.queue!.use(battle.ctx, queue, []);
+    expect(wolves.every((wolf) => battle.st.units[wolf].alive)).toBe(true);
+
+    // The next queue tick finds the first vacant slot after the round-robin cursor wraps.
+    expect(battle.ctx.dismissEnemySummonUnit(wolves[0]!)).toBe(true);
+    battle.defs[queue].kit.abilities.queue!.use(battle.ctx, queue, []);
+    expect(battle.st.units[wolves[0]!].alive).toBe(true);
+    expect(battle.st.units[wolves[1]!].alive).toBe(true);
+  });
+
   it('applies Bloodlust from enemy attacks, enters Moon Rage at the raw threshold and transfers it to later summons', () => {
     const battle = createSimulation(baseConfig());
     const hoolay = indexOf(battle, (i) => battle.defs[i].key.startsWith('enemy:2034010:'));
