@@ -1,4 +1,4 @@
-# V15.1 基線整理與驗證紀錄
+# V15.1 基線整理與本機驗證紀錄
 
 > 基準版本：V15  
 > 基準分支：`feat/endgame-modes-v8`  
@@ -11,25 +11,32 @@ V15.1 不改動戰鬥規則，先固定可重現的品質門檻，避免 V16 的
 
 ## V15 文件快照核對
 
-| 項目 | README／V15 提交記錄 | 其他文件 | V15.1 處理 |
-|---|---:|---:|---|
-| 單元測試 | 906 項、91 檔 | `VALIDATION.md` 舊摘要仍寫 733 項 | 以實際 CI 輸出為準，通過後更新 |
-| 原始資料完整性 | README 寫 1,423 / 1,423 | `VALIDATION.md` 寫 1,422 / 1,422 | 需在具備完整 `.cache/raw` 的環境重新執行 `npm run validate:data`，不得猜測 |
-| 敵人腳本 | 78 份、151 個敵人 ID | 舊段落仍有 41 份等歷史數字 | 保留歷史版本數字，現況統一指向 V15／COVERAGE |
+| 項目 | 已知記錄 | 待處理事項 |
+|---|---:|---|
+| 單元測試 | V15 提交記錄為 906 項、91 檔 | 必須在目前工作樹重新執行，不能將歷史結果當成本次結果 |
+| 原始資料完整性 | README 為 1,423 / 1,423；VALIDATION 舊記錄為 1,422 / 1,422 | 需在具備完整 `.cache/raw` 與 manifest 的環境執行 `npm run validate:data` |
+| 敵人腳本 | V15 記錄為 78 份、151 個敵人 ID | 以 COVERAGE 與目前資料重新核對 |
 
-## 自動化驗證
+## 本機驗證流程（正式採用）
 
-新增 GitHub Actions 工作流程：`.github/workflows/ci.yml`。
+本專案不使用 GitHub Actions。驗證由開發者在本機專案根目錄執行：
 
-每次推送至主要／開發／功能分支、建立 Pull Request，或手動觸發時，依序執行：
+1. `npm ci`：依 lockfile 安裝依賴（首次或依賴變更時）。
+2. `npm test`：執行單元與回歸測試。
+3. `npm run typecheck`：執行 TypeScript 型別檢查。
+4. `npm run build`：建置 Web 前端。
+5. `npm run validate:data`：僅在具備完整 `.cache/raw` 與來源 manifest 時執行資料 hash 驗證。
 
-1. Node.js 22.18
-2. `npm ci`
-3. `npm test`
-4. `npm run typecheck`
-5. `npm run build`
+建議依序執行：
 
-資料來源完整性檢查 `npm run validate:data` 不放入一般 CI：它依賴本機爬蟲快取 `.cache/raw` 與來源 manifest；目前工作流程不會下載或重建這些私有／大型原始快照。該項仍須在持有完整快取的資料維護環境執行。
+```bash
+npm ci
+npm test
+npm run typecheck
+npm run build
+```
+
+每次驗證應記錄日期、目前 commit、命令及實際結果。若某項未執行或失敗，必須標示「未執行」或「失敗」，不可推定通過。歷史 V15 的 906 項測試／91 檔紀錄不代表目前分支已重新通過。
 
 ## 驗證狀態
 
@@ -37,22 +44,15 @@ V15.1 不改動戰鬥規則，先固定可重現的品質門檻，避免 V16 的
 |---|---|
 | V15 Git 基準 | 已固定 |
 | V15.1 開發分支 | 已建立 |
-| GitHub Actions 工作流程 | 已加入；Pull Request 第一次驗證回報 failure，工作日誌 API 暫時無法讀取 |
-| 906 項測試 | 尚無成功的 CI 結果；本次失敗尚未能由工作日誌定位原因 |
-| TypeScript 型別檢查 | 尚無成功的 CI 結果；須待下一次可讀取的 Actions 執行 |
-| Web 建置 | 尚無成功的 CI 結果；須待下一次可讀取的 Actions 執行 |
-| 原始資料 hash 驗證 | 尚待完整 `.cache/raw` 環境重新執行 |
+| GitHub Actions | 不採用；不作為專案驗證門檻 |
+| 本分支 npm test | 尚待開發環境重新執行並記錄 |
+| 本分支 TypeScript 型別檢查 | 尚待本機重新執行並記錄 |
+| 本分支 Web 建置 | 尚待本機重新執行並記錄 |
+| 原始資料 hash 驗證 | 尚待具備完整 `.cache/raw` 環境重新執行 |
 
 ## V16 進入門檻
 
-- Actions 的測試、型別檢查、建置全部通過。
-- 若基線測試失敗，先判定是既有問題還是 CI 環境差異，不能把失敗測試直接刪除或放寬斷言。
+- 本機測試、型別檢查及建置均完成，結果如實記錄。
+- 若基線測試失敗，先判定是既有問題還是環境差異，不得直接刪除測試或放寬斷言。
 - V16 每批 Boss 腳本必須保留 `verifyBossScript` 資料校驗，並新增具體行為測試及至少一場完整自動戰鬥回歸。
 - 無可靠資料支持的行為繼續標示為推定／未建模，不以猜測數值填補。
-
-
-### CI 追蹤更新
-
-- Pull Request #1 的 `專案驗證` run #7（commit `5297698`）、run #11／#14／#17（後續程式碼與文件提交）均回報 failure；push run #10／#13／#16 亦回報 failure，run #12 為 cancelled。
-- GitHub 回報 job failure，但工作日誌下載端點回傳 BlobNotFound，步驟摘要亦未提供；目前無法可靠定位失敗步驟。
-- 已嘗試重新執行失敗工作；後續提交觸發的新 run 仍回報 failure。工作摘要沒有 steps，日誌下載端點回傳 BlobNotFound，無法可靠定位根因。不得把此狀態標記為通過。
