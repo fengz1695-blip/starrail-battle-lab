@@ -5,7 +5,7 @@
 - 基準版本：V15（`0492fde21b73b6f6441053c1a32d0b34dabea29e`）。
 - 開發分支：`dev/v15.1-baseline-v16`。
 - V15 已有 78 份 Boss 腳本、151 個敵人 ID；呼雷家族另有原生 AI。V16 不重寫既有機制。
-- V15.1 的 CI 基線尚待首次 Actions 執行確認；任何測試結果以 CI 實際紀錄為準。
+- 品質驗證採本機 `npm test`、`npm run typecheck`、`npm run build`；不使用 GitHub Actions。
 
 ## 目標
 
@@ -48,9 +48,8 @@
 - 所有既有 Boss 腳本仍通過資料校驗。
 - 新增腳本不降低已建模覆蓋範圍。
 - 新增行為有單元測試與完整戰鬥回歸測試。
-- CI 的測試、型別檢查及建置通過。
+- 本機測試、型別檢查及建置通過，並記錄實際輸出。
 - README、COVERAGE、GAPS、VALIDATION 與 V16 release notes 的數字一致。
-
 
 ## V16.1 進度：原始 AI 資料稽核（第一批）
 
@@ -63,6 +62,7 @@
 
 ## 下一個 V16.1 子任務
 
-1. 取得 CI 全綠結果後，使用 `bossScriptAiAudit()` 輸出實際 78 份腳本的稽核報告。
-2. 依報告挑選原始循環與腳本一致、技能連結完整的 Boss，先將其 rotation 標記為可驗證來源。
-3. 再為具備可解釋條件軸的少數敵人實作明確 predicate；每個 predicate 都要有來源註解與狀態邊界測試。
+1. 在本機執行完整測試、型別檢查與建置，記錄實際結果。
+2. 使用 `bossScriptAiAudit()` 輸出實際 78 份腳本的稽核報告。
+3. 依報告挑選原始循環與腳本一致、技能連結完整的 Boss，先將其 rotation 標記為可驗證來源。
+4. 再為具備可解釋條件軸的少數敵人實作明確 predicate；每個 predicate 都要有來源註解與狀態邊界測試。
