@@ -136,6 +136,8 @@ const DANCE_TOUGHNESS = 10;
 const MEMO_BASE_LEVEL = 6;
 /** 黃金裔 (Amphoreus) character ids + criteria for the poem's special effects. */
 const GOLDEN_HEIRS = new Set(['1402', '1403', '1404', '1405', '1406', '1407', '1408', '1409', '1410', '1412', '1413', '1414', '1415', '8007', '8008']);
+/** 黃金裔 whose poem special effect is not modelled yet: the auto policy skips them so 德謬歌 does not waste turns on a no-op. */
+const UNMODELLED_POEM_HEIRS = new Set(['1404', '1407', '1408', '1413', '1414']);
 
 // ---------------------------------------------------------------------------------------------
 // State and shared helpers
@@ -407,8 +409,10 @@ function applyPoem(ctx: Ctx, self: number, target: number, memo: number): void {
         // 萬敵 / 遐蝶 / 白厄 / 長夜月 / 丹恆•騰荒: special effects are not modelled yet (see the header comment).
         ctx.note(`獻予${ctx.def(target).name}的專屬詩篇效果尚未建模`);
       } else {
-        // Non-黃金裔: DMG +20–56% for 2 turns (the memosprite gets it too).
-        ctx.apply(target, { id: POEM_DMG, name: '此詩，獻予一切生命', kind: 'buff', stats: { DMG_P: POEM_DMG_ROWS[l - 1][1] }, turns: Math.round(POEM_DMG_ROWS[l - 1][2]) }, self);
+        // Non-黃金裔: DMG +20–56% for 2 turns (the target's memosprite gets it too).
+        const spec: StatusSpec = { id: POEM_DMG, name: '此詩，獻予一切生命', kind: 'buff', stats: { DMG_P: POEM_DMG_ROWS[l - 1][1] }, turns: Math.round(POEM_DMG_ROWS[l - 1][2]) };
+        ctx.apply(target, spec, self);
+        for (const m of ctx.memospritesOf(target)) if (ctx.alive(m)) ctx.apply(m, spec, self);
       }
       break;
     }
@@ -628,7 +632,11 @@ export function cyreneDemiurgeDef(masterIndex: number, level: number, char: Char
 /** Auto policy: the highest-ATK ally (not 昔漣) that has not received 此詩 yet; undefined when there is none. */
 function pickPoemTarget(ctx: Ctx, master: number): number | undefined {
   const st = stateOf(ctx, master);
-  const pool = ctx.alliesOf(master).filter((a) => a !== master && ctx.alive(a) && !st.poemGiven[String(a)]);
+  const pool = ctx.alliesOf(master).filter((a) => {
+    if (a === master || !ctx.alive(a) || st.poemGiven[String(a)]) return false;
+    // Skip 黃金裔 whose poem is still unimplemented (no-op) so the auto turn is not wasted.
+    return !UNMODELLED_POEM_HEIRS.has(ctx.def(a).key.split(':')[0]);
+  });
   if (!pool.length) return undefined;
   return [...pool].sort((a, b) => (ctx.stats(b).ATK ?? 0) - (ctx.stats(a).ATK ?? 0))[0];
 }
@@ -648,7 +656,7 @@ export function cyreneTeamDmgAura(): Module {
         const d = ctx.def(i);
         if (d.kit.id !== CYRENE_KIT_ID || !ctx.alive(i)) continue;
         // 天賦: 昔漣在場時，我方全體目標造成的傷害提高 10–25%（天賦 Lv，E3 +2）.
-        const lv = Math.min(15, (d.skillLevels?.talent ?? 1) + ((d.eidolon ?? 0) >= 3 ? 2 : 0));
+        const lv = Math.min(15, (d.skillLevels?.talent ?? 10) + ((d.eidolon ?? 0) >= 3 ? 2 : 0));
         mods.dmgBoost += TALENT_ROWS[Math.max(0, lv - 1)][1];
         // A3 三相的因果: 速度 ≥ 180 時我方全體造成傷害提高 20%.
         if ((ctx.stats(i).SPD ?? 0) >= A3_PARAMS[0] - 1e-9) mods.dmgBoost += A3_PARAMS[1];
@@ -750,7 +758,7 @@ export function cyreneKit(char: CharacterData): Kit {
       // 昔漣與德謬歌的暴擊率提高，普通攻擊強化為【向著愛與明天♪】且僅能使用該普通攻擊.
       // 德謬歌立即行動 (its first action is 此詩 when someone has not received it yet); a 故事 trigger replaces it.
       if (!addStory(ctx, self, 1)) queueDemiurge(ctx, self, false);
-      if (eid(ctx, self) >= 6) for (const a of ctx.alliesOf(self)) if (ctx.alive(a)) ctx.advance(a, 1);
+      if (eid(ctx, self) >= 6) for (const a of ctx.teamTargetsOf(self)) if (ctx.alive(a)) ctx.advance(a, 1);
       syncMemoHp(ctx, self);
     },
   };
@@ -901,8 +909,8 @@ export function cyreneKit(char: CharacterData): Kit {
         case 'memospriteSummon': {
           const memo = demiurgeOf(ctx, self);
           if (event.unit === memo) {
-            // 「你好，世界♪」: 德謬歌被召喚時，解除我方全體控制類負面狀態.
-            for (const a of ctx.alliesOf(self)) {
+            // 「你好，世界♪」: 德謬歌被召喚時，解除我方全體控制類負面狀態（含憶靈）.
+            for (const a of ctx.teamTargetsOf(self)) {
               for (const s of [...ctx.unit(a).statuses]) if (s.kind === 'control') ctx.removeStatus(a, s.id);
             }
             syncMemoHp(ctx, self);

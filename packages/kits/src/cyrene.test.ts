@@ -170,6 +170,33 @@ describe('Cyrene (1415) and the memosprite 德謬歌', () => {
     expect(cf.ctx.status(1, 'cyrene:poem')?.stats?.DMG_P).toBeCloseTo(0.36, 9);
   });
 
+  it('talent DMG aura defaults to skill level 10 (20%); E6 advances and 德謬歌 cleanses allied memosprites; auto 此詩 skips unmodelled 黃金裔', () => {
+    // 天賦 Lv10: +20% DMG for every ally target (was 10% when skillLevels.talent was undefined).
+    const b = make();
+    const dm = demiurge(b);
+    const f = foe(b);
+    expect(b.ctx.hit(1, f, { element: 'Quantum', kind: 'basic', baseOverride: 100, name: 'probe' })[0].breakdown.dmgBoost).toBeCloseTo(0.2, 9);
+    // E6: the first Ultimate advances every ally target (including 衣匠) and the summon cleanses control from them.
+    const e = make([cyrene({ eidolon: 6 }), { characterId: '1402', technique: false }]);
+    const garment = e.defs.findIndex((d) => d.kit.id === 'aglaea-garmentmaker');
+    act(e, 1, { ability: 'skill', targets: [] }); // Aglaea summons 衣匠
+    expect(e.st.units[garment].deployed).toBe(true);
+    e.ctx.apply(garment, { id: 'test:frozen', name: '凍結', kind: 'control', control: 'frozen', turns: 1 }, 0);
+    e.st.units[garment].av = 80;
+    castUlt(e);
+    expect(e.ctx.status(garment, 'test:frozen')).toBeUndefined();
+    expect(e.st.units[garment].av).toBeCloseTo(0, 6);
+    // Auto 此詩: 萬敵 (1404, poem unmodelled) is skipped even with the highest ATK → the poem lands on 1102.
+    const p = make([cyrene(), { characterId: '1404', technique: false }, xueyi]);
+    p.defs[1].trace = { ...p.defs[1].trace, ATK_F: 5000 };
+    p.ctx.touch(1);
+    expect(p.ctx.stats(1).ATK!).toBeGreaterThan(p.ctx.stats(2).ATK ?? 0);
+    castUlt(p);
+    expect(p.ctx.status(2, 'cyrene:poemDmg')?.stats?.DMG_P).toBeCloseTo(0.4, 9);
+    expect(p.ctx.status(1, 'cyrene:poem')).toBeUndefined();
+    expect(dm).toBeGreaterThanOrEqual(0);
+  });
+
   it('runs a full auto battle without errors', () => {
     const b = make([cyrene(), { characterId: '1406', technique: false }, xueyi], 1, { startEnergyRatio: 0 });
     const driver = autoDriver();
