@@ -50,3 +50,19 @@
 - 新增行為有單元測試與完整戰鬥回歸測試。
 - CI 的測試、型別檢查及建置通過。
 - README、COVERAGE、GAPS、VALIDATION 與 V16 release notes 的數字一致。
+
+
+## V16.1 進度：原始 AI 資料稽核（第一批）
+
+已加入唯讀 API：
+- `auditBossScriptAI(script, skillSet)`：比對原始決策技能名稱、技能記錄、AI Profile／技能連結狀態，以及各階段 `aiSkillCycles` 與腳本 rotation。
+- `bossScriptAiAudit()`：彙總目前所有已載入的 Boss 腳本 AI 稽核結果。
+- 新增測試覆蓋技能名稱無法對應、循環一致及循環順序不一致。
+
+這批變更只做資料稽核，不改變戰鬥中的出招邏輯。AI 決策權重不視為機率；decision axes 也不會在尚未確認來源語意前轉成執行條件。
+
+## 下一個 V16.1 子任務
+
+1. 取得 CI 全綠結果後，使用 `bossScriptAiAudit()` 輸出實際 78 份腳本的稽核報告。
+2. 依報告挑選原始循環與腳本一致、技能連結完整的 Boss，先將其 rotation 標記為可驗證來源。
+3. 再為具備可解釋條件軸的少數敵人實作明確 predicate；每個 predicate 都要有來源註解與狀態邊界測試。
