@@ -191,7 +191,11 @@ export function delayUnit(b: Battle, i: number, fraction: number): void {
   }
   syncSpeed(b, i);
   if (u.spd <= 0) return;
-  u.av += (fraction * b.rules.cycleAv) / u.spd;
+  const delayAv = (fraction * b.rules.cycleAv) / u.spd;
+  u.av += delayAv;
+  // Scheduled extra turns keep their own absolute AV marker; update it alongside the
+  // visible action bar or endTurn() would restore the old scheduled value and erase this delay.
+  if (u.extraNext && u.scheduledExtraAv !== undefined) u.scheduledExtraAv += delayAv;
 }
 
 /** Grant an extra turn: the unit acts right after the turn in progress, without moving anyone else. */
