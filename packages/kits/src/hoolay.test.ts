@@ -313,7 +313,7 @@ describe('Hoolay native summon and Moon Rage mechanics', () => {
     expect(wolf).toBeGreaterThanOrEqual(0);
 
     battle.ctx.summonEnemyUnit(wolf, hoolay);
-    const maxHp = battle.defs[wolf].maxHp;
+    const maxHp = battle.st.units[wolf].maxHp;
     battle.st.units[wolf].hp = maxHp * 0.5;
     battle.defs[wolf].kit.abilities.skill!.use(battle.ctx, wolf, []);
     const hpWithoutMoonRage = battle.st.units[wolf].hp;
