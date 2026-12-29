@@ -1,6 +1,6 @@
 # 尚未建模／近似機制盤點（補完報告）
 
-> 快照日期：2026-12-29（V16 開發分支）。對應狀態：本機 `npm test` `977` 項（93 檔）全綠、`npx tsc --noEmit` 無錯、`npm run build` 成功（`validate:data` 尚待具備完整 `.cache/raw` 的環境重跑）。
+> 快照日期：2026-12-29（V16 開發分支）。對應狀態：本機 `npm test` `979` 項（93 檔）全綠、`npx tsc --noEmit` 無錯、`npm run build` 成功（`validate:data` 尚待具備完整 `.cache/raw` 的環境重跑）。
 > V15（行為腳本框架補完：分攤／行動延後／敵方給笑點／被消滅時立即行動，11 份腳本、19 個技能鍵轉為有建模）的記錄見 [V15_RELEASE_NOTES.md](V15_RELEASE_NOTES.md)；
 > V14（敵人行為腳本第四批：12 小怪＋12 精英／首領、24 份腳本）的記錄見 [V14_RELEASE_NOTES.md](V14_RELEASE_NOTES.md)；
 > V13（敵人行為腳本：set B 的其餘變體、13 份腳本、14 個怪物 id）的記錄見 [V13_RELEASE_NOTES.md](V13_RELEASE_NOTES.md)；
@@ -9,7 +9,7 @@
 > 角色 **101 / 101（可玩角色 ID，含 1514／1515）**、角色加強 **10 / 10**、光錐 **174 / 174**、遺器 **64 / 64** 已建模。
 >
 > 本文只列「還沒建模」或「只近似」的部分；頂部測試／建置數字為 2026-12-29 本機實際執行結果，V15.1 驗證狀態見 [V15_1_BASELINE.md](V15_1_BASELINE.md)。已建模的完整範圍見 [COVERAGE.md](COVERAGE.md)，
-> 逐項近似與測試依據見 [VALIDATION.md](VALIDATION.md)（§1–§90）。
+> 逐項近似與測試依據見 [VALIDATION.md](VALIDATION.md)（§1–§91）。
 > 依據原始碼：`packages/kits/src/enemies.ts`、`packages/kits/src/team.ts`、`packages/engine/src/`、
 > `packages/data/src/generated/scenarios.json`、`packages/data/src/generated/endgame.json`、`apps/web/src/App.tsx`。
 

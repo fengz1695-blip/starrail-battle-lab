@@ -4354,10 +4354,9 @@ export function huohuoKit(char: CharacterData): Kit {
     if (eid(ctx, self) >= 6) ctx.apply(target, { id: 'huo:e6', name: '同休共戚', kind: 'buff', stats: { DMG_P: 0.5 }, turns: 2 }, self);
     if (talent) {
       const state = modState<State>(ctx, self, id);
-      if (state.cleanseLeft > 0) {
-        state.cleanseLeft -= 1;
-        cleanseOne(ctx, target);
-      }
+      // 「解除該目標1個負面效果，該效果可以觸發6次」：次數只在實際解除負面效果時消耗，
+      // 目標沒有負面效果時治療照常但不浪費次數。
+      if (state.cleanseLeft > 0 && cleanseOne(ctx, target)) state.cleanseLeft -= 1;
       // 行跡·怯懼應激: +1 Energy each time the talent heals an ally.
       if (ctx.alive(self)) ctx.gainEnergy(self, 1, '行跡·怯懼應激');
     }
@@ -4374,6 +4373,13 @@ export function huohuoKit(char: CharacterData): Kit {
     const ratio = enh ? svp(p, l, 0) : sv(char, 'talent', l, 2);
     const flat = enh ? svp(p, l, 1) : sv(char, 'talent', l, 4);
     const allies = ctx.alliesOf(self);
+    const lowAllies = (): number[] =>
+      allies.filter((a) => {
+        const u = ctx.unit(a);
+        return u.hp > 0 && u.hp / Math.max(1, u.maxHp) <= 0.5 + 1e-9;
+      });
+    // 未加強「同時」：≤50% 的目標在觸發當下判定，低血量的觸發者會同時吃到兩次治療。
+    const simultaneous = enh ? [] : lowAllies();
     healAlly(ctx, self, unit, ratio, flat, true);
     if (enh) {
       // 加強：also heal the ally with the lowest HP percentage (if different from the triggering ally).
@@ -4389,11 +4395,8 @@ export function huohuoKit(char: CharacterData): Kit {
       }
       if (low >= 0 && low !== unit) healAlly(ctx, self, low, ratio, flat, true);
     }
-    // Then every ally at or below 50% HP is healed once.
-    for (const a of allies) {
-      const u = ctx.unit(a);
-      if (u.hp > 0 && u.hp / Math.max(1, u.maxHp) <= 0.5 + 1e-9) healAlly(ctx, self, a, ratio, flat, true);
-    }
+    // 未加強：治療觸發者「同時」對 ≤50% 的目標各回復一次；加強「隨後」：先結算上述治療再判定 ≤50%。
+    for (const a of enh ? lowAllies() : simultaneous) healAlly(ctx, self, a, ratio, flat, true);
   };
 
   const basic: Ability = {
