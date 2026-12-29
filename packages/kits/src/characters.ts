@@ -855,6 +855,12 @@ export function danhengKit(char: CharacterData): Kit {
       if (enemies.length === 0) return { ability: 'basic', targets: [] };
       return ctx.st.sp >= 1 ? { ability: 'skill', targets: [enemies[0]] } : { ability: 'basic', targets: [enemies[0]] };
     },
+    stats: (ctx, self) => {
+      // 行跡·潛龍: at or below 50% HP, the chance of being targeted by enemies is lowered
+      // (enemy targeting weight halved, same rule as Sushang's 赤子).
+      const u = ctx.unit(self);
+      return u.maxHp > 0 && u.hp / u.maxHp <= 0.5 ? { AGGRO: -(ctx.def(self).trace?.AGGRO ?? 0.75) * 0.5 } : {};
+    },
     modifyHit: (ctx, self, mods, target, hit) => {
       // E1 窮高極天: +12% CRIT Rate against enemies at or above 50% HP.
       if (eid(ctx, self) >= 1 && ctx.isEnemy(target) && hit.kind !== 'dot' && hit.kind !== 'break') {
@@ -1025,10 +1031,12 @@ export function march7thKit(char: CharacterData): Kit {
   }
   const lv = (ctx: Ctx, self: number, kind: SkillKind): number => levelOf(ctx, self, char, kind, { ult: 2, basic: 1 }, { skill: 2, talent: 2 });
   /** Shield value = DEF × pct + flat (snapshot at cast time). Bonus ability 加護 extends duration by 1 turn. */
-  const grantShield = (ctx: Ctx, self: number, target: number, amount: number, turns: number, taunt = false): void => {
+  const grantShield = (ctx: Ctx, self: number, target: number, amount: number, turns: number, taunt = false, shieldId = 'm7:shield'): void => {
     // Skill: if the target is at ≥30% HP, enemies are much more likely to attack it.
-    ctx.addShield(target, { id: 'm7:shield', name: '可愛即是正義', amount, turns, source: self, ...(taunt ? { stats: { AGGRO: 5 } } : {}) });
+    ctx.addShield(target, { id: shieldId, name: '可愛即是正義', amount, turns, source: self, ...(taunt ? { stats: { AGGRO: 5 } } : {}) });
   };
+  const holdsShield = (ctx: Ctx, target: number): boolean =>
+    (ctx.status(target, 'm7:shield')?.shield ?? 0) > 1e-9 || (ctx.status(target, 'm7:shield:e2')?.shield ?? 0) > 1e-9;
   const skillShield = (ctx: Ctx, self: number): { amount: number; turns: number } => {
     const l = lv(ctx, self, 'skill');
     const def = ctx.stats(self).DEF ?? 0;
@@ -1126,7 +1134,7 @@ export function march7thKit(char: CharacterData): Kit {
       const enemies = ctx.enemiesOf(self);
       if (enemies.length === 0) return { ability: 'basic', targets: [] };
       if (ctx.st.sp >= 1) {
-        const unshielded = ctx.alliesOf(self).find((a) => (ctx.status(a, 'm7:shield')?.shield ?? 0) <= 1e-9);
+        const unshielded = ctx.alliesOf(self).find((a) => !holdsShield(ctx, a));
         if (unshielded !== undefined) return { ability: 'skill', targets: [unshielded] };
       }
       return { ability: 'basic', targets: [enemies[0]] };
@@ -1145,7 +1153,8 @@ export function march7thKit(char: CharacterData): Kit {
             lowest = a;
           }
         }
-        if (lowest >= 0) grantShield(ctx, self, lowest, (ctx.stats(self).DEF ?? 0) * 0.24 + 320, 3);
+        // The E2 shield has its own status id: E6's turn-start heal is tied to the Skill's shield only.
+        if (lowest >= 0) grantShield(ctx, self, lowest, (ctx.stats(self).DEF ?? 0) * 0.24 + 320, 3, false, 'm7:shield:e2');
       }
       // Record which allies were shielded when an enemy attack starts: a hit that breaks the shield still counts.
       if (event.type === 'beforeAttack' && ctx.isEnemy(event.unit)) {
@@ -1553,6 +1562,8 @@ export function hertaKit(char: CharacterData): Kit {
       if (enemies.length === 0) return { ability: 'basic', targets: [] };
       return ctx.st.sp >= 1 ? { ability: 'skill', targets: [enemies[0]] } : { ability: 'basic', targets: [enemies[0]] };
     },
+    /** 行跡•人偶: 35% chance to resist control debuffs. */
+    immune: (ctx, _self, spec) => spec.kind === 'control' && ctx.random() < 0.35,
     on: (event, ctx, self) => {
       if (event.type !== 'afterHit' || !ALLY_ATTACKS.has(event.kind)) return;
       if (!ctx.isEnemy(event.target) || ctx.def(event.source).side !== 'ally') return;
@@ -9392,8 +9403,9 @@ export function lynxKit(char: CharacterData): Kit {
     kind: 'technique',
     name: char.skills.technique?.name,
     use: (ctx, self) => {
-      // Technique: at battle start all allies get the talent HoT for 2 turns.
-      for (const ally of ctx.alliesOf(self)) applyHot(ctx, self, ally, 2);
+      // Technique: at battle start all allies get the talent HoT for 2 turns (3 with 極境求生, which
+      // extends the talent's continuous healing by 1 turn).
+      for (const ally of ctx.alliesOf(self)) applyHot(ctx, self, ally, 2 + (eid(ctx, self) >= 6 ? 1 : 0));
       ctx.note('秘技：進入戰鬥時全隊獲得 2 回合持續治療');
     },
   };
