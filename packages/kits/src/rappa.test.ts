@@ -117,6 +117,19 @@ describe('Rappa (1317)', () => {
     expect(b.ctx.status(e, 'rappa:a6')?.stats?.BREAK_VULN).toBeCloseTo(0.02, 6);
   });
 
+  it('E4: all allies gain +12% SPD during 結印, and Rappa being defeated ends the buff with it', () => {
+    const b = make([{ characterId: '1317', technique: false, eidolon: 4 }, { characterId: '1102', technique: false }]);
+    const e = b.defs.findIndex((d) => d.side === 'enemy');
+    b.st.units[0].energy = 140;
+    advance(b, { ults: () => [{ unit: 0, ability: 'ult', targets: [e] }], action: () => { throw new Error('x'); } });
+    expect(b.ctx.status(1, 'rappa:e4')?.stats?.SPD_P).toBeCloseTo(0.12, 6);
+    expect(b.ctx.status(0, 'rappa:e4')).toBeDefined();
+    b.ctx.hit(e, 0, { element: 'Physical', kind: 'basic', baseOverride: 1e9 });
+    expect(b.st.units[0].alive).toBe(false);
+    expect(b.ctx.status(1, 'rappa:e4')).toBeUndefined();
+    expect(b.ctx.status(0, 'rappa:seal')).toBeUndefined();
+  });
+
   it('E6 starts the battle with 5 charges and the charge gain respects the raised cap of 15', () => {
     const { b, e } = makeWithDefs([{ characterId: '1317', technique: false, eidolon: 6 }], (defs, ei) => {
       defs[ei].enemy!.rank = 'normal';

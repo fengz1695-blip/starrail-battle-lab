@@ -7931,16 +7931,15 @@ export function lingshaFuyuanStrike(ctx: Ctx, master: number, char: CharacterDat
     cleanseOne(ctx, a);
     ctx.heal(master, a, { ATK: sv(char, 'talent', l, 2) }, sv(char, 'talent', l, 3));
   }
-  // E4: additionally heal the ally with the lowest HP% for 40% of Lingsha's ATK.
+  // E4: additionally heal the ally with the lowest *current* HP (當前生命值最低, not the lowest percentage) for 40% of Lingsha's ATK.
   if (eid(ctx, master) >= 4) {
     let low = -1;
-    let lowRatio = Infinity;
+    let lowHp = Infinity;
     for (const a of allies) {
       if (!ctx.alive(a)) continue;
-      const u = ctx.unit(a);
-      const r = u.maxHp > 0 ? u.hp / u.maxHp : 1;
-      if (r < lowRatio) {
-        lowRatio = r;
+      const hp = ctx.unit(a).hp;
+      if (hp < lowHp) {
+        lowHp = hp;
         low = a;
       }
     }

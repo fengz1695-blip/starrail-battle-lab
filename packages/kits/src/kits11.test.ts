@@ -355,6 +355,38 @@ describe('Lingsha kit (浮元 summon, AoE heal, 醇醉, E1–E6)', () => {
     expect(b.st.units[0].hp).toBeGreaterThan(b.st.units[0].maxHp * 0.2);
   });
 
+  it('E4 heals the ally with the lowest current HP (not the lowest HP percentage)', () => {
+    // Both wear a +15 HP head piece so the pools are large enough for the heals to land uncapped.
+    const head = { pieces: [{ slot: 'head' as const, setId: '104', level: 15, main: 'HP' as const }] };
+    const b = createSimulation({ team: [{ characterId: '1222', technique: true, eidolon: 4, relics: head }, { characterId: '1102', technique: false, relics: head }], enemies: [enemyDef()] }, { log: true, startEnergyRatio: 0 });
+    const e = b.defs.findIndex((d) => d.side === 'enemy');
+    const fy = fuyuanIdx(b);
+    const atk = b.ctx.stats(0).ATK!;
+    const ohb = b.ctx.stats(0).OHB ?? 0; // A4 朱燎 scales Outgoing Healing Boost with Break Effect
+    // Lingsha has the lower HP percentage; Seele has slightly fewer current HP, a higher percentage
+    // and enough headroom below her max HP for both heals to land uncapped.
+    b.st.units[0].hp = b.st.units[0].maxHp * 0.3;
+    b.st.units[1].hp = b.st.units[0].hp - 40;
+    expect(b.st.units[1].hp / b.st.units[1].maxHp).toBeGreaterThan(b.st.units[0].hp / b.st.units[0].maxHp);
+    expect(b.st.units[1].maxHp - b.st.units[1].hp).toBeGreaterThan(900);
+    const hp0 = [b.st.units[0].hp, b.st.units[1].hp];
+    b.ctx.touch(0);
+    b.ctx.touch(1);
+    b.st.log.length = 0;
+    b.st.units[fy].av = 0;
+    enemyAvHigh(b, e);
+    b.st.units[0].av = 1e9;
+    b.st.units[1].av = 1e9;
+    advance(b, basicDriver((bb, u) => {
+      const own = bb.ctx.def(u).kit.decide?.(bb.ctx, u);
+      return own ?? { ability: 'basic', targets: bb.ctx.enemiesOf(u).slice(0, 1) };
+    }));
+    expect(hitsNamed(b, '浮元·煙斜霧橫').length).toBe(1);
+    const talentHeal = b.st.units[0].hp - hp0[0];
+    expect(talentHeal).toBeGreaterThan(0);
+    expect(b.st.units[1].hp - hp0[1]).toBeCloseTo(talentHeal + 0.4 * atk * (1 + ohb), 2);
+  });
+
   it('E1: +50% Break Efficiency and breaking an enemy reduces its DEF by 20% for 2 turns; E6: 4 extra 50% ATK/5-toughness hits on 浮元 actions and enemies have −20% all-RES while 浮元 is active', () => {
     const b = createSimulation({ team: [{ characterId: '1222', technique: true, eidolon: 6 }], enemies: [enemyDef('1002011')] }, { log: true, startEnergyRatio: 0 });
     const e = b.defs.findIndex((d) => d.side === 'enemy');
