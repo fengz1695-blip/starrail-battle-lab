@@ -65,6 +65,16 @@ describe('4★ text audit', () => {
     expect(e6.ctx.status(1, 'lynx:hot')?.remaining).toBe(3);
   });
 
+  it('丹恆•飲月 戰技 龍力自在: does not count as using a Skill (notSkill) and spends no Skill Point', () => {
+    const b = sim([{ characterId: '1213', technique: false }], { startSp: 3 });
+    const kit = b.defs[0].kit;
+    expect(kit.abilities.skill.notSkill).toBe(true);
+    expect(kit.abilities.cancel?.notSkill).toBe(true);
+    const sp0 = b.st.sp;
+    b.defs[0].kit.abilities.skill.use(b.ctx, 0, []);
+    expect(b.st.sp).toBe(sp0);
+  });
+
   it('姬子 行跡•道標: +15% CRIT Rate at ≥80% HP', () => {
     const b = sim([{ characterId: '1003', technique: false }]);
     b.st.units[0].hp = 0.79 * b.st.units[0].maxHp;

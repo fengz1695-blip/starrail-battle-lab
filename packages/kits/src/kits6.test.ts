@@ -162,8 +162,15 @@ describe('Fu Xuan kit (窮觀陣 damage sharing, 鑒知, 避厄, heal, E2/E4/E6)
     e6.st.units[0].energy = 135;
     advance(e6, { ults: () => [{ ability: 'ult', targets: [], unit: 0 }], action: () => { throw new Error('x'); } });
     const hit = e6.st.log.find((e) => e.kind === 'hit' && str(e, 'name').startsWith('天律大衍'))!;
-    expect(num(hit, 'dmgBoost')).toBeCloseTo(2 * accum, 5);
+    // E6 is a flat base-damage addition (200% of accumulated lost HP), not a DMG% multiplier.
+    expect(num(hit, 'dmgBoost')).toBeCloseTo(0, 9);
     expect(state.accumLost).toBe(0);
+    const firstBase = num(hit, 'base');
+    e6.st.log.length = 0;
+    e6.st.units[0].energy = 135;
+    advance(e6, { ults: () => [{ ability: 'ult', targets: [], unit: 0 }], action: () => { throw new Error('x'); } });
+    const second = e6.st.log.find((e) => e.kind === 'hit' && str(e, 'name').startsWith('天律大衍'))!;
+    expect(firstBase - num(second, 'base')).toBeCloseTo(2 * accum, 4);
   });
 
   it('行跡·六壬兆堪: the first enemy action applying control under the matrix is resisted for all allies; it reloads when the matrix reopens', () => {

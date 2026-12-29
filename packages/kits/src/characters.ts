@@ -4205,14 +4205,22 @@ export function fuxuanKit(char: CharacterData): Kit {
       const l = lv(ctx, self, 'ult');
       const state = modState<State>(ctx, self, id);
       const fxMax = maxHpOf(ctx, self);
-      // E6: ultimate damage additionally +200% of the accumulated HP lost this battle.
-      const e6Boost = eid(ctx, self) >= 6 ? 2 * state.accumLost : 0;
+      const ultMult = sv(char, 'ult', l, 0);
+      // E6: the ultimate's damage increases by a flat amount equal to 200% of the accumulated HP
+      // lost this battle (not a DMG% multiplier), added to the HP-scaled base damage.
+      const e6Base = eid(ctx, self) >= 6 ? 2 * state.accumLost : 0;
       const enemies = ctx.enemiesOf(self);
       if (enemies.length) {
         ctx.attack(
           self,
           enemies,
-          { element: el, kind: 'ult', scaling: { HP: sv(char, 'ult', l, 0) }, dmgBoost: e6Boost, toughness: char.skills.ult?.toughness ?? 20, name: char.skills.ult?.name },
+          {
+            element: el,
+            kind: 'ult',
+            ...(e6Base > 0 ? { baseOverride: fxMax * ultMult + e6Base } : { scaling: { HP: ultMult } }),
+            toughness: char.skills.ult?.toughness ?? 20,
+            name: char.skills.ult?.name,
+          },
           'ult',
           char.skills.ult?.name,
         );
@@ -5002,13 +5010,16 @@ export function topazKit(char: CharacterData): Kit {
         ensureDebt(ctx, self);
         return;
       }
-      if (event.type !== 'afterAttack' || event.kind !== 'fua' || ctx.def(event.unit).side !== 'ally') return;
-      // 負債證明: when an ally's follow-up attack hits the marked enemy, Numby's action advances 50%
-      // (never during Numby's own turn) and E1 stacks 被執行 (+25% CRIT DMG taken, max 2).
+      if (event.type !== 'afterAttack' || ctx.def(event.unit).side !== 'ally') return;
+      // 負債證明: follow-up attacks on the marked enemy advance Numby 50% (never during Numby's own
+      // turn); while 【漲幅驚人！】 is active, Basic/Skill/Ultimate attacks on it do so as well.
       const debtHit = event.targets.filter((t) => ctx.isEnemy(t) && ctx.alive(t) && ctx.status(t, 'topaz:debt') !== undefined);
+      const isFua = event.kind === 'fua';
+      const windfallAdvance = state.windfall > 0 && (event.kind === 'basic' || event.kind === 'skill' || event.kind === 'ult');
       if (debtHit.length) {
-        if (numby >= 0 && ctx.st.current !== numby) ctx.advance(numby, 0.5);
-        if (eid(ctx, self) >= 1) {
+        if ((isFua || windfallAdvance) && numby >= 0 && ctx.st.current !== numby) ctx.advance(numby, 0.5);
+        // E1 未來市場: applies on follow-up attacks only.
+        if (isFua && eid(ctx, self) >= 1) {
           for (const t of debtHit) ctx.apply(t, { id: 'topaz:e1', name: '被執行', kind: 'debuff', stats: { CD_TAKEN: 0.25 }, maxStacks: 2 }, self);
         }
       }
@@ -6324,6 +6335,7 @@ export function danhengILKit(char: CharacterData): Kit {
     energy: 0,
     sp: 0,
     keepTurn: true,
+    notSkill: true,
     use: (ctx, self) => {
       const state = modState<State>(ctx, self, id);
       state.enhance = Math.min(3, state.enhance + 1);
@@ -6337,6 +6349,7 @@ export function danhengILKit(char: CharacterData): Kit {
     energy: 0,
     sp: 0,
     keepTurn: true,
+    notSkill: true,
     use: (ctx, self) => {
       const state = modState<State>(ctx, self, id);
       state.enhance = 0;
