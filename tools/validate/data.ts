@@ -259,6 +259,46 @@ report.dimbreathSupplementaryTables = {
 };
 if (supplementaryMissing.length) report.gaps.push(`Dimbreath supplementary tables missing/empty: ${supplementaryMissing.join(', ')}`);
 
+// 6c. cross-check: Dimbreath Elation base curve and HardLevelGroup / EliteGroup vs nanoka tables
+const numValue = (value: any): number => (value && typeof value === 'object' && 'Value' in value ? Number(value.Value) : Number(value));
+{
+  const elationFile = dimRevision ? rawDir('dimbreath', dimRevision, 'ExcelOutput', 'ElationBasicLevelDamage.json') : '';
+  const elationRows = elationFile && existsSync(elationFile) ? (readJson(elationFile) as any[]) : [];
+  const lv80 = elationRows.find((row) => row.Level === 80);
+  const official = lv80 ? numValue(lv80.ElationBasicLevelDamage) : NaN;
+  const formula = 2 * 3767.5533; // 2 × breakBase(80) used by the simulator for all level-80 units
+  const ok = Number.isFinite(official) && Math.abs(official - formula) <= 1e-3;
+  report.crossChecks.elationBasicLevelDamage80 = { compared: 1, matched: ok ? 1 : 0, rate: ok ? 1 : 0, official, formula };
+}
+for (const name of ['HardLevelGroup', 'EliteGroup']) {
+  const dimFile = dimRevision ? rawDir('dimbreath', dimRevision, 'ExcelOutput', `${name}.json`) : '';
+  const nanokaFile = rawDir('nanoka', 'hsr-4.8', `${name}.json`);
+  if (!dimFile || !existsSync(dimFile) || !existsSync(nanokaFile)) {
+    report.gaps.push(`${name} cross-check skipped (Dimbreath or nanoka file missing)`);
+    continue;
+  }
+  const dimRows = readJson(dimFile) as any[];
+  const nanokaRows = readJson(nanokaFile) as any[];
+  const keyOf = name === 'HardLevelGroup' ? (row: any) => `${row.HardLevelGroup}:${row.Level}` : (row: any) => String(row.EliteGroup);
+  const byKey = new Map(nanokaRows.map((row) => [keyOf(row), row]));
+  let compared = 0;
+  let matched = 0;
+  const mismatches: string[] = [];
+  for (const row of dimRows) {
+    const other = byKey.get(keyOf(row));
+    if (!other) continue;
+    compared++;
+    const same = ['AttackRatio', 'DefenceRatio', 'HPRatio', 'SpeedRatio', 'StanceRatio'].every((field) => {
+      if (row[field] === undefined && other[field] === undefined) return true;
+      if (row[field] === undefined || other[field] === undefined) return false;
+      return Math.abs(numValue(row[field]) - numValue(other[field])) <= 1e-4;
+    });
+    if (same) matched++;
+    else if (mismatches.length < 5) mismatches.push(`${keyOf(row)}: Dimbreath vs nanoka differ`);
+  }
+  report.crossChecks[name] = { compared, matched, rate: compared ? matched / compared : 0, mismatches };
+}
+
 // 7. sanity: some known values
 report.knownValues = {
   'Seele Lv80 base ATK (fribbels)': characters['1102']?.stats.ATK,

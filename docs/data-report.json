@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-29T10:38:55.819Z",
+  "generatedAt": "2026-12-29T10:44:09.175Z",
   "integrity": {
     "mar7th": {
       "ok": 48,
@@ -135,6 +135,25 @@
         "1317 technique 131706 Lv1: Dimbreath [] vs generated [0,0]",
         "1409 technique 140906 Lv1: Dimbreath [] vs generated [0,0]"
       ]
+    },
+    "elationBasicLevelDamage80": {
+      "compared": 1,
+      "matched": 1,
+      "rate": 1,
+      "official": 7535.107,
+      "formula": 7535.1066
+    },
+    "HardLevelGroup": {
+      "compared": 787,
+      "matched": 787,
+      "rate": 1,
+      "mismatches": []
+    },
+    "EliteGroup": {
+      "compared": 1462,
+      "matched": 1462,
+      "rate": 1,
+      "mismatches": []
     }
   },
   "gaps": [],
