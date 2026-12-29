@@ -155,6 +155,7 @@ export const TECHNIQUE_TYPE_OVERRIDE: Record<string, 'attack' | 'field' | 'buff'
   '1408': 'attack', // 終結之始：主動攻擊進戰才觸發全體傷害與全隊增益
   '1505': 'attack', // 落英•散者皆憶：主動攻擊進戰才觸發全體物理傷害與 20 好活當賞
   '1513': 'attack', // 於靜水掀起風浪：主動攻擊敵人進戰才觸發全體量子傷害、2 熱意與 20 好活當賞
+  '1514': 'attack', // 狩獵巡遊：主動攻擊敵人進入戰鬥才獲得咬合力、回能與全體冰傷
 };
 
 
@@ -830,6 +831,8 @@ function teamAuraModules(team: AllyBuildConfig[]): Module[] {
   if (ids.has('1506')) out.push(teamFeature<() => Module>('1506', 'yinlangFirewallAura')());
   // --- Aventurine • Waveflair (1513): 縱享驚濤 team 歡愉度 / ascension team SPD, E4 allies' DEF ignore ---
   if (ids.has('1513')) out.push(teamFeature<() => Module>('1513', 'shajinTeamAura')());
+  // --- Astra Yao (1515): 不夜巡演 DMG%, E2 切分音 CRIT DMG, E6 結界 RES PEN, talent Basic DMG per 切分音 ---
+  if (ids.has('1515')) out.push(teamFeature<() => Module>('1515', 'astraTeamAura')());
   // --- Cyrene (1415): talent DMG% for all allies and A3 (+20% DMG while her SPD is ≥ 180) ---
   if (ids.has('1415')) out.push(teamFeature<() => Module>('1415', 'cyreneTeamDmgAura')());
   // --- Evernight (1413) E6: while she is on the field, all allies gain +20% all-type RES PEN ---

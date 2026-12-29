@@ -19,6 +19,8 @@ const KIT_LOADERS: Record<string, KitLoader> = {
   '1413': async () => (await import('./evernight.ts')).evernightKit,
   '1415': async () => (await import('./cyrene.ts')).cyreneKit,
   '1512': async () => (await import('./robinSummeretto.ts')).robinSummerettoKit,
+  '1514': async () => (await import('./zzz.ts')).ellenKit,
+  '1515': async () => (await import('./zzz.ts')).astraYaoKit,
   '1511': async () => (await import('./aha.ts')).ahaKit,
   '1502': async () => (await import('./yaoguang.ts')).yaoguangKit,
   '1503': async () => (await import('./zhenzhu.ts')).zhenzhuKit,
@@ -129,6 +131,7 @@ const TEAM_FEATURE_LOADERS: Record<string, () => Promise<Record<string, unknown>
   '1413': async () => await import('./evernight.ts') as unknown as Record<string, unknown>,
   '1415': async () => await import('./cyrene.ts') as unknown as Record<string, unknown>,
   '1512': async () => await import('./robinSummeretto.ts') as unknown as Record<string, unknown>,
+  '1515': async () => await import('./zzz.ts') as unknown as Record<string, unknown>,
   '1502': async () => await import('./yaoguang.ts') as unknown as Record<string, unknown>,
   '1503': async () => await import('./zhenzhu.ts') as unknown as Record<string, unknown>,
   '1506': async () => await import('./yinlang.ts') as unknown as Record<string, unknown>,
@@ -145,6 +148,7 @@ const TEAM_SUMMON_LOADERS: Record<string, () => Promise<TeamSummonBuilder>> = {
   '1112': async () => (await import('./characters.ts')).topazNumbyDef,
   '1310': async () => (await import('./characters.ts')).fireflyCountdownDef,
   '1222': async () => (await import('./characters.ts')).lingshaFuyuanDef,
+  '1514': async () => (await import('./zzz.ts')).shayabuDef,
 };
 
 const kitLoads = new Map<string, Promise<void>>();
@@ -217,6 +221,8 @@ export const EIDOLON_SKILL_LEVEL_BONUS: Record<string, { e3: Partial<Record<Leve
   '1413': { e3: { skill: 2, basic: 1 }, e5: { ult: 2, talent: 2 } },
   '1415': { e3: { ult: 2, talent: 2 }, e5: { skill: 2, basic: 1 } },
   '1512': { e3: { skill: 2, talent: 2 }, e5: { ult: 2, basic: 1 } },
+  '1514': { e3: { skill: 2, talent: 2 }, e5: { ult: 2, basic: 1 } },
+  '1515': { e3: { skill: 2, talent: 2 }, e5: { ult: 2, basic: 1 } },
   '1511': { e3: { ult: 2, basic: 1 }, e5: { skill: 2, talent: 2 } },
   '1502': { e3: { skill: 2, basic: 1 }, e5: { ult: 2, talent: 2 } },
   '1503': { e3: { ult: 2, basic: 1 }, e5: { skill: 2, talent: 2 } },
