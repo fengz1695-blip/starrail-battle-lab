@@ -233,6 +233,16 @@ describe('Silver Wolf LV.999 (1506)', () => {
     expect(b.st.units[0].energy).toBeLessThanOrEqual(22); // floor(100.20%) + up to 3×3 笑點 → 22
   });
 
+  it('E1 applies +20% DMG taken to enemies entering the 【無敵玩家】 field later', () => {
+    const b = make([yl({ eidolon: 1 }), seele], 1);
+    const f = f0(b);
+    castUlt(b);
+    b.ctx.removeStatus(f, 'yl:e1vuln');
+    expect(b.ctx.status(f, 'yl:e1vuln')).toBeUndefined();
+    b.ctx.emit({ type: 'enemyEnter', unit: f });
+    expect(b.ctx.status(f, 'yl:e1vuln')?.stats?.VULN).toBeCloseTo(0.2, 9);
+  });
+
   it('E2: entering extends own buffs by 1 turn; every 120 隱藏分 gained inside 【無敵玩家】 (initial included) grants an extra turn and restores one enhanced Basic use', () => {
     const b = make([yl({ eidolon: 2 }), seele], 1);
     b.ctx.apply(0, { id: 'test:buff', name: '測試增益', kind: 'buff', turns: 2 }, 0);

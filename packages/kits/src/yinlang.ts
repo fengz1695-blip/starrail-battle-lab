@@ -534,11 +534,26 @@ export function yinlangKit(char: CharacterData): Kit {
         case 'waveStart': {
           st.firewallUsed = false;
           lockWeaknessAll(ctx, self);
+          if (st.inState && eid(ctx, self) >= 1) {
+            for (const t of ctx.enemiesOf(self)) {
+              if (ctx.alive(t)) ctx.apply(t, { id: E1_VULN, name: '乙太編輯：星魂+1', kind: 'debuff', stats: { VULN: 0.2 }, manualTurns: true, unique: true, durationLabel: '無敵玩家結界' }, self);
+            }
+          }
           beanBox(ctx, self);
           break;
         }
         case 'enemyEnter': {
           lockWeakness(ctx, self, event.unit);
+          if (st.inState && eid(ctx, self) >= 1 && ctx.isEnemy(event.unit) && ctx.alive(event.unit)) {
+            // E1: enemies inside the 【無敵玩家】 field take +20% DMG — including later arrivals.
+            ctx.apply(event.unit, { id: E1_VULN, name: '乙太編輯：星魂+1', kind: 'debuff', stats: { VULN: 0.2 }, manualTurns: true, unique: true, durationLabel: '無敵玩家結界' }, self);
+          }
+          break;
+        }
+        case 'phaseChange': {
+          if (st.inState && eid(ctx, self) >= 1 && ctx.isEnemy(event.unit) && ctx.alive(event.unit)) {
+            ctx.apply(event.unit, { id: E1_VULN, name: '乙太編輯：星魂+1', kind: 'debuff', stats: { VULN: 0.2 }, manualTurns: true, unique: true, durationLabel: '無敵玩家結界' }, self);
+          }
           break;
         }
         case 'punchlineGain': {

@@ -152,8 +152,12 @@ describe('Yao Guang (1502)', () => {
     expect(t.st.sp).toBe(3); // no Skill Point spent
     // E1: the team aura makes Elation DMG ignore 20% DEF; E2: field gives allies SPD +12% and another +16% 歡愉度.
     const e2 = make([yg({ eidolon: 2 }), seele]);
+    const spdBefore = e2.ctx.stats(0).SPD!;
     act(e2, 0, { ability: 'skill', targets: [] });
     expect(e2.ctx.stats(1).ELATION).toBeCloseTo(0.1 * 0.2 + 0.16, 9);
+    // E2 「我方全体目标速度提高12%」 includes Yaoguang herself (12% of base SPD).
+    expect(e2.ctx.stats(0).SPD!).toBeGreaterThan(spdBefore);
+    expect(e2.ctx.stats(0).SPD!).toBeCloseTo(spdBefore + 0.12 * 101, 4);
     const spdBuff = e2.ctx.status(1, 'yg:fieldEl')?.stats?.SPD_P ?? 0;
     expect(spdBuff).toBeCloseTo(0.12, 9);
     expect(e2.ctx.stats(0).ELATION).toBeCloseTo(0.1 * 1.2 + 0.16, 9);
