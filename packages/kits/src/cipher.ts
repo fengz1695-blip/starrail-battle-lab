@@ -86,7 +86,11 @@ export function cipherKit(char: CharacterData): Kit {
   };
   const ensurePatron = (ctx: Ctx, self: number): void => {
     const st = stateOf(ctx, self);
-    const alive = st.patron >= 0 && ctx.alive(st.patron) && ctx.isEnemy(st.patron);
+    const alive =
+      st.patron >= 0 &&
+      ctx.alive(st.patron) &&
+      ctx.isEnemy(st.patron) &&
+      ctx.status(st.patron, PATRON) !== undefined;
     if (!alive) setPatron(ctx, self, highestHpEnemy(ctx, self));
   };
 
@@ -250,8 +254,12 @@ export function cipherKit(char: CharacterData): Kit {
         if (!ctx.alive(self)) return;
         if (event.type === 'enemyEnter' && ctx.isEnemy(event.unit)) ctx.apply(event.unit, { id: 'cipher:a6', name: '偷天換日', kind: 'debuff', stats: { VULN: 0.4 }, manualTurns: true, durationLabel: '賽飛兒在場' }, self);
         ensurePatron(ctx, self);
+      } else if (event.type === 'phaseChange') {
+        // A Boss phase change clears its statuses: if 【老主顧】 was lost, immediately re-mark the target.
+        if (ctx.alive(self)) ensurePatron(ctx, self);
       } else if (event.type === 'turnStart' && event.unit === self) {
         st.fuaUsed = 0;
+        ensurePatron(ctx, self);
       } else if (event.type === 'afterHit') {
         // Record non-true damage dealt by allies (Cipher included): talent rate against the 【老主顧】,
         // A4 8% against other enemies; E6 adds an extra 16% for the talent follow-up's damage.

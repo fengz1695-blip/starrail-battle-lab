@@ -36,6 +36,17 @@ describe('Cipher (1406)', () => {
     expect(stateOf(b2).patron).toBe(f0);
   });
 
+  it('re-marks a 老主顧 whose status is cleared, e.g. after a Boss phase change', () => {
+    const b = make([cipher()], {}, 2);
+    const e0 = b.defs.findIndex((d) => d.side === 'enemy');
+    b.ctx.removeStatus(e0, 'cipher:patron');
+    expect(b.ctx.status(e0, 'cipher:patron')).toBeUndefined();
+    b.ctx.emit({ type: 'phaseChange', unit: e0, phase: 1 });
+    const marked = [e0, e0 + 1].filter((i) => b.ctx.status(i, 'cipher:patron') !== undefined);
+    expect(marked).toHaveLength(1);
+    expect(stateOf(b).patron).toBe(marked[0]);
+  });
+
   it('Skill weakens the target and neighbours, raises Cipher ATK and marks the primary target as 老主顧', () => {
     const b = make([cipher()], {}, 2);
     const e0 = b.defs.findIndex((d) => d.side === 'enemy');

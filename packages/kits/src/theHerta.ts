@@ -226,7 +226,7 @@ export function theHertaKit(char: CharacterData): Kit {
       const buffTurns = Math.round(sv(char, 'ult', l, 4));
       ctx.apply(self, { id: 'therta:ult', name: '早就說了是魔法吧', kind: 'buff', stats: { ATK_P: atkBuff }, turns: buffTurns }, self);
       ctx.attack(self, enemies, atkHit(el, 'ult', base + bonus, char.skills.ult?.toughness ?? 20, { name: char.skills.ult?.name }), 'ult', char.skills.ult?.name);
-      st.riddles = 0;
+      // A6 謎底 is not consumed by the Ultimate: the stacks persist (max 99) and boost every Ultimate.
       gainInspiration(ctx, self, 1 + (eid(ctx, self) >= 2 ? 1 : 0));
       // 終結技發動後立即行動.
       ctx.extraTurn(self);

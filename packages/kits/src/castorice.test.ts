@@ -192,6 +192,19 @@ describe('Castorice (1407) and the memosprite 死龍', () => {
     const t0 = plain.st.units[foe(plain)].toughness;
     act(plain, dragon(plain), { ability: 'onslaught', targets: [] });
     expect(t0 - plain.st.units[foe(plain)].toughness).toBeCloseTo(0, 6);
+    // Skill toughness: main target loses the full 20 (data skill.toughness), adjacent targets lose 10.
+    const s = make([castorice(), ally], 2, { techniques: false });
+    const mainE = foe(s);
+    const adjE = mainE + 1;
+    for (const idx of [mainE, adjE]) {
+      s.defs[idx].enemy!.weaknesses = ['Quantum'];
+      s.defs[idx].enemy!.maxToughness = 100;
+      s.st.units[idx].toughness = 100;
+    }
+    s.defs[0].kit.abilities.skill.use(s.ctx, 0, [mainE]);
+    expect(s.st.units[mainE].toughness).toBeCloseTo(80, 6);
+    expect(s.st.units[adjE].toughness).toBeCloseTo(90, 6);
+
     // E1: enemies at ≤50% HP take 40% more from 死龍's skills.
     const e1 = make([castorice({ eidolon: 1 }), ally]);
     ultNow(e1);

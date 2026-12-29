@@ -582,9 +582,9 @@ export function castoriceKit(char: CharacterData): Kit {
       drainAllies(ctx, self, sv(char, 'skill', l, 0));
       const t = targets[0] ?? ctx.enemiesOf(self)[0];
       if (t === undefined || !ctx.alive(t)) return;
-      ctx.attack(self, t, { element: el, kind: 'skill', scaling: { HP: sv(char, 'skill', l, 1) }, toughness: SKILL_TOUGHNESS / 2, name: char.skills.skill?.name }, 'skill', char.skills.skill?.name);
+      ctx.attack(self, t, { element: el, kind: 'skill', scaling: { HP: sv(char, 'skill', l, 1) }, toughness: SKILL_TOUGHNESS, name: char.skills.skill?.name }, 'skill', char.skills.skill?.name);
       const adjacent = adjacentFoes(ctx, self, t).filter((a) => ctx.alive(a));
-      if (adjacent.length) ctx.attack(self, adjacent, { element: el, kind: 'skill', scaling: { HP: sv(char, 'skill', l, 2) }, toughness: SKILL_TOUGHNESS / 4, name: `${char.skills.skill?.name}·相鄰` }, 'skill', `${char.skills.skill?.name}·相鄰`);
+      if (adjacent.length) ctx.attack(self, adjacent, { element: el, kind: 'skill', scaling: { HP: sv(char, 'skill', l, 2) }, toughness: SKILL_TOUGHNESS / 2, name: `${char.skills.skill?.name}·相鄰` }, 'skill', `${char.skills.skill?.name}·相鄰`);
     },
   };
 
