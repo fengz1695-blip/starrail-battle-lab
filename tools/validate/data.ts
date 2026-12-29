@@ -231,6 +231,34 @@ if (dimSkillFile && existsSync(dimSkillFile)) {
 }
 report.crossChecks.characterSkillParams = { compared: dimCompared, matched: dimMatched, rate: dimCompared ? dimMatched / dimCompared : 0, mismatches: dimMismatch };
 
+// 6b. supplementary Dimbreath tables (Elation / monster / level / stage / maze) — load sanity and row counts
+const dimSupplementaryTables = [
+  'ElationSkill', 'ElationBattleConstCommon', 'ElationBasicLevelDamage', 'ElationBattleLevel', 'ElationBattleModifiedAvatar',
+  'MonsterStatusConfig', 'MonsterStatusResistanceType', 'MonsterDamageResistanceType', 'MonsterUniqueConfig',
+  'MonsterSkillUniqueConfig', 'MonsterTemplateUniqueConfig', 'MonsterAtlasExtraPhase', 'MonsterAtlasExtraPhases', 'MonsterGuideSkillText',
+  'HardLevelGroup', 'EliteGroup', 'DifficultyAdjustmentStage', 'StageConfig',
+  'MazeSkill', 'AvatarMazeBuff', 'AvatarDefaultMazeBuff', 'StageInvasionConfig',
+];
+const supplementaryRows: Record<string, number> = {};
+const supplementaryMissing: string[] = [];
+for (const name of dimSupplementaryTables) {
+  const file = dimRevision ? rawDir('dimbreath', dimRevision, 'ExcelOutput', `${name}.json`) : '';
+  if (!file || !existsSync(file)) {
+    supplementaryMissing.push(name);
+    continue;
+  }
+  const rows = readJson(file) as any[];
+  if (!Array.isArray(rows) || rows.length === 0) supplementaryMissing.push(name);
+  else supplementaryRows[name] = rows.length;
+}
+report.dimbreathSupplementaryTables = {
+  tables: dimSupplementaryTables.length,
+  loaded: dimSupplementaryTables.length - supplementaryMissing.length,
+  missing: supplementaryMissing,
+  rows: supplementaryRows,
+};
+if (supplementaryMissing.length) report.gaps.push(`Dimbreath supplementary tables missing/empty: ${supplementaryMissing.join(', ')}`);
+
 // 7. sanity: some known values
 report.knownValues = {
   'Seele Lv80 base ATK (fribbels)': characters['1102']?.stats.ATK,

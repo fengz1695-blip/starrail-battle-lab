@@ -1,6 +1,6 @@
 # 尚未建模／近似機制盤點（補完報告）
 
-> 快照日期：2026-12-29（V16 開發分支）。對應狀態：本機 `npm test` `1001` 項（94 檔）全綠、`npx tsc --noEmit` 無錯、`npm run build` 成功（`validate:data` 已重跑：1,844/1,844 檔通過）。
+> 快照日期：2026-12-29（V16 開發分支）。對應狀態：本機 `npm test` `1001` 項（94 檔）全綠、`npx tsc --noEmit` 無錯、`npm run build` 成功（`validate:data` 已重跑：1,866/1,866 檔通過）。
 > V15（行為腳本框架補完：分攤／行動延後／敵方給笑點／被消滅時立即行動，11 份腳本、19 個技能鍵轉為有建模）的記錄見 [V15_RELEASE_NOTES.md](V15_RELEASE_NOTES.md)；
 > V14（敵人行為腳本第四批：12 小怪＋12 精英／首領、24 份腳本）的記錄見 [V14_RELEASE_NOTES.md](V14_RELEASE_NOTES.md)；
 > V13（敵人行為腳本：set B 的其餘變體、13 份腳本、14 個怪物 id）的記錄見 [V13_RELEASE_NOTES.md](V13_RELEASE_NOTES.md)；

@@ -11,6 +11,13 @@
  *   relics       RelicConfig / RelicSetConfig / RelicSetSkillConfig / RelicSetBonusValue /
  *                RelicMainAffixConfig / RelicSubAffixConfig
  *   statuses     StatusConfig
+ *   Elation      ElationSkill / ElationBattleConstCommon / ElationBasicLevelDamage /
+ *                ElationBattleLevel / ElationBattleModifiedAvatar
+ *   monsters     MonsterStatusConfig / MonsterStatusResistanceType / MonsterDamageResistanceType /
+ *                MonsterUniqueConfig / MonsterSkillUniqueConfig / MonsterTemplateUniqueConfig /
+ *                MonsterAtlasExtraPhase / MonsterAtlasExtraPhases / MonsterGuideSkillText
+ *   stages       HardLevelGroup / EliteGroup / DifficultyAdjustmentStage / StageConfig
+ *   modes        MazeSkill / AvatarMazeBuff / AvatarDefaultMazeBuff / StageInvasionConfig
  *   text         TextMapCHS / TextMapCHT (the tables' uint64 {Hash} fields resolve here)
  *
  * Same git transport as enemy-skills and endgame (rationale and shared helpers in
@@ -55,6 +62,32 @@ const TABLES = [
   'ExcelOutput/RelicSubAffixConfig.json',
   // statuses and localized text for the {Hash} references above
   'ExcelOutput/StatusConfig.json',
+  // Elation (歡愉) mechanics: skill rows, level scaling, Aha/punchline constants
+  'ExcelOutput/ElationSkill.json',
+  'ExcelOutput/ElationBattleConstCommon.json',
+  'ExcelOutput/ElationBasicLevelDamage.json',
+  'ExcelOutput/ElationBattleLevel.json',
+  'ExcelOutput/ElationBattleModifiedAvatar.json',
+  // monster statuses, resistances, unique mechanics, extra phases and official guide text
+  'ExcelOutput/MonsterStatusConfig.json',
+  'ExcelOutput/MonsterStatusResistanceType.json',
+  'ExcelOutput/MonsterDamageResistanceType.json',
+  'ExcelOutput/MonsterUniqueConfig.json',
+  'ExcelOutput/MonsterSkillUniqueConfig.json',
+  'ExcelOutput/MonsterTemplateUniqueConfig.json',
+  'ExcelOutput/MonsterAtlasExtraPhase.json',
+  'ExcelOutput/MonsterAtlasExtraPhases.json',
+  'ExcelOutput/MonsterGuideSkillText.json',
+  // level scaling, elite modifiers, difficulty adjustments and stage lineups
+  'ExcelOutput/HardLevelGroup.json',
+  'ExcelOutput/EliteGroup.json',
+  'ExcelOutput/DifficultyAdjustmentStage.json',
+  'ExcelOutput/StageConfig.json',
+  // mode buffs and skills (endgame / simulated universe effects)
+  'ExcelOutput/MazeSkill.json',
+  'ExcelOutput/AvatarMazeBuff.json',
+  'ExcelOutput/AvatarDefaultMazeBuff.json',
+  'ExcelOutput/StageInvasionConfig.json',
   'TextMap/TextMapCHS.json',
   'TextMap/TextMapCHT.json',
 ] as const;

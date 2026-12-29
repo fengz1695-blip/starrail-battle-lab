@@ -1,10 +1,10 @@
-# Character, light-cone and relic configuration data (Dimbreath ExcelOutput)
+# Character, light-cone, relic, monster and mode configuration data (Dimbreath ExcelOutput)
 
 ## What the crawler imports
 
-`npm run crawl:dimbreath-excel` downloads the character, light-cone, relic and status tables
-from the pinned revision of Dimbreath's `TurnBasedGameData` repository on GitLab
-(<https://gitlab.com/Dimbreath/turnbasedgamedata>), plus the two TextMap files the tables'
+`npm run crawl:dimbreath-excel` downloads the character, light-cone, relic, supplementary battle
+and status tables from the pinned revision of Dimbreath's `TurnBasedGameData` repository on
+GitLab (<https://gitlab.com/Dimbreath/turnbasedgamedata>), plus the two TextMap files the tables'
 `{ "Hash": <uint64> }` text fields resolve against. This is the same `ExcelOutput` data that
 Honkai: Star Rail server emulators (DanhengServer, LunarCore) load; those servers do not ship
 any game data of their own.
@@ -59,6 +59,55 @@ Statuses and text:
   field. Parse them with `parseJsonPreservingHashIntegers` (`tools/lib/lossless-json.ts`) —
   the hashes exceed `Number.MAX_SAFE_INTEGER` and plain `JSON.parse` rounds them.
 
+Elation (歡愉) mechanics (4.8 snapshot):
+
+- `ExcelOutput/ElationSkill.json` (73): `ElationSkillID` → `PriorityValue` mapping used when
+  looking up Elation skills.
+- `ExcelOutput/ElationBattleConstCommon.json` (5): `ConstValueName` / `Value` constants for the
+  Elation battle module (e.g. `ElationBattle_ElationEnergy`).
+- `ExcelOutput/ElationBasicLevelDamage.json` (101): `Level` → `ElationBasicLevelDamage` base
+  value curve.
+- `ExcelOutput/ElationBattleLevel.json` (7): Elation battle stage rows — `StageName`,
+  `MonsterList`, `SpecialAvatarList`, `ModifiedAvatarIDList`, `AvailableAvatarList`, conditions.
+- `ExcelOutput/ElationBattleModifiedAvatar.json` (6): special-avatar rows — `SpecialAvatarID`,
+  `EnergyCollection` / `BESkill` / `ModifiedSkill` hashes and their `ParamList_*` values.
+
+Monsters (statuses, resistances, unique mechanics, extra phases and guide text):
+
+- `ExcelOutput/MonsterStatusConfig.json` (754): `StatusID`, `ModifierName`, `StatusName` /
+  `StatusDesc` hashes, `StatusType`, `StatusEffect`, `CanDispel`, `ReadParamList`, `TagList`.
+- `ExcelOutput/MonsterStatusResistanceType.json` (11): resistance-type keys such as
+  `STAT_DOT_Burn`.
+- `ExcelOutput/MonsterDamageResistanceType.json` (7): per-element `Resistance` /
+  `HighResistance` description hashes.
+- `ExcelOutput/MonsterUniqueConfig.json` (35): `MonsterID`, `EliteGroup`, `HardLevelGroup`,
+  stat modify ratios, `StanceWeakList`, `DamageTypeResistance`, `DebuffResist`,
+  `SummonIDList`, `OverrideAIPath`, `OverrideAISkillSequence`, `SkillList`, `OverrideSkillParams`.
+- `ExcelOutput/MonsterSkillUniqueConfig.json` (103): `SkillID`, `SkillName`, `SkillTriggerKey`,
+  `SkillTypeDesc`, `PhaseList`, `ParamList`, `ModifierList`, `AI_CD`, `AI_ICD`.
+- `ExcelOutput/MonsterTemplateUniqueConfig.json` (29): `MonsterTemplateID`, `Rank`, base
+  `AttackBase`/`HPBase`/`SpeedBase`/`StanceBase`, `AIPath`, `AISkillSequence`, `JsonConfig`.
+- `ExcelOutput/MonsterAtlasExtraPhase.json` (9) / `MonsterAtlasExtraPhases.json` (13):
+  `TemplateGroupID`, `PhaseID`, `StanceWeakList`, `DebuffResist`, `DamageTypeResistance`.
+- `ExcelOutput/MonsterGuideSkillText.json` (59): `SkillTextID`, `Difficulty`, `SkillDescription`
+  hash, `ParameterList`, `EffectIDList`.
+
+Level scaling, stages and mode effects:
+
+- `ExcelOutput/HardLevelGroup.json` (787): `HardLevelGroup`, `Level`, `AttackRatio`,
+  `DefenceRatio`, `HPRatio`, `SpeedRatio`, `StanceRatio`, `CombatPowerList`.
+- `ExcelOutput/EliteGroup.json` (1,462): `EliteGroup` → `AttackRatio`, `DefenceRatio`,
+  `HPRatio`, `SpeedRatio`, `StanceRatio`.
+- `ExcelOutput/DifficultyAdjustmentStage.json` (44): `ID` → `EventIDs`.
+- `ExcelOutput/StageConfig.json` (29,875): `StageID`, `StageType`, `HardLevelGroup`, `Level`,
+  `MonsterList`, `WinCondition`/`LoseCondition`, `TrialAvatarList` and nested stage data.
+- `ExcelOutput/MazeSkill.json` (210): `MazeSkillId`, `MazeSkillName`/`Desc` hashes,
+  `RelatedAvatarSkill`, `SkillTriggerKey`.
+- `ExcelOutput/AvatarMazeBuff.json` (152): `ID`, `BuffSeries`, `Lv`, `ModifierName`,
+  `InBattleBindingType`/`Key`, `ParamList`, name/desc hashes.
+- `ExcelOutput/AvatarDefaultMazeBuff.json` (95): `ID` → `DefaultMazeBuffIDList` by `SkillIndex`.
+- `ExcelOutput/StageInvasionConfig.json` (33): `StageID`, `InvasionID`, `MonsterInvasionList`.
+
 ## Usage
 
 ```bash
@@ -66,7 +115,7 @@ npm run crawl:dimbreath-excel            # stay on the revision recorded in the 
 npm run crawl:dimbreath-excel -- --latest
 npm run crawl:dimbreath-excel -- <40-char-commit-sha>
 npm run crawl:dimbreath-excel -- --refresh
-npm run validate:data                    # re-hash the manifest + character-skill cross-check
+npm run validate:data                    # re-hash the manifest + skill-param / supplementary-table checks
 ```
 
 The crawler shares `.cache/raw/dimbreath/repo` (blobless shallow clone),
@@ -78,16 +127,19 @@ once for `crawl:enemy-skills` and then reuses them here.
 
 ## Local snapshot and verification (2026-12-29)
 
-- Pinned revision `dde48a73…` (game data 4.8): 22 tables requested, 20 copied and
-  blob-verified (the two TextMaps were already in the manifest from `crawl:enemy-skills` and
-  came back fresh). The snapshot now holds 34 Excel tables + 2 TextMaps; the manifest lists 422
-  Dimbreath files in total (386 ConfigAI documents + 34 Excel tables + 2 TextMaps).
-- `npm run validate:data` re-hashes the manifest (ok 422 / bad 0 / missing 0) and runs
-  `crossChecks.characterSkillParams`: every generated character skill level whose `SkillID`
-  exists in `AvatarSkillConfig` is compared with the generated `params` — 5,233 levels
-  compared, 5,225 agree (99.85%) within an absolute tolerance of 1e-4 (StarRailRes rounds
-  parameters to 4 decimals). All 8 differences are technique rows whose `ParamList` is empty in
-  Dimbreath but populated in StarRailRes (1005, 1006, 1204, 1218, 1304, 1306, 1317, 1409).
+- Pinned revision `dde48a73…` (game data 4.8). The crawler's table list now holds 44 entries
+  (42 Excel tables + the two TextMaps). The latest run kept 22 existing tables fresh and copied
+  plus blob-verified 22 new Excel tables (the Elation, monster, level/stage and mode groups
+  above); the complete Dimbreath snapshot now holds **56 Excel tables + 2 TextMaps**, and the
+  manifest lists **444 Dimbreath files** in total (386 ConfigAI documents + 56 Excel tables + 2
+  TextMaps).
+- `npm run validate:data` re-hashes the manifest (ok 444 / bad 0 / missing 0), runs the
+  `characterSkillParams` cross-check (5,233 levels compared, 5,225 agree — 99.85%, tolerance
+  1e-4; the 8 differences are technique rows whose `ParamList` is empty in Dimbreath but
+  populated in StarRailRes: 1005, 1006, 1204, 1218, 1304, 1306, 1317, 1409), and records
+  `dimbreathSupplementaryTables`: all 22 supplementary tables loaded with row counts
+  (e.g. `HardLevelGroup` 787, `EliteGroup` 1,462, `StageConfig` 29,875, `MonsterStatusConfig`
+  754, `ElationSkill` 73).
 - Example: Seele 110202 skill `ParamList` Lv1 `[1.1, 0.25, 2]`, Lv10 `[2.2, 0.25, 2]` —
   identical to the generated `characters.json`.
 
@@ -99,8 +151,13 @@ once for `crawl:enemy-skills` and then reuses them here.
    with the lossless parser.
 3. The 4.8 snapshot includes field-name obfuscation in `RelicSetSkillConfig`:
    `PropertyList` entries use generated key names instead of `Property` / `Value` (61 of 61
-   entries). Other tables in the snapshot still use readable field names.
+   entries). Nested keys are also obfuscated in `StageConfig.StageConfigData` (e.g.
+   `BFLIFKBEOPJ` / `MNDFOPKBHKP`) and `StageInvasionConfig.MonsterInvasionList`; top-level keys
+   of the other tables are readable.
 4. `AvatarEnhancedSkill` / `AvatarEnhancedSkillTree` only carry before/after description hashes;
    enhanced numbers live in the normal skill / skill-tree tables under the enhanced IDs listed
    by `AvatarConfigEnhanced`.
-5. Nothing under `.cache/raw/` is executed; the crawler only reads the JSON as data.
+5. `ElationSkill.json` only carries `ElationSkillID` / `PriorityValue`; the numeric curves and
+   constants live in `ElationBasicLevelDamage.json` and `ElationBattleConstCommon.json`, while
+   the special-avatar rows are in `ElationBattleModifiedAvatar.json`.
+6. Nothing under `.cache/raw/` is executed; the crawler only reads the JSON as data.

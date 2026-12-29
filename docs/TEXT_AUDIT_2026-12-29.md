@@ -92,10 +92,10 @@
 
 ## Dimbreath Excel 資料的用途
 
-- 已收錄的新來源（`tools/crawl/dimbreath-excel.ts`、`docs/EXCEL_DATA.md`，提交 `bbc0893`）提供遊戲伺服器端同源的 `AvatarSkillConfig`／`AvatarSkillConfigEnhanced`／`AvatarServantSkillConfig`／`Equipment*`／`Relic*`／`StatusConfig` 與 TextMap。本次以 `AvatarSkillConfig` 對照 `characters.json` 的 5,233 個技能等級參數，5,225 項一致（99.85%，8 項為 Dimbreath 秘技 ParamList 為空、由 StarRailRes 補值），manifest 422/422 通過 `validate:data`。
+- 已收錄的新來源（`tools/crawl/dimbreath-excel.ts`、`docs/EXCEL_DATA.md`，提交 `bbc0893`）提供遊戲伺服器端同源的 `AvatarSkillConfig`／`AvatarSkillConfigEnhanced`／`AvatarServantSkillConfig`／`Equipment*`／`Relic*`／`StatusConfig` 與 TextMap。本次以 `AvatarSkillConfig` 對照 `characters.json` 的 5,233 個技能等級參數，5,225 項一致（99.85%，8 項為 Dimbreath 秘技 ParamList 為空、由 StarRailRes 補值），manifest 422/422 通過 `validate:data`（其後第二批 22 張補充表使 manifest 增至 444 檔、ExcelOutput 56 張，見 `docs/VALIDATION.md` §93）。
 - 對本稽核的價值：可直接核對技能參數與加強／憶靈技能原文，不必只依賴 Wiki 摘要；`RelicSetSkillConfig` 欄位名被混淆（61/61）與 `AvatarEnhancedSkill` 只存前後描述 hash 仍為已知限制，已在 `docs/EXCEL_DATA.md` 記錄。
 
 ## 最終驗證
 
 - `npx tsc --noEmit` 0 錯誤；`npx vitest run` 94 檔／1001 項全部通過；`npm run build` 成功（Vite 6.73s）。
-- `npm run validate:data`：1,844/1,844 檔雜湊通過，角色技能參數 5,233 項比對 5,225 項一致。
+- `npm run validate:data`：1,866/1,866 檔雜湊通過，角色技能參數 5,233 項比對 5,225 項一致；22 張補充表 22/22 載入。

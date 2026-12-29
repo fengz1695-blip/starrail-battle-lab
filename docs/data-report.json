@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-29T06:34:50.949Z",
+  "generatedAt": "2026-12-29T10:38:55.819Z",
   "integrity": {
     "mar7th": {
       "ok": 48,
@@ -32,10 +32,10 @@
       "files": 103
     },
     "dimbreath": {
-      "ok": 422,
+      "ok": 444,
       "bad": 0,
       "missing": 0,
-      "files": 422
+      "files": 444
     }
   },
   "coverage": {
@@ -138,6 +138,35 @@
     }
   },
   "gaps": [],
+  "dimbreathSupplementaryTables": {
+    "tables": 22,
+    "loaded": 22,
+    "missing": [],
+    "rows": {
+      "ElationSkill": 73,
+      "ElationBattleConstCommon": 5,
+      "ElationBasicLevelDamage": 101,
+      "ElationBattleLevel": 7,
+      "ElationBattleModifiedAvatar": 6,
+      "MonsterStatusConfig": 754,
+      "MonsterStatusResistanceType": 11,
+      "MonsterDamageResistanceType": 7,
+      "MonsterUniqueConfig": 35,
+      "MonsterSkillUniqueConfig": 103,
+      "MonsterTemplateUniqueConfig": 29,
+      "MonsterAtlasExtraPhase": 9,
+      "MonsterAtlasExtraPhases": 13,
+      "MonsterGuideSkillText": 59,
+      "HardLevelGroup": 787,
+      "EliteGroup": 1462,
+      "DifficultyAdjustmentStage": 44,
+      "StageConfig": 29875,
+      "MazeSkill": 210,
+      "AvatarMazeBuff": 152,
+      "AvatarDefaultMazeBuff": 95,
+      "StageInvasionConfig": 33
+    }
+  },
   "knownValues": {
     "Seele Lv80 base ATK (fribbels)": 640.332,
     "Seele skill Lv10 multiplier (StarRailRes)": 2.2,
