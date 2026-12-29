@@ -114,7 +114,11 @@ describe('5-star ZZZ-collab light cones (batch 13)', () => {
     const spd1 = b.ctx.stats(1).SPD!;
     const spdM = b.ctx.stats(memo).SPD!;
     const cyc = b.rules.cycleAv;
+    // The Ultimate event fires before its damage/energy resolves: the cone must not trigger yet.
     b.ctx.emit({ type: 'ult', unit: 0, targets: [] });
+    expect(b.st.units[0].av).toBe(100);
+    expect(b.ctx.status(1, 'lc:23067:melody')).toBeUndefined();
+    b.ctx.emit({ type: 'abilityEnd', unit: 0, ability: 'ult', kind: 'ult', via: 'ult' });
     // All ally targets advanced by 24%.
     expect(b.st.units[0].av).toBeCloseTo(100 - (0.24 * cyc) / spd0, 6);
     expect(b.st.units[1].av).toBeCloseTo(100 - (0.24 * cyc) / spd1, 6);
@@ -141,8 +145,8 @@ describe('5-star ZZZ-collab light cones (batch 13)', () => {
       expect(b.ctx.status(t, 'lc:23067:melody')).toBeUndefined();
       expect(b.ctx.stats(t).CD).toBeCloseTo(0.5, 9);
     }
-    // A later Ultimate re-applies it cleanly.
-    b.ctx.emit({ type: 'ult', unit: 0, targets: [] });
+    // A later Ultimate re-applies it cleanly (after it resolves).
+    b.ctx.emit({ type: 'abilityEnd', unit: 0, ability: 'ult', kind: 'ult', via: 'ult' });
     expect(b.ctx.status(1, 'lc:23067:melody')?.remaining).toBe(4);
     // Wearer death clears the status from every target.
     b.ctx.emit({ type: 'unitDown', unit: 0, source: 0 });

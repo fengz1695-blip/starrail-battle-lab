@@ -188,7 +188,7 @@ export function archerKit(char: CharacterData): Kit {
         }
       }
       if (event.type === 'sp' && event.delta > 0 && ctx.st.sp >= 4) {
-        ctx.apply(self, { id: 'archer:a6', name: '守護者', kind: 'buff', stats: { CD: 1.2 }, turns: 1 }, self);
+        ctx.apply(self, { id: 'archer:a6', name: '守護者', kind: 'buff', stats: { CD: 1.2 }, turns: 1, skipTick: ctx.st.current === self }, self);
       }
       if (event.type === 'afterAttack' && event.unit !== self && ctx.def(event.unit).side === 'ally' && st.charge > 0) {
         const target = event.targets.find((t) => ctx.alive(t) && ctx.isEnemy(t)) ?? randomFoe(ctx, self);

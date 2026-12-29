@@ -8,6 +8,7 @@ import { castoriceApplyPoem } from './castorice.ts';
 import { phainonApplyPoem } from './phainon.ts';
 import { evernightApplyPoem } from './evernight.ts';
 import { danhengApplyPoem } from './danhengPermansor.ts';
+import { activateUltimate } from './scenarioEndgame.ts';
 
 /**
  * 昔漣 Cyrene (1415, Remembrance, Ice) and her memosprite (憖靈) 德謬歌 (Demiurge).
@@ -48,23 +49,24 @@ import { danhengApplyPoem } from './danhengPermansor.ts';
  *      is ≥ 180).
  *
  * Approximations / known gaps:
- *   - "啟動全體隊友的終結技" is modelled as filling every other ally's Energy to its maximum (so the player /
- *     driver may cast them); the engine has no way to auto-cast them.
+ *   - "啟動全體隊友的終結技" calls each other ally's `activateUltimate` hook (ordinary Energy is filled to its
+ *     cap; special meters such as 白厄's 火種 are filled by their own kits).
  *   - The field's true DMG triggers on every `afterHit` of an ally except other true-damage instances; DoT ticks
  *     count; the 12–30% ratio is raised by E2 (+6% per distinct ally buffed by 德謬歌's memosprite skill, max 4).
- *   - 德謬歌's auto policy: casts 此詩，獻予一切生命 on the highest-ATK ally that does not hold it yet (first
- *     time only, if 故事 is not forcing a dance), otherwise 花與箭的舞曲.
+ *   - 德謬歌's auto policy: casts 此詩，獻予一切生命 on the highest-ATK ally that would gain a new effect
+ *     (whole-battle poems are skipped while active; repeatable one-shot poems and expired 2-turn buffs are
+ *     eligible), otherwise 花與箭的舞曲.
  *   - E4: bounce multiplier +6% of 德謬歌's Max HP per 花與箭的舞曲 cast (max 24 stacks, additive from 30%).
  *   - 故事: +1 on every Ultimate cast and every summon of 德謬歌; at 3 → 德謬歌 gets an extra turn that casts
  *     花與箭的舞曲 (and 故事 resets).
- *   - 阿格萊雅's 浪漫: 衣匠's SPD stacks are filled to the cap; after Aglaea or 衣匠 attacks the first time the
- *     status is spent and Aglaea restores 70 Energy; the DMG / DEF-ignore buffs end when 至高之姿 does.
+ *   - 阿格萊雅's 浪漫: 衣匠's SPD stacks are filled to the cap; the first attack by Aglaea or 衣匠 consumes the
+ *     one-time trigger to restore 70 Energy, while the DMG / DEF-ignore buffs remain on both until 至高之姿 ends.
  *   - 那刻夏's 真知: SP +1, immediate action and flat ATK for Erudition allies until his next turn start; the
  *     "+3 Skill hit count" and "+20–56% Skill DMG" parts are not modelled.
  *   - 刻律德菈's 律法: +15–42% CRIT DMG applied on the cast to allies holding 【軍功】; holders changing later
  *     and the charge after 奇襲 are not modelled.
- *   - 海瑟音's 海洋: DMG% for the whole battle; 【暖流】 restores 60 Energy after her next attack and that
- *     attack detonates DoTs on the hit targets at 30–84% (basic) / 40–112% (skill).
+ *   - 海瑟音's 海洋: DMG% and basic/skill DoT detonation (30–84% / 40–112%) last for the whole battle;
+ *     【暖流】 separately restores 60 Energy once after her next attack.
  *   - 緹寶's 門徑: DEF ignore for the whole battle; the extra Zone additional-damage instance is not modelled.
  *   - 風堇's 天空: +12–33.6 Energy on the cast; each 德謬歌 memosprite skill adds 2 stacks of 獻予「天空」之詩;
  *     healing by 風堇 / 小伊卡 while she holds stacks counts 36–100.8% more toward her cumulative healing
@@ -162,8 +164,6 @@ interface CyreneState {
   tellers: Record<string, boolean>;
   /** Distinct allies buffed by 德謬歌's 此詩，獻予一切生命 (E2). */
   poemHeld: Record<string, boolean>;
-  /** Allies that already received 此詩 (it is a one-time-per-ally effect). */
-  poemGiven: Record<string, boolean>;
   /** E4 stacks (花與箭的舞曲 casts). */
   e4Stacks: number;
   /** E6: 真我之詩 trigger count. */
@@ -172,7 +172,9 @@ interface CyreneState {
   e6DefDown: boolean;
   /** 阿格萊雅's 浪漫: spend Aglaea's 70 Energy on her next attack. */
   romanceHeld: boolean;
-  /** 海瑟音's 暖流. */
+  /** 海瑟音's 獻予「海洋」之詩 level (0 = not applied yet; its DoT detonation is permanent). */
+  oceanLv: number;
+  /** 海瑟音's 暖流 (one-time 60 Energy). */
   warmHeld: boolean;
   /** 開拓者•記憶: the enhanced Basic is resolving. */
   tbEnh: boolean;
@@ -332,7 +334,6 @@ function applyPoem(ctx: Ctx, self: number, target: number, memo: number): void {
   const l = memoSkillLv(ctx, self, memo);
   const key = String(target);
   const cid = ctx.def(target).key.split(':')[0];
-  st.poemGiven[key] = true;
   st.poemHeld[key] = true;
   const memoMaxHp = memo >= 0 ? ctx.unit(memo).maxHp : 0;
   const memoCr = memo >= 0 ? ctx.stats(memo).CR ?? 0 : 0;
@@ -341,13 +342,19 @@ function applyPoem(ctx: Ctx, self: number, target: number, memo: number): void {
     case '8008': {
       // 開拓者•記憶: ATK + 8–22.4% of 德謬歌's Max HP, CRIT Rate + 36–100.8% of 德謬歌's CRIT Rate (whole battle).
       const stats: Stats = { ATK_C: memoMaxHp * lvScale(l, 0.08, 0.016), CR: memoCr * lvScale(l, 0.36, 0.072) };
-      ctx.apply(target, { id: POEM, name: '獻予「創世」之詩', kind: 'buff', stats, manualTurns: true, durationLabel: '整場生效' }, self);
+      const spec: StatusSpec = { id: POEM, name: '獻予「創世」之詩', kind: 'buff', stats, manualTurns: true, durationLabel: '整場生效' };
+      ctx.apply(target, spec, self);
+      // 該效果對迷迷也生效 (later summons receive it through memospriteSummon).
+      for (const m of ctx.memospritesOf(target)) if (ctx.alive(m)) ctx.apply(m, spec, self);
       break;
     }
     case '1402': {
       // 阿格萊雅: 【浪漫】 — 衣匠's SPD stacks to the cap; DMG% and 18–50.4% DEF ignore until she leaves 至高之姿.
       st.romanceHeld = true;
-      ctx.apply(target, { id: ROMANCE, name: '獻予「浪漫」之詩', kind: 'buff', stats: { DMG_P: lvScale(l, 0.36, 0.072), DEF_PEN: lvScale(l, 0.18, 0.036) }, manualTurns: true, durationLabel: '至退出至高之姿' }, self);
+      const spec: StatusSpec = { id: ROMANCE, name: '獻予「浪漫」之詩', kind: 'buff', stats: { DMG_P: lvScale(l, 0.36, 0.072), DEF_PEN: lvScale(l, 0.18, 0.036) }, manualTurns: true, durationLabel: '至退出至高之姿' };
+      ctx.apply(target, spec, self);
+      // 阿格萊雅與衣匠都獲得增傷與無視防禦，直到阿格萊雅退出【至高之姿】.
+      for (const m of ctx.memospritesOf(target)) if (ctx.alive(m)) ctx.apply(m, spec, self);
       const aglaeaChar = getCharacter('1402');
       if (aglaeaChar) aglaeaRaiseStacks(ctx, target, aglaeaChar);
       break;
@@ -371,7 +378,6 @@ function applyPoem(ctx: Ctx, self: number, target: number, memo: number): void {
         if (a !== target && ac?.path === 'Erudition' && ctx.alive(a)) applyTruth(ctx, self, target, a, lvScale(l, 0.3, 0.06));
       }
       applyTruth(ctx, self, target, target, lvScale(l, 0.3, 0.06));
-      st.romanceHeld = false;
       break;
     }
     case '1406': {
@@ -402,7 +408,8 @@ function applyPoem(ctx: Ctx, self: number, target: number, memo: number): void {
       break;
     }
     case '1410': {
-      // 海瑟音: 【暖流】 + DMG% whole battle.
+      // 海瑟音: DMG% and basic/skill DoT detonation last for the whole battle; 【暖流】 is the one-time 60 Energy.
+      st.oceanLv = l;
       st.warmHeld = true;
       ctx.apply(target, { id: OCEAN, name: '獻予「海洋」之詩', kind: 'buff', stats: { DMG_P: lvScale(l, 0.6, 0.12) }, manualTurns: true, durationLabel: '整場生效' }, self);
       ctx.apply(target, { id: WARM, name: '暖流', kind: 'buff', manualTurns: true, durationLabel: '下次攻擊後消耗' }, self);
@@ -453,6 +460,17 @@ function applyTruth(ctx: Ctx, self: number, holder: number, target: number, valu
 /** Remove every 【真知】 status (那刻夏's next turn start). */
 function clearTruth(ctx: Ctx): void {
   for (let i = 0; i < ctx.count(); i++) ctx.removeStatus(i, TRUTH);
+}
+
+/** 阿格萊雅 leaves 【至高之姿】: 浪漫's DMG / DEF ignore ends for her and 衣匠. */
+function clearRomance(ctx: Ctx, master: number): void {
+  ctx.removeStatus(master, ROMANCE);
+  for (const m of ctx.memospritesOf(master)) if (ctx.status(m, ROMANCE)) ctx.removeStatus(m, ROMANCE);
+  const st = stateOf(ctx, master);
+  if (st.romanceHeld) {
+    st.romanceHeld = false;
+    ctx.touch(master);
+  }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -530,7 +548,7 @@ function castDance(ctx: Ctx, master: number, memo: number, char: CharacterData):
     if (eid(ctx, master) >= 6) {
       st.e6Count += 1;
       if (st.e6Count === 1) st.e6DefDown = true;
-      if (st.e6Count === 2) {
+      if (st.e6Count >= 2) {
         for (const a of ctx.alliesOf(master)) if (ctx.alive(a)) ctx.advance(a, E6_ADVANCE);
       }
       syncE6DefDown(ctx, master);
@@ -656,15 +674,54 @@ export function cyreneDemiurgeDef(masterIndex: number, level: number, char: Char
   };
 }
 
-/** Auto policy: the highest-ATK ally (not 昔漣) that has not received 此詩 yet; undefined when there is none. */
+/** Auto policy: the highest-ATK ally that would gain a new effect from 此詩 right now. */
 function pickPoemTarget(ctx: Ctx, master: number): number | undefined {
-  const st = stateOf(ctx, master);
-  const pool = ctx.alliesOf(master).filter((a) => {
-    if (a === master || !ctx.alive(a) || st.poemGiven[String(a)]) return false;
-    return true;
-  });
+  const pool = ctx.alliesOf(master).filter((a) => a !== master && ctx.alive(a) && poemWanted(ctx, master, a));
   if (!pool.length) return undefined;
   return [...pool].sort((a, b) => (ctx.stats(b).ATK ?? 0) - (ctx.stats(a).ATK ?? 0))[0];
+}
+
+/** True when casting 此詩 on `target` would apply a new or refreshed effect worth an automatic cast. */
+function poemWanted(ctx: Ctx, master: number, target: number): boolean {
+  const st = stateOf(ctx, master);
+  const cid = ctx.def(target).key.split(':')[0];
+  switch (cid) {
+    case '8007':
+    case '8008':
+      return !ctx.status(target, POEM);
+    case '1402':
+      return !(st.romanceHeld && ctx.status(target, ROMANCE) !== undefined);
+    case '1403':
+      return !ctx.status(target, POEM);
+    case '1404':
+    case '1405':
+      return true;
+    case '1406':
+      return !ctx.status(target, POEM);
+    case '1407':
+      return !ctx.status(target, 'castorice:poem');
+    case '1408':
+      return !ctx.status(target, 'phainon:poem');
+    case '1409':
+      return ctx.unit(target).energy < (ctx.def(target).maxEnergy ?? 0) - 1e-6;
+    case '1410':
+      return ctx.status(target, WARM) === undefined;
+    case '1412': {
+      for (const a of ctx.alliesOf(master)) {
+        if (!ctx.alive(a)) continue;
+        if ((ctx.status(a, 'cerydra:merit') || ctx.status(a, 'cerydra:noble')) && !ctx.status(a, LAW)) return true;
+      }
+      return false;
+    }
+    case '1413':
+      return !ctx.status(target, 'evernight:poem');
+    case '1414':
+      return true;
+    case '1415':
+      return ctx.status(target, POEM_DMG) === undefined;
+    default:
+      return ctx.status(target, POEM_DMG) === undefined;
+  }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -763,17 +820,10 @@ export function cyreneKit(char: CharacterData): Kit {
       if (memo >= 0 && (!ctx.unit(memo).deployed || !ctx.alive(memo))) ctx.summonMemosprite(memo);
       // 解除自身所有負面效果.
       for (const s of [...ctx.unit(self).statuses]) if (s.kind === 'debuff' || s.kind === 'dot' || s.kind === 'control') ctx.removeStatus(self, s.id);
-      // 激活全體隊友的終結技 (approximation: fill every other ally's Energy to its maximum).
+      // 激活全體隊友的終結技: each ally's ultimate becomes ready at once (special meters use their kit hook).
       for (const a of ctx.alliesOf(self)) {
         if (a === self || !ctx.alive(a)) continue;
-        const max = ctx.def(a).maxEnergy;
-        if (max > 0 && ctx.def(a).kit.meterLabel === undefined) {
-          const u = ctx.unit(a);
-          if (u.energy < max) {
-            u.energy = max;
-            ctx.touch(a);
-          }
-        }
+        activateUltimate(ctx, a);
       }
       st.ripples = true;
       const cr = ULT_ROWS[l - 1][2];
@@ -815,7 +865,7 @@ export function cyreneKit(char: CharacterData): Kit {
   return {
     id,
     name: char.name,
-    createState: (): CyreneState => ({ ripples: false, fieldTurns: 0, stories: 0, forceDance: false, tellers: {}, poemHeld: {}, poemGiven: {}, e4Stacks: 0, e6Count: 0, e6DefDown: false, romanceHeld: false, warmHeld: false, tbEnh: false, tech: false, started: false }),
+    createState: (): CyreneState => ({ ripples: false, fieldTurns: 0, stories: 0, forceDance: false, tellers: {}, poemHeld: {}, e4Stacks: 0, e6Count: 0, e6DefDown: false, romanceHeld: false, oceanLv: 0, warmHeld: false, tbEnh: false, tech: false, started: false }),
     abilities: { basic, basicEnh, skill, ult, ultReunion, technique },
     // 追憶 is not ordinary Energy: nothing regenerates through abilities, being hit or kills.
     meterLabel: '追憶',
@@ -889,9 +939,9 @@ export function cyreneKit(char: CharacterData): Kit {
             // 那刻夏【真知】 lasts until his next turn start.
             if (ctx.def(event.unit).kit.id === 'char:1405') clearTruth(ctx);
             syncMemoHp(ctx, self);
-            // 浪漫: once 至高之姿 is gone the 浪漫 buffs end.
+            // 浪漫: once 至高之姿 is gone the 浪漫 buffs end for Aglaea and 衣匠.
             for (let i = 0; i < ctx.count(); i++) {
-              if (ctx.def(i).kit.id === 'char:1402' && ctx.status(i, ROMANCE) && !ctx.status(i, 'aglaea:supreme')) ctx.removeStatus(i, ROMANCE);
+              if (ctx.def(i).kit.id === 'char:1402' && !ctx.status(i, 'aglaea:supreme')) clearRomance(ctx, i);
             }
             break;
           }
@@ -944,11 +994,45 @@ export function cyreneKit(char: CharacterData): Kit {
           } else {
             // A1 記憶的淨子: 隊友的憶靈被召喚時獲得【未來】 (never consumed).
             ctx.apply(event.unit, { id: FUTURE, name: '未來', kind: 'buff', manualTurns: true, durationLabel: '憶靈持有不消耗' }, self);
+            // Master-held 此詩 / 浪漫 buffs also cover a memosprite summoned after the poem.
+            const poemMaster = event.master;
+            if (poemMaster >= 0 && ctx.alive(poemMaster)) {
+              const copy = (id: string): void => {
+                const src = ctx.status(poemMaster, id);
+                if (!src) return;
+                const spec: StatusSpec = {
+                  id,
+                  name: src.name,
+                  kind: src.kind,
+                  stats: src.stats ? { ...src.stats } : undefined,
+                  manualTurns: true,
+                  durationLabel: src.durationLabel,
+                };
+                ctx.apply(event.unit, spec, self);
+              };
+              const mcid = ctx.def(poemMaster).key.split(':')[0];
+              if (mcid === '8007' || mcid === '8008') copy(POEM);
+              if (mcid === '1402') copy(ROMANCE);
+              const dmg = ctx.status(poemMaster, POEM_DMG);
+              if (dmg) {
+                const spec: StatusSpec = { id: POEM_DMG, name: dmg.name, kind: 'buff', stats: dmg.stats ? { ...dmg.stats } : undefined };
+                if (dmg.remaining !== undefined) spec.turns = dmg.remaining;
+                else {
+                  spec.manualTurns = true;
+                  spec.durationLabel = dmg.durationLabel;
+                }
+                ctx.apply(event.unit, spec, self);
+              }
+            }
           }
           break;
         }
         case 'memospriteDisappear': {
           if (event.unit === demiurgeOf(ctx, self)) syncMemoHp(ctx, self);
+          if (ctx.def(event.unit).kit.id === 'aglaea-garmentmaker') {
+            const ag = ctx.masterOf(event.unit) ?? -1;
+            if (ag >= 0 && ctx.def(ag).kit.id === 'char:1402') clearRomance(ctx, ag);
+          }
           break;
         }
         case 'unitDown':
@@ -972,24 +1056,25 @@ export function cyreneKit(char: CharacterData): Kit {
         }
         case 'afterAttack': {
           const cid = ctx.def(event.unit).key.split(':')[0];
-          // 阿格萊雅 or 衣匠 attack → consume 浪漫 → restore 70 Energy to Aglaea (once).
+          // 阿格萊雅 or 衣匠 attack → consume 浪漫's one-time trigger → restore 70 Energy to Aglaea.
+          // The DMG / DEF ignore buff itself persists until she leaves 【至高之姿】.
           if (st.romanceHeld && (cid === '1402' || ctx.def(event.unit).kit.id === 'aglaea-garmentmaker')) {
             let aglaea = event.unit;
-            if (ctx.def(event.unit).kit.id === 'aglaea-garmentmaker') aglaea = ctx.def(event.unit).master ?? -1;
+            if (ctx.def(event.unit).kit.id === 'aglaea-garmentmaker') aglaea = ctx.masterOf(event.unit) ?? -1;
             if (aglaea >= 0 && ctx.status(aglaea, ROMANCE)) {
-              ctx.removeStatus(aglaea, ROMANCE);
               st.romanceHeld = false;
               ctx.restoreEnergy(aglaea, 70, '獻予「浪漫」之詩');
             }
           }
-          // 海瑟音: 暖流 → +60 Energy on her next attack; the attack detonates DoTs on the hit targets.
+          // 海瑟音: 暖流 → +60 Energy on her next attack (one-time per poem).
           if (st.warmHeld && cid === '1410' && event.kind !== 'fua' && event.kind !== 'technique' && ctx.status(event.unit, WARM)) {
             ctx.removeStatus(event.unit, WARM);
             st.warmHeld = false;
             ctx.restoreEnergy(event.unit, 60, '獻予「海洋」之詩');
-            const memo = demiurgeOf(ctx, self);
-            const l = memoSkillLv(ctx, self, Math.max(0, memo));
-            const frac = event.kind === 'skill' ? lvScale(l, 0.4, 0.08) : lvScale(l, 0.3, 0.06);
+          }
+          // 海瑟音: after 獻予「海洋」之詩, basic/skill attacks detonate DoTs for the rest of the battle.
+          if (st.oceanLv > 0 && cid === '1410' && (event.kind === 'basic' || event.kind === 'skill')) {
+            const frac = event.kind === 'skill' ? lvScale(st.oceanLv, 0.4, 0.08) : lvScale(st.oceanLv, 0.3, 0.06);
             for (const t of event.targets) if (ctx.alive(t) && ctx.isEnemy(t)) detonateDots(ctx, t, frac);
           }
           // 開拓者•記憶 enhanced Basic → 德謬歌 extra turn + auto 花與箭的舞曲.

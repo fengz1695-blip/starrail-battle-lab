@@ -116,6 +116,7 @@ export function applyStatus(b: Battle, target: number, spec: StatusSpec, source 
     inst.source = source;
     inst.manualTurns = spec.manualTurns === true ? true : undefined;
     inst.durationLabel = spec.durationLabel;
+    inst.skipTick = spec.skipTick === true ? true : undefined;
     if (spec.stats) inst.stats = { ...spec.stats };
     if (spec.dot) inst.dot = { ...spec.dot };
     if (spec.breakDamage !== undefined) inst.breakDamage = spec.breakDamage;

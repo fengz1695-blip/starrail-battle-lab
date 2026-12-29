@@ -66,7 +66,7 @@ export function additionalLightConeModules12(lc: LightConeData, superimposition:
           name: lc.name,
           on: (event, ctx, self) => {
             const st = modState<{ left: number }>(ctx, self, 'lc:23067');
-            if (event.type === 'ult' && event.unit === self) {
+            if (event.type === 'abilityEnd' && event.unit === self && event.kind === 'ult') {
               st.left = TURNS;
               const targets = ctx.teamTargetsOf(self);
               for (const a of targets) {

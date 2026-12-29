@@ -143,4 +143,43 @@ describe('Dan Heng · Permansor Terrae (1414)', () => {
     expect(b.ctx.status(1, 'lc:23051:guard')?.stats?.DMG_P).toBeCloseTo(0.36, 6);
     expect(b.ctx.status(0, 'lc:23051:guard')?.stats?.DMG_P).toBeCloseTo(0.24, 6);
   });
+  it('獻予「大地」之詩: shield add-on crits with the 同袍 panel and 崢嶸 selects the highest current HP target', () => {
+    const b = createSimulation(
+      {
+        team: [dhp(), seele, { characterId: '1415', technique: false }],
+        enemies: [enemy({ hpMult: 2000 }), enemy({ hpMult: 1000 })],
+      },
+      { log: true, startSp: 3, startEnergyRatio: 0 },
+    );
+    const d = b.defs.findIndex((x) => x.kit.id === 'char:1414');
+    const c = b.defs.findIndex((x) => x.kit.id === 'char:1102');
+    const cy = b.defs.findIndex((x) => x.kit.id === 'char:1415');
+    const s = spiritIdx(b);
+    b.defs[d].trace = { ...b.defs[d].trace, ATK_F: 50000 };
+    b.ctx.touch(d);
+    // Give Seele a distinctive CRIT DMG so the attacker's panel is identifiable.
+    b.defs[c].trace = { ...b.defs[c].trace, CD: 2.5 };
+    b.ctx.touch(c);
+    focus(b, d);
+    act(b, 'skill', [c]);
+    expect(b.ctx.status(c, 'dhp:companion')).toBeDefined();
+    b.st.units[cy].energy = 27;
+    advance(b, { ults: () => [{ unit: cy, ability: 'ult', targets: [] }], action: () => { throw new Error('no turn'); } });
+    expect(b.ctx.status(d, 'dhp:poem')).toBeDefined();
+    const e0 = b.defs.findIndex((x) => x.side === 'enemy');
+    const e1 = e0 + 1;
+    expect(b.st.units[e0].maxHp).toBeGreaterThan(b.st.units[e1].maxHp);
+    b.st.units[e0].hp = b.st.units[e0].maxHp * 0.2;
+    b.st.units[e1].hp = b.st.units[e1].maxHp; // e1 has less max HP but more current HP
+    expect(b.st.units[e1].hp).toBeGreaterThan(b.st.units[e0].hp);
+    const mark = b.st.log.length;
+    focus(b, s);
+    act(b, 'attack', []);
+    const log = b.st.log.slice(mark);
+    const poemHit = log.find((l) => l.kind === 'hit' && (l.data as { name?: string } | undefined)?.name === '獻予「大地」之詩');
+    expect(poemHit).toBeDefined();
+    expect((poemHit!.data as { critDmg: number }).critDmg).toBeCloseTo(b.ctx.stats(c).CD ?? 0, 6);
+    const zheng = log.find((l) => l.kind === 'hit' && (l.data as { name?: string } | undefined)?.name === '崢嶸');
+    expect(zheng?.target).toBe(e1);
+  });
 });

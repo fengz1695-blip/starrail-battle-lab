@@ -78,6 +78,23 @@ describe('艾蓮 (1514) and 鯊牙布', () => {
     expect(b.ctx.stats(e).DMG_P).toBeCloseTo(0.48, 9);
   });
 
+  it('A2 counts active teammate aura modules (阮•梅天賦, 昔漣天賦, 耀嘉音 切分音) as buff providers', () => {
+    const rm = make([ellen(), { characterId: '1303', technique: false }, ally()]);
+    expect(rm.ctx.stats(0).CD).toBeCloseTo(0.5 + 0.64, 9);
+    expect(rm.ctx.stats(0).DMG_P ?? 0).toBeCloseTo(0, 9);
+    rm.ctx.apply(0, { id: 'test:aura-b2', name: '增益二', kind: 'buff', stats: { ATK_P: 0.1 }, turns: 2 }, 2);
+    expect(rm.ctx.stats(0).CD).toBeCloseTo(0.5 + 1.28, 9);
+    expect(rm.ctx.stats(0).DMG_P).toBeCloseTo(0.48, 9);
+    // 昔漣's team DMG aura is a modifyHit-only module; it still counts while she is alive.
+    const cy = make([ellen(), { characterId: '1415', technique: false }, ally()]);
+    expect(cy.ctx.stats(0).CD).toBeCloseTo(0.5 + 0.64, 9);
+    // 耀嘉音's aura is inactive before she has any 切分音; once she gains one, it counts.
+    const ay = make([ellen(), astra(), ally()]);
+    expect(ay.ctx.stats(0).CD).toBeCloseTo(0.5, 9);
+    addSlice(ay.ctx, findAstra(ay.ctx), 1, '測試');
+    expect(ay.ctx.stats(0).CD).toBeCloseTo(0.5 + 0.64, 9);
+  });
+
   it('Basic / talent / 咬痕: first allied turn start marks the highest-HP enemy (+20% Basic DMG at Skill Lv10); Basic grants 1 咬合力 and 20 Energy', () => {
     const b = make([ellen(), ally()], 2);
     const e = 0;

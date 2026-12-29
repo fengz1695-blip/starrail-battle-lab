@@ -857,6 +857,14 @@ function teamAuraModules(team: AllyBuildConfig[]): Module[] {
       },
     });
   }
+  // Attribute character-provided team auras to their provider so kits can count active buffs (e.g. Ellen A2).
+  for (const m of out) {
+    const match = /^aura:(\d{4})/.exec(m.id);
+    if (!match) continue;
+    let cid = match[1];
+    if (cid === '8005' && !team.some((a) => a.characterId === '8005') && team.some((a) => a.characterId === '8006')) cid = '8006';
+    m.providerKitId = `char:${cid}`;
+  }
   return out;
 }
 

@@ -58,6 +58,23 @@ describe('Archer (1015)', () => {
     expect(b.st.units[0].energy).toBeCloseTo(5, 6);
   });
 
+  it('A6 守護者 granted on Archer’s own turn survives turn end and covers the next turn', () => {
+    const b = make([{ characterId: '1015', technique: false }], { startSp: 3 });
+    const e = b.defs.findIndex((d) => d.side === 'enemy');
+    b.st.units[0].av = 0;
+    for (let i = 1; i < b.defs.length; i++) b.st.units[i].av = 50;
+    advance(b, { ults: () => [], action: () => ({ ability: 'basic', targets: [e] }) });
+    expect(b.st.sp).toBe(4);
+    expect(b.ctx.status(0, 'archer:a6')?.remaining).toBe(1);
+    expect(b.ctx.stats(0).CD).toBeGreaterThanOrEqual(0.5 + 1.2 - 1e-9);
+    // Next turn with SP < 4: Basic does not refresh A6, so it expires at the end of that turn.
+    b.st.sp = 2;
+    b.st.units[0].av = 0;
+    for (let i = 1; i < b.defs.length; i++) b.st.units[i].av = 50;
+    advance(b, { ults: () => [], action: () => ({ ability: 'basic', targets: [e] }) });
+    expect(b.ctx.status(0, 'archer:a6')).toBeUndefined();
+  });
+
   it('technique 千里眼: 100% ATK Quantum to all enemies and +2 charge (A4 adds the third)', () => {
     const b = make([{ characterId: '1015', technique: true }], { techniques: true });
     expect((b.st.units[0].mods[0] as { charge: number }).charge).toBe(3);

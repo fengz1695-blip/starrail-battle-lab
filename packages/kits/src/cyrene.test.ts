@@ -12,7 +12,7 @@ const make = (team: SimConfig['team'] = [cyrene(), xueyi], n = 1, opts: Record<s
 /** Unit order from `buildTeamDefs`: 昔漣, the other characters, 德謬歌, then the enemies. */
 const demiurge = (b: Battle): number => b.defs.findIndex((d) => d.kit.id === DEMIURGE_KIT_ID);
 const foe = (b: Battle): number => b.defs.findIndex((d) => d.side === 'enemy');
-type CyreneState = { ripples: boolean; fieldTurns: number; stories: number; forceDance: boolean; tellers: Record<string, boolean>; e4Stacks: number; poemGiven: Record<string, boolean> };
+type CyreneState = { ripples: boolean; fieldTurns: number; stories: number; forceDance: boolean; tellers: Record<string, boolean>; e4Stacks: number; poemHeld: Record<string, boolean>; romanceHeld: boolean; oceanLv: number };
 const st = (b: Battle): CyreneState => b.st.units[0].mods[0] as CyreneState;
 const maxHp = (b: Battle): number => b.st.units[0].maxHp;
 
@@ -192,8 +192,8 @@ describe('Cyrene (1415) and the memosprite 德謬歌', () => {
     p.ctx.touch(1);
     expect(p.ctx.stats(1).ATK!).toBeGreaterThan(p.ctx.stats(2).ATK ?? 0);
     castUlt(p);
-    expect(st(p).poemGiven['1']).toBe(true);
-    expect(st(p).poemGiven['2']).toBeUndefined();
+    expect(st(p).poemHeld['1']).toBe(true);
+    expect(st(p).poemHeld['2']).toBeUndefined();
     expect(p.ctx.status(2, 'cyrene:poemDmg')).toBeUndefined();
     expect(dm).toBeGreaterThanOrEqual(0);
   });
@@ -394,6 +394,114 @@ describe('Cyrene (1415) and the memosprite 德謬歌', () => {
     advance(b, { ults: () => [{ unit: 0, ability: 'ultReunion', targets: [] }], action: () => { throw new Error('no turn expected'); } });
     expect(dst.poemCharges).toBe(3);
     void f;
+  });
+
+  it('Ultimate activates special-meter allies through their kit hook (白厄 火種)', () => {
+    const b = make([cyrene(), { characterId: '1408', technique: false }]);
+    const p = 1;
+    b.st.units[p].energy = 0;
+    castUlt(b);
+    expect(b.defs[p].kit.meterLabel).toBe('火種');
+    expect(b.st.units[p].energy).toBeCloseTo(b.defs[p].maxEnergy, 6);
+  });
+
+  it('此詩 can be recast: a non-黃金裔 2-turn DMG buff is reapplied after it expires', () => {
+    const b = make();
+    const f = foe(b);
+    castUlt(b);
+    expect(b.ctx.status(1, 'cyrene:poemDmg')?.remaining).toBe(2);
+    act(b, 1, { ability: 'basic', targets: [f] });
+    expect(b.ctx.status(1, 'cyrene:poemDmg')?.remaining).toBe(1);
+    act(b, 1, { ability: 'basic', targets: [f] });
+    expect(b.ctx.status(1, 'cyrene:poemDmg')).toBeUndefined();
+    // stories 2 -> 3 triggers a dance (resetting 故事); the next ultReunion queues 此詩 on Xueyi again.
+    castUlt(b, 'ultReunion', 12);
+    castUlt(b, 'ultReunion', 12);
+    expect(b.ctx.status(1, 'cyrene:poemDmg')?.remaining).toBe(2);
+    expect(b.ctx.status(1, 'cyrene:poemDmg')?.stats?.DMG_P).toBeCloseTo(0.4, 9);
+  });
+
+  it('獻予「紛爭」之詩 can be recast: each cast triggers a free 弒神登神 outside the charge cost', () => {
+    const b = make([cyrene(), { characterId: '1404', technique: false }]);
+    const m = 1;
+    b.defs[m].trace = { ...b.defs[m].trace, ATK_F: 5000 };
+    b.ctx.touch(m);
+    const mst = b.st.units[m].mods[0] as unknown as { vendetta: boolean; charge: number; pendingGodslayer: boolean };
+    mst.vendetta = true;
+    mst.charge = 50;
+    mst.pendingGodslayer = false;
+    const godslayers = (): number => b.st.log.filter((l) => l.kind === 'hit' && (l.data as { name?: string } | undefined)?.name === '弒神登神').length;
+    castUlt(b);
+    expect(godslayers()).toBe(1);
+    expect(st(b).stories).toBe(2);
+    castUlt(b, 'ultReunion', 12); // 3 故事 -> dance, reset
+    castUlt(b, 'ultReunion', 12); // queues another poem on Mydei
+    expect(godslayers()).toBe(2);
+    expect(mst.charge).toBe(50);
+  });
+
+  it('獻予「浪漫」之詩 covers 衣匠, keeps its buffs after the one-time 70 Energy trigger, and clears when 至高之姿 ends', () => {
+    const b = make([cyrene(), { characterId: '1402', technique: false }]);
+    const a = 1;
+    const f = foe(b);
+    const garment = b.defs.findIndex((d) => d.kit.id === 'aglaea-garmentmaker');
+    act(b, a, { ability: 'skill', targets: [] });
+    expect(b.st.units[garment].deployed).toBe(true);
+    b.st.units[a].energy = b.defs[a].maxEnergy;
+    advance(b, { ults: () => [{ unit: a, ability: 'ult', targets: [] }], action: (bb) => ({ ability: 'basic', targets: [foe(bb)] }) });
+    expect(b.ctx.status(a, 'aglaea:supreme')).toBeDefined();
+    castUlt(b);
+    const buffA = b.ctx.status(a, 'cyrene:romance');
+    const buffG = b.ctx.status(garment, 'cyrene:romance');
+    expect(buffA?.stats?.DMG_P).toBeCloseTo(0.72, 9); // Lv6: 36% + 5×7.2%
+    expect(buffA?.stats?.DEF_PEN).toBeCloseTo(0.36, 9);
+    expect(buffG?.stats?.DMG_P).toBeCloseTo(0.72, 9);
+    expect(buffG?.stats?.DEF_PEN).toBeCloseTo(0.36, 9);
+    expect(st(b).romanceHeld).toBe(true);
+    b.st.units[a].energy = 0;
+    const mark = b.st.log.length;
+    act(b, a, { ability: 'basic', targets: [f] });
+    expect(st(b).romanceHeld).toBe(false);
+    expect(b.st.log.slice(mark).some((l) => l.kind === 'energy' && l.text.includes('獻予「浪漫」之詩'))).toBe(true);
+    // The one-time Energy trigger is consumed, but both DMG / DEF-ignore buffs remain until 至高之姿 ends.
+    expect(b.ctx.status(a, 'cyrene:romance')).toBeDefined();
+    expect(b.ctx.status(garment, 'cyrene:romance')).toBeDefined();
+    b.ctx.dismissMemosprite(garment);
+    expect(b.ctx.status(a, 'aglaea:supreme')).toBeUndefined();
+    expect(b.ctx.status(a, 'cyrene:romance')).toBeUndefined();
+    expect(b.ctx.status(garment, 'cyrene:romance')).toBeUndefined();
+  });
+
+  it('獻予「創世」之詩 covers a later-summoned 迷迷; 獻予「海洋」之詩 keeps DoT detonation after 暖流 is consumed', () => {
+    const tb = make([cyrene(), { characterId: '8007', technique: false }]);
+    const tbi = 1;
+    const mimi = tb.defs.findIndex((d) => d.kit.id === 'tb-mimi');
+    castUlt(tb);
+    const poemTb = tb.ctx.status(tbi, 'cyrene:poem');
+    expect(poemTb?.stats?.ATK_C ?? 0).toBeGreaterThan(0);
+    expect(tb.st.units[mimi].deployed).toBe(false);
+    tb.ctx.summonMemosprite(mimi);
+    expect(tb.ctx.status(mimi, 'cyrene:poem')?.stats?.ATK_C).toBeCloseTo(poemTb!.stats!.ATK_C!, 6);
+    expect(tb.ctx.status(mimi, 'cyrene:poem')?.stats?.CR).toBeCloseTo(poemTb!.stats!.CR!, 6);
+
+    const hy = make([cyrene(), { characterId: '1410', technique: false }]);
+    const h = 1;
+    const f = foe(hy);
+    hy.defs[h].trace = { ...hy.defs[h].trace, ATK_F: 5000 };
+    hy.ctx.touch(h);
+    hy.ctx.apply(f, { id: 'test:dot', name: '測試持續傷害', kind: 'dot', dot: { element: 'Physical', scaling: { ATK: 1 } }, turns: 99 }, h);
+    castUlt(hy);
+    expect(hy.ctx.status(h, 'cyrene:warm')).toBeDefined();
+    // Cyrene's Ultimate filled Hysilens's Energy; drain it so the one-time 暖流 restore is observable.
+    hy.st.units[h].energy = 0;
+    for (let k = 0; k < 2; k++) {
+      for (let i = 0; i < hy.defs.length; i++) hy.st.units[i].av = i === h ? 0 : 1e6;
+      advance(hy, { ults: () => [], action: () => ({ ability: 'basic', targets: [f] }) });
+      expect(hy.ctx.status(h, 'cyrene:warm')).toBeUndefined();
+    }
+    const dets = hy.st.log.filter((l) => l.kind === 'hit' && (l.data as { name?: string } | undefined)?.name === '測試持續傷害·引爆');
+    expect(dets).toHaveLength(2);
+    expect(hy.st.log.filter((l) => l.kind === 'energy' && l.text.includes('獻予「海洋」之詩'))).toHaveLength(1);
   });
 
   it('runs a full auto battle without errors', () => {

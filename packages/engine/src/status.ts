@@ -61,6 +61,8 @@ export interface StatusSpec {
   manualTurns?: boolean;
   /** Free-form duration text shown when there is no numeric turn count (e.g. "協奏期間"). */
   durationLabel?: string;
+  /** Do not decrement at the end of the owner's current turn (for buffs granted during the owner's own turn). */
+  skipTick?: boolean;
   control?: Control;
   /** Damage over time; ticks at the start of the owner's turn. */
   dot?: DotSpec;
@@ -113,6 +115,7 @@ export function toInstance(spec: StatusSpec, source: number, seq: number): Statu
     refresh: spec.refresh ?? true,
     manualTurns: spec.manualTurns === true ? true : undefined,
     durationLabel: spec.durationLabel,
+    skipTick: spec.skipTick === true ? true : undefined,
     control: spec.control,
     dot: spec.dot ? { ...spec.dot } : undefined,
     breakDamage: spec.breakDamage,

@@ -379,7 +379,7 @@ export function danhengPermansorSpiritDef(masterIndex: number, level: number, ch
             }
             // A6 崢嶸: enhanced action also hits the highest-HP enemy for 40% companion ATK of its element.
             if (compAlive && compAtk > 0) {
-              const top = [...ctx.enemiesOf(master)].sort((a, b) => (ctx.stats(b).HP ?? 0) - (ctx.stats(a).HP ?? 0))[0];
+              const top = [...ctx.enemiesOf(master)].sort((a, b) => ctx.unit(b).hp - ctx.unit(a).hp)[0];
               if (top !== undefined && ctx.alive(top)) ctx.hit(c, top, { element: compEl, kind: 'additional', baseOverride: compAtk * 0.4, name: '崢嶸' });
             }
             // 獻予「大地」之詩: 龍靈's next 3 attacks deal additional DMG equal to #4 of the 同袍 shield amount.
@@ -390,7 +390,7 @@ export function danhengPermansorSpiritDef(masterIndex: number, level: number, ch
               if (compShield > 0) {
                 const ratio = poemShieldDamage(st.poemLv);
                 for (const foe of enemies) {
-                  if (ctx.alive(foe)) ctx.hit(master, foe, { element: compEl, kind: 'additional', baseOverride: compShield * ratio, name: '獻予「大地」之詩' });
+                  if (ctx.alive(foe)) ctx.hit(c, foe, { element: compEl, kind: 'additional', baseOverride: compShield * ratio, name: '獻予「大地」之詩' });
                 }
               }
             }

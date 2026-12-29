@@ -46,6 +46,8 @@ export interface Ability {
 export interface Module {
   id: string;
   name?: string;
+  /** Team auras: kit id of the allied character providing this aura (used to attribute buffs, e.g. Ellen A2). */
+  providerKitId?: string;
   /** Initial runtime state for this module. */
   createState?: () => unknown;
   /** Conditional stat contributions, evaluated whenever stats are computed. */
