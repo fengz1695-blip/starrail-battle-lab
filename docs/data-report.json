@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-29T10:44:09.175Z",
+  "generatedAt": "2026-12-29T10:49:49.324Z",
   "integrity": {
     "mar7th": {
       "ok": 48,
@@ -152,6 +152,30 @@
     "EliteGroup": {
       "compared": 1462,
       "matched": 1462,
+      "rate": 1,
+      "mismatches": []
+    },
+    "characterBaseLv80": {
+      "compared": 95,
+      "matched": 95,
+      "rate": 1,
+      "mismatches": []
+    },
+    "lightConeBaseLv80": {
+      "compared": 174,
+      "matched": 174,
+      "rate": 1,
+      "mismatches": []
+    },
+    "relicMainAffix5star": {
+      "compared": 56,
+      "matched": 56,
+      "rate": 1,
+      "mismatches": []
+    },
+    "relicSubAffix5star": {
+      "compared": 36,
+      "matched": 36,
       "rate": 1,
       "mismatches": []
     }

@@ -143,7 +143,11 @@ once for `crawl:enemy-skills` and then reuses them here.
 - Additional cross-checks: `elationBasicLevelDamage80` confirms the official
   `ElationBasicLevelDamage` Lv80 value 7,535.107 equals the simulator's `2 × breakBase(80)`
   (7,535.1066, within 1e-3); `HardLevelGroup` (787/787) and `EliteGroup` (1,462/1,462) match
-  the nanoka copies within 1e-4 (only 4-decimal rounding differences, max 5.6e-5).
+  the nanoka copies within 1e-4 (only 4-decimal rounding differences, max 5.6e-5);
+  `characterBaseLv80` (95/95) and `lightConeBaseLv80` (174/174) reproduce the generated
+  base stats via `Base + Add × 79` from the final promotion row; `relicMainAffix5star`
+  (56/56) and `relicSubAffix5star` (36/36) match the generated `mainBase` / `mainAt15` /
+  `subRolls` values (5-star main groups 51–56, sub group 5).
 - Example: Seele 110202 skill `ParamList` Lv1 `[1.1, 0.25, 2]`, Lv10 `[2.2, 0.25, 2]` —
   identical to the generated `characters.json`.
 

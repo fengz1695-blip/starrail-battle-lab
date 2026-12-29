@@ -299,6 +299,120 @@ for (const name of ['HardLevelGroup', 'EliteGroup']) {
   report.crossChecks[name] = { compared, matched, rate: compared ? matched / compared : 0, mismatches };
 }
 
+// 6d. cross-check: Lv80 base stats (characters / light cones) and 5-star relic affixes vs Dimbreath tables
+{
+  const dimFile = (name: string): string => (dimRevision ? rawDir('dimbreath', dimRevision, 'ExcelOutput', `${name}.json`) : '');
+  const relicData = readJson(path.join(gen, 'relicSets.json'));
+  // Character base stats: final promotion row MaxLevel 80: Base + Add × 79.
+  const promoFile = dimFile('AvatarPromotionConfig');
+  if (promoFile && existsSync(promoFile)) {
+    const lv80 = new Map((readJson(promoFile) as any[]).filter((row) => row.MaxLevel === 80).map((row) => [String(row.AvatarID), row]));
+    let compared = 0;
+    let matched = 0;
+    const mismatches: string[] = [];
+    for (const [id, character] of Object.entries<any>(characters)) {
+      const row = lv80.get(id);
+      if (!row || !character.stats) continue;
+      compared++;
+      const expected: Record<string, number> = {
+        HP: numValue(row.HPBase) + numValue(row.HPAdd) * 79,
+        ATK: numValue(row.AttackBase) + numValue(row.AttackAdd) * 79,
+        DEF: numValue(row.DefenceBase) + numValue(row.DefenceAdd) * 79,
+        SPD: numValue(row.SpeedBase),
+        'CRIT Rate': numValue(row.CriticalChance),
+        'CRIT DMG': numValue(row.CriticalDamage),
+      };
+      const ok = Object.entries(expected).every(([key, value]) => Math.abs((character.stats[key] ?? NaN) - value) <= 1e-3);
+      if (ok) matched++;
+      else if (mismatches.length < 10) mismatches.push(`${id}: ${JSON.stringify(character.stats)} vs ${JSON.stringify(expected)}`);
+    }
+    report.crossChecks.characterBaseLv80 = { compared, matched, rate: compared ? matched / compared : 0, mismatches };
+  }
+  // Light cone base stats: final promotion row MaxLevel 80: Base + Add × 79.
+  const eqFile = dimFile('EquipmentPromotionConfig');
+  if (eqFile && existsSync(eqFile)) {
+    const lv80 = new Map((readJson(eqFile) as any[]).filter((row) => row.MaxLevel === 80).map((row) => [String(row.EquipmentID), row]));
+    let compared = 0;
+    let matched = 0;
+    const mismatches: string[] = [];
+    for (const [id, cone] of Object.entries<any>(lightCones)) {
+      const row = lv80.get(id);
+      if (!row || !cone.stats) continue;
+      compared++;
+      const expected: Record<string, number> = {
+        HP: numValue(row.BaseHP) + numValue(row.BaseHPAdd) * 79,
+        ATK: numValue(row.BaseAttack) + numValue(row.BaseAttackAdd) * 79,
+        DEF: numValue(row.BaseDefence) + numValue(row.BaseDefenceAdd) * 79,
+      };
+      const ok = Object.entries(expected).every(([key, value]) => Math.abs((cone.stats[key] ?? NaN) - value) <= 1e-3);
+      if (ok) matched++;
+      else if (mismatches.length < 10) mismatches.push(`${id}: ${JSON.stringify(cone.stats)} vs ${JSON.stringify(expected)}`);
+    }
+    report.crossChecks.lightConeBaseLv80 = { compared, matched, rate: compared ? matched / compared : 0, mismatches };
+  }
+  // 5-star relic main affixes (groups 51–56): generated mainBase / mainAt15.
+  const mainFile = dimFile('RelicMainAffixConfig');
+  if (mainFile && existsSync(mainFile)) {
+    const propMap: Record<string, string> = {
+      HPDelta: 'HP', AttackDelta: 'ATK', DefenceDelta: 'DEF',
+      HPAddedRatio: 'HP_P', AttackAddedRatio: 'ATK_P', DefenceAddedRatio: 'DEF_P',
+      SpeedDelta: 'SPD', CriticalChanceBase: 'CR', CriticalDamageBase: 'CD',
+      StatusProbabilityBase: 'EHR', BreakDamageAddedRatioBase: 'BE', SPRatioBase: 'ERR',
+      HealRatioBase: 'OHB', PhysicalAddedRatio: 'Physical_DMG', FireAddedRatio: 'Fire_DMG',
+      IceAddedRatio: 'Ice_DMG', ThunderAddedRatio: 'Lightning_DMG', WindAddedRatio: 'Wind_DMG',
+      QuantumAddedRatio: 'Quantum_DMG', ImaginaryAddedRatio: 'Imaginary_DMG',
+    };
+    let compared = 0;
+    let matched = 0;
+    const mismatches: string[] = [];
+    for (const row of (readJson(mainFile) as any[]).filter((r) => r.GroupID >= 51 && r.GroupID <= 56)) {
+      const key = propMap[row.Property];
+      if (!key || !(key in (relicData.mainBase ?? {}))) continue;
+      const base = numValue(row.BaseValue);
+      const inc = numValue(row.LevelAdd);
+      const expectedBase = { base, inc };
+      const expectedAt15 = base + inc * 15;
+      for (const [kind, expected] of [['mainBase', expectedBase], ['mainAt15', expectedAt15]] as const) {
+        compared++;
+        const actual = (relicData as any)[kind]?.[key];
+        const ok = kind === 'mainBase'
+          ? actual && Math.abs(actual.base - (expected as any).base) <= 1e-4 && Math.abs(actual.inc - (expected as any).inc) <= 1e-4
+          : Math.abs(actual - (expected as number)) <= 1e-3;
+        if (ok) matched++;
+        else if (mismatches.length < 10) mismatches.push(`${row.GroupID} ${row.Property} ${kind}: ${JSON.stringify(actual)} vs ${JSON.stringify(expected)}`);
+      }
+    }
+    report.crossChecks.relicMainAffix5star = { compared, matched, rate: compared ? matched / compared : 0, mismatches };
+  }
+  // 5-star relic sub affixes (group 5): generated subRolls = BaseValue + StepValue × k.
+  const subFile = dimFile('RelicSubAffixConfig');
+  if (subFile && existsSync(subFile)) {
+    const propMap: Record<string, string> = {
+      HPDelta: 'HP_F', AttackDelta: 'ATK_F', DefenceDelta: 'DEF_F',
+      HPAddedRatio: 'HP_P', AttackAddedRatio: 'ATK_P', DefenceAddedRatio: 'DEF_P',
+      SpeedDelta: 'SPD', CriticalChanceBase: 'CR', CriticalDamageBase: 'CD',
+      StatusProbabilityBase: 'EHR', StatusResistanceBase: 'RES', BreakDamageAddedRatioBase: 'BE',
+    };
+    let compared = 0;
+    let matched = 0;
+    const mismatches: string[] = [];
+    for (const row of (readJson(subFile) as any[]).filter((r) => r.GroupID === 5)) {
+      const key = propMap[row.Property];
+      const actual: unknown = (relicData.subRolls as any)?.[key];
+      if (!key || !Array.isArray(actual)) continue;
+      const base = numValue(row.BaseValue);
+      const step = numValue(row.StepValue);
+      for (let k = 0; k < Math.min(actual.length, 6); k++) {
+        compared++;
+        const expected = base + step * k;
+        if (Math.abs((actual[k] as number) - expected) <= 1e-4) matched++;
+        else if (mismatches.length < 10) mismatches.push(`${key}[${k}]: ${actual[k]} vs ${expected}`);
+      }
+    }
+    report.crossChecks.relicSubAffix5star = { compared, matched, rate: compared ? matched / compared : 0, mismatches };
+  }
+}
+
 // 7. sanity: some known values
 report.knownValues = {
   'Seele Lv80 base ATK (fribbels)': characters['1102']?.stats.ATK,
