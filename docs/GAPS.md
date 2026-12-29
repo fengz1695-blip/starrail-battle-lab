@@ -1,6 +1,6 @@
 # 尚未建模／近似機制盤點（補完報告）
 
-> 快照日期：2026-12-29（V16 開發分支）。對應狀態：本機 `npm test` `953` 項（93 檔）全綠、`npx tsc --noEmit` 無錯、`npm run build` 成功（`validate:data` 尚待具備完整 `.cache/raw` 的環境重跑）。
+> 快照日期：2026-12-29（V16 開發分支）。對應狀態：本機 `npm test` `954` 項（93 檔）全綠、`npx tsc --noEmit` 無錯、`npm run build` 成功（`validate:data` 尚待具備完整 `.cache/raw` 的環境重跑）。
 > V15（行為腳本框架補完：分攤／行動延後／敵方給笑點／被消滅時立即行動，11 份腳本、19 個技能鍵轉為有建模）的記錄見 [V15_RELEASE_NOTES.md](V15_RELEASE_NOTES.md)；
 > V14（敵人行為腳本第四批：12 小怪＋12 精英／首領、24 份腳本）的記錄見 [V14_RELEASE_NOTES.md](V14_RELEASE_NOTES.md)；
 > V13（敵人行為腳本：set B 的其餘變體、13 份腳本、14 個怪物 id）的記錄見 [V13_RELEASE_NOTES.md](V13_RELEASE_NOTES.md)；
@@ -198,7 +198,7 @@
 ## 6. 相關文件與程式位置
 
 - [COVERAGE.md](COVERAGE.md)：已建模範圍與「尚未建模（明確缺口）」簡表。
-- [VALIDATION.md](VALIDATION.md)：公式對標、近似與缺口逐批記錄（§1–§85）。
+- [VALIDATION.md](VALIDATION.md)：公式對標、近似與缺口逐批記錄（§1–§86）。
 - `packages/kits/src/enemies.ts`：敵方通用 AI（`enemyKit`、`buildEnemyUnit`）。
 - `packages/kits/src/team.ts`：`SIM_RULES`、`teamAuraModules`、場景／模式組裝（`buildTeamDefs`、`scenarioCycleLimit`）。
 - `packages/kits/src/scenario{Endgame,Moc,Fiction,FictionExtras,Doom,Peak}.ts`：四大終局模式的規則模組與支持度報告；`scenarioMoc.ts` 的 `SPECS` 與 `scenarioPeak.ts` 的 `MECHANICS` 是逐期的查表。
