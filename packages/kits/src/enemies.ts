@@ -2,6 +2,7 @@ import type { Ability, Ctx, Element, Kit, UnitDef, HitMods } from '../../engine/
 import { computeEnemyStats, getEnemy, getEnemyWiki, getEnemySkillSet, type EnemyData, type EnemyWikiData, type EnemySkillRecordData } from '../../data/src/index.ts';
 import { atkHit, enemyDamageElement, pickAlly, tryDebuff } from './helpers.ts';
 import { scriptedEnemyKit } from './bossScript.ts';
+import { activateUltimate } from './scenarioEndgame.ts';
 
 export interface EnemyBuildOptions {
   enemyId: string;
@@ -295,6 +296,22 @@ function gepardRuntimeState(ctx: Ctx, self: number): GepardRuntimeState {
   return created;
 }
 
+interface SequenceRuntimeState {
+  /** Turns taken since entering the current phase (native sequenceSkillIds cursor). */
+  turns: number;
+}
+
+function sequenceRuntimeState(ctx: Ctx, self: number): SequenceRuntimeState {
+  const current = ctx.unit(self).mods[0] as Partial<SequenceRuntimeState> | null | undefined;
+  if (current && typeof current === 'object') {
+    current.turns ??= 0;
+    return current as SequenceRuntimeState;
+  }
+  const created: SequenceRuntimeState = { turns: 0 };
+  ctx.unit(self).mods[0] = created;
+  return created;
+}
+
 /**
  * Hybrid enemy model. When imported game tables exist, skill IDs and PhaseList control phase
  * eligibility, ConfigAI SkillName values are linked to SkillTriggerKey, and the simple native
@@ -414,7 +431,7 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
             return true;
           }
           if (outcome === 'win') {
-            ctx.restoreEnergy(target, ctx.def(target).maxEnergy ?? 0, '赌局获胜：终结技激活');
+            activateUltimate(ctx, target);
             ctx.apply(target, { id: 'enemy:aventurine:good-luck', name: '鸿运当头', kind: 'buff', turns: 2 }, self);
             setAventurineStacks(ctx, target, AVENTURINE_GIFT, '芬戈的礼物', 'buff', state.oddsMultiplier, self, state.oddsCap);
             ctx.note(`${ctx.def(target).name} 点数 ${entry.points} 高于砂金 ${state.bossPoints}：赌局获胜，终结技激活，获得 ${state.oddsMultiplier} 层「芬戈的礼物」。`);
@@ -701,7 +718,10 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
       if ((skillSet?.aiProfileStatus === 'mismatch' || skillSet?.aiSkillLinkStatus === 'partial') && turns === 1) {
         ctx.note(`AI 配置存在待核对项：${skillSet.aiProfileWarnings?.join('；') || `技能触发键关联状态为 ${skillSet.aiSkillLinkStatus}`}；技能过滤仅采用已验证的 SkillName/SkillTriggerKey 关联。`);
       }
-      const sequenceId = usesNativeSkillSequence ? sequenceSkillIds[(turns - 1) % sequenceSkillIds.length] : undefined;
+      const sequenceState = usesNativeSkillSequence ? sequenceRuntimeState(ctx, self) : undefined;
+      const sequenceTurn = sequenceState ? sequenceState.turns : Math.max(0, turns - 1);
+      const sequenceId = usesNativeSkillSequence ? sequenceSkillIds[sequenceTurn % sequenceSkillIds.length] : undefined;
+      if (sequenceState) sequenceState.turns = sequenceTurn + 1;
       const runtime: HoolayRuntimeState = isHoolay ? hoolayRuntimeState(ctx, self) : { phaseTurns: 0, forceFinisher: false, skipNextIrateEvent: false };
       const hoolayCycle = hasHoolayCycle ? hoolayCycleForPhase(ctx.unit(self).phase) : undefined;
       const cycleSkillName = hoolayCycle?.skills?.length
@@ -715,8 +735,11 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
         if (finisher) selected = { name: finisher.name || '贪狼逐驰，血色临照', tag: finisher.tag || '单攻', desc: finisher.desc, raw: finisher };
         runtime.forceFinisher = false;
         runtime.skipNextIrateEvent = true;
-        ctx.removeStatus(self, HOOLAY_IRATE);
-        ctx.note('「怒意」达到阈值：呼雷插入特殊行动「贪狼逐驰，血色临照」，并清空当前怒意。');
+        const p02 = hoolayRawSkill(skillSet, 'SkillP02')?.paramList ?? [];
+        const irateThreshold = Math.max(1, Math.round(p02[0] ?? (isFullHoolay ? 10 : 8)));
+        const irateReset = Math.max(1, Math.round(p02[3] ?? 4));
+        setHoolayStacks(ctx, self, HOOLAY_IRATE, '怒意', irateReset, self, Math.max(irateThreshold, irateReset));
+        ctx.note(`「怒意」达到阈值：呼雷插入特殊行动「贪狼逐驰，血色临照」，并重置为 ${irateReset} 层怒意。`);
       }
 
       // Hoolay's ConfigAI uses an AIFlag state machine. For linked LycanKing
@@ -867,7 +890,16 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
   return {
     id: `enemykit:${enemy.id}`,
     name: enemy.name,
+    ...(usesNativeSkillSequence && !isHoolay && !isAventurine && !isCocolia && !isGepard ? {
+      on: (event: import('../../engine/src/events.ts').GameEvent, ctx: Ctx, self: number) => {
+        // A new phase restarts its native SkillSequence from the first entry.
+        if (event.type === 'phaseChange' && event.unit === self) sequenceRuntimeState(ctx, self).turns = 0;
+      },
+    } : {}),
     ...(isAventurine ? {
+      // During an open gamble the die is the targetable encounter object; Aventurine's body stays
+      // on the action bar (so it can resolve a team bet on its next action) but cannot be targeted.
+      untargetable: (ctx: Ctx, self: number) => aventurineRuntimeState(ctx, self).gambleMode !== null,
       createState: (): AventurineGambleState => ({
         aiCounter: 1, gambleMode: null, gambleTargets: [], bossPoints: 0, pointMultiplier: 1,
         oddsMultiplier: 1, oddsCap: 4, gamblesOpened: 0,
@@ -893,9 +925,10 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
         if (event.type === 'battleStart') {
           for (const index of dice) ctx.dismissEnemySummonUnit(index);
         }
-        if (event.type === 'afterHit' && ctx.def(event.source).side === 'ally'
-          && state.gambleTargets.some((item) => item.key === ctx.def(event.source).key) && dice.includes(event.target)) {
-          const entry = state.gambleTargets.find((item) => item.key === ctx.def(event.source).key);
+        if (event.type === 'afterHit' && ctx.def(event.source).side === 'ally') {
+          const ownerIndex = ctx.masterOf(event.source);
+          const sourceOwner = ownerIndex !== undefined && ownerIndex >= 0 ? ownerIndex : event.source;
+          const entry = dice.includes(event.target) ? state.gambleTargets.find((item) => item.key === ctx.def(sourceOwner).key) : undefined;
           if (entry) {
             const guaranteedSix = Boolean(ctx.status(event.target, AVENTURINE_TIME_COME));
             const rolled = guaranteedSix ? 6 : 1 + Math.floor(ctx.random() * 6);
@@ -929,7 +962,7 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
               ctx.scheduleExtraTurn(self, 0);
               ctx.note(`单人赌局结算：${ctx.def(event.unit).name} ${entry.points} 点低于砂金 ${state.bossPoints} 点，获得 ${state.oddsMultiplier} 层「芬戈的诅咒」，砂金插入「败者退席」。`);
             } else if (entry.points > state.bossPoints) {
-              ctx.restoreEnergy(event.unit, ctx.def(event.unit).maxEnergy ?? 0, '赌局获胜：终结技激活');
+              activateUltimate(ctx, event.unit);
               ctx.apply(event.unit, { id: 'enemy:aventurine:good-luck', name: '鸿运当头', kind: 'buff', turns: 2 }, self);
               setAventurineStacks(ctx, event.unit, AVENTURINE_GIFT, '芬戈的礼物', 'buff', state.oddsMultiplier, self, state.oddsCap);
               ctx.note(`单人赌局结算：${ctx.def(event.unit).name} ${entry.points} 点高于砂金 ${state.bossPoints} 点，获得 ${state.oddsMultiplier} 层「芬戈的礼物」，赌局获胜。`);
@@ -963,9 +996,10 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
     } : {}),
     ...(isAventurineDice ? {
       cannotAct: () => true,
+      minimumHp: () => 1,
       modifyIncoming: (_ctx: Ctx, _self: number, mods: HitMods) => {
-        if (isFullAventurineDice) mods.minHp = 1;
-        else mods.dmgReduction = 1;
+        mods.minHp = Math.max(mods.minHp ?? 0, 1);
+        if (!isFullAventurineDice) mods.dmgReduction = 1;
       },
     } : {}),
     ...(isGepard ? {
@@ -978,13 +1012,18 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
           state.counterUses = 0;
           ctx.note(`杰帕德进入第 ${event.phase + 1} 阶段：重置 AIFlag 循环，按原始序列切换行动。`);
         }
-        if (event.type === 'afterHit' && event.target === self && ctx.def(event.source).side === 'ally' && state.counterArmed && state.counterUses === 0) {
+        if (event.type === 'afterHit' && event.target === self && ctx.def(event.source).side === 'ally' && state.counterArmed && state.counterUses === 0
+          && event.kind !== 'dot' && event.kind !== 'break' && event.kind !== 'superBreak'
+          && ctx.alive(self) && !ctx.unit(self).broken
+          && !ctx.unit(self).statuses.some((status) => status.control === 'frozen' || status.control === 'stun')
+          && !ctx.isOffField(event.source)) {
           const counter = skillSet?.skills.find((skill) => skill.triggerKey === 'Skill02');
           if (counter) {
+            // Disarm before the counter resolves so a reactive ally attack cannot re-enter the hook.
+            state.counterArmed = false;
+            state.counterUses = 1;
             const multiplier = counter.directMultiplierCandidate ?? counter.paramList[0] ?? fallbackHeavyMult;
             ctx.attack(self, event.source, atkHit(enemyDamageElement(counter.damageType, 'Ice'), 'skill', multiplier, counter.spHitBase ?? 0, { name: counter.name || '霜之惩击' }), 'skill', `${counter.name || '霜之惩击'}（反击）`);
-            state.counterUses = 1;
-            state.counterArmed = false;
             ctx.note(`杰帕德受到攻击后立即反击 ${ctx.def(event.source).name}；本次反击姿态已消耗。`);
           }
         }
@@ -1002,6 +1041,12 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
           state.aiCounter = 1;
           state.lockedTargetKey = null;
           ctx.note('可可利亚进入第二阶段：AI 计数器重置，切换至「创世和弦 → 创世纪的前奏 → 创世绝响」循环；攻击属性按原始 SkillList 转为虚数。');
+        }
+        if (event.type === 'break' && event.target === self && !event.again && ctx.unit(self).phase > 0 && state.aiCounter === 3) {
+          // Skill08 queues the charged Skill09; a Weakness Break cancels the queued finisher and
+          // leaves her recharging on the next action.
+          state.aiCounter = 2;
+          ctx.note('可可利亚的蓄力被弱點擊破打斷：下次行動重新施放「创世纪的前奏」。');
         }
         if (event.type === 'unitDown' && event.unit === self) {
           for (let index = 0; index < ctx.count(); index++) {
@@ -1117,15 +1162,19 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
           const side = ctx.def(attacker).side;
           const activeEligible = eligibleUnits().filter((unit) => ctx.alive(unit));
           const isHoolayFamilyAttacker = activeEligible.includes(attacker);
+          const wasMoonRage = Boolean(ctx.status(self, HOOLAY_MOON_RAGE));
           if (side === 'enemy' && isHoolayFamilyAttacker) {
             const currentShared = Math.max(0, ...activeEligible.map((unit) => ctx.stacks(unit, HOOLAY_BLOODLUST)));
             const nextShared = Math.min(bloodlustThreshold, currentShared + 1);
             setSharedBloodlust(nextShared);
             if (nextShared >= bloodlustThreshold && !ctx.status(self, HOOLAY_MOON_RAGE)) enterMoonRage();
           }
+          const justEnteredMoonRage = !wasMoonRage && Boolean(ctx.status(self, HOOLAY_MOON_RAGE));
           if (ctx.status(self, HOOLAY_MOON_RAGE)) {
             if (side === 'enemy' && isHoolayFamilyAttacker) {
-              if (runtime.skipNextIrateEvent && attacker === self) runtime.skipNextIrateEvent = false;
+              if (justEnteredMoonRage) {
+                // The attack that triggers Moon Rage leaves the initial Irate stacks untouched.
+              } else if (runtime.skipNextIrateEvent && attacker === self) runtime.skipNextIrateEvent = false;
               else {
                 const amount = attacker === self ? 2 : 1;
                 const current = ctx.stacks(self, HOOLAY_IRATE);

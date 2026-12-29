@@ -113,6 +113,28 @@ export function isOffField(b: Battle, i: number): boolean {
 }
 
 /** True while any module of `i` forbids taking turns / extra turns / action advances (Robin in Concerto). */
+/** True while any module of `i` hides it from targeting without removing its turns. */
+export function isUntargetable(b: Battle, i: number): boolean {
+  const list = b.mods[i];
+  if (list) {
+    for (let k = 0; k < list.length; k++) if (list[k].untargetable?.(b.ctx, i)) return true;
+  }
+  return false;
+}
+
+/** Lowest HP any module of `i` protects from all damage (including true and environment damage). */
+export function minimumHpOf(b: Battle, i: number): number {
+  let floor = 0;
+  const list = b.mods[i];
+  if (list) {
+    for (let k = 0; k < list.length; k++) {
+      const value = list[k].minimumHp?.(b.ctx, i);
+      if (value !== undefined && Number.isFinite(value) && value > floor) floor = value;
+    }
+  }
+  return floor;
+}
+
 export function cannotAct(b: Battle, i: number): boolean {
   const list = b.mods[i];
   if (!list) return false;
@@ -126,7 +148,7 @@ export function foes(b: Battle, i: number): number[] {
   const ally = b.defs[i].side === 'ally';
   for (let k = 0; k < b.defs.length; k++) {
     const kd = b.defs[k];
-    if ((kd.side === 'ally') !== ally && (!kd.summon || kd.memosprite) && alive(b, k) && !isOffField(b, k)) out.push(k);
+    if ((kd.side === 'ally') !== ally && (!kd.summon || kd.memosprite) && alive(b, k) && !isOffField(b, k) && !isUntargetable(b, k)) out.push(k);
   }
   return out;
 }

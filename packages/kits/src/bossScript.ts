@@ -198,7 +198,6 @@ export function scriptedEnemyKit(enemy: EnemyData, _type: 'normal' | 'elite' | '
     if (allies.length === 0) return [];
     if (skill.shape === 'aoe' || skill.shape === 'split') return allies;
     if (skill.shape === 'sweep') return (skill.edge === 'right' ? [...allies].reverse() : allies).slice(0, 3);
-    if (skill.shape === 'bounce') return Array.from({ length: skill.hits ?? 1 }, () => pickAlly(ctx, self)).filter((unit) => unit >= 0);
     return [pickAlly(ctx, self)].filter((unit) => unit >= 0);
   };
 
@@ -227,29 +226,47 @@ export function scriptedEnemyKit(enemy: EnemyData, _type: 'normal' | 'elite' | '
     if (skill.kind === 'attack') {
       const damage = enemyDamageElement(raw.damageType, element);
       const toughness = skill.toughness ?? raw.spHitBase ?? 0;
-      const primary = targetsOf(ctx, self, skill);
-      if (primary.length === 0) return;
-      // A split skill's multiplier is the total over the targets that share it.
-      const main = skill.shape === 'split' ? skill.main / primary.length : skill.main;
-      let hitTargets: number[];
-      if (skill.shape === 'blast') {
-        const target = primary[0];
-        const neighbours = adjacentFoes(ctx, self, target);
-        hitTargets = [target, ...neighbours];
-        // Ctx.attack applies every HitSpec to every target, so mixed main/adjacent multipliers need separate
-        // calls; the engine coalesces them into one afterAttack for the ability frame.
-        ctx.attack(self, [target], atkHit(damage, 'skill', main, toughness, { name }), 'skill', name);
-        if (neighbours.length > 0) {
-          ctx.attack(self, neighbours, atkHit(damage, 'skill', skill.adjacent ?? 0, toughness, { name }), 'skill', name);
+      if (skill.shape === 'bounce') {
+        // Roll each bounce after the previous hit resolves: a target killed mid-bounce is replaced by
+        // a fresh living ally, and repeated hits on one ally are separate single-target attacks so
+        // afterAttack frames never contain duplicate target indices.
+        const hits = skill.hits ?? 1;
+        const hitTargets: number[] = [];
+        for (let n = 0; n < hits; n++) {
+          const target = pickAlly(ctx, self);
+          if (target < 0) break;
+          hitTargets.push(target);
+          ctx.attack(self, [target], atkHit(damage, 'skill', skill.main, toughness, { name }), 'skill', name);
+          putDebuffs(ctx, self, [target], skill.debuffs);
         }
+        if (hitTargets.length === 0) return;
+        if (skill.delay) for (const target of hitTargets) ctx.delay(target, skill.delay);
       } else {
-        hitTargets = primary;
-        // A single spec hits each target once (AOE/split/sweep) or once per bounce entry. Passing one
-        // spec per target here would multiply the hit count by the number of targets.
-        ctx.attack(self, primary, atkHit(damage, 'skill', main, toughness, { name }), 'skill', name);
+        const primary = targetsOf(ctx, self, skill);
+        if (primary.length === 0) return;
+        // A split skill's multiplier is the total over the targets that share it.
+        const main = skill.shape === 'split' ? skill.main / primary.length : skill.main;
+        let hitTargets: number[];
+        if (skill.shape === 'blast') {
+          const target = primary[0];
+          const neighbours = adjacentFoes(ctx, self, target);
+          hitTargets = [target, ...neighbours];
+          // Ctx.attack applies every HitSpec to every target, so mixed main/adjacent multipliers need separate
+          // calls; the engine coalesces them into one afterAttack for the ability frame.
+          ctx.attack(self, [target], atkHit(damage, 'skill', main, toughness, { name }), 'skill', name);
+          if (neighbours.length > 0) {
+            ctx.attack(self, neighbours, atkHit(damage, 'skill', skill.adjacent ?? 0, toughness, { name }), 'skill', name);
+          }
+        } else {
+          hitTargets = primary;
+          // A single spec hits each target once (AOE/split/sweep). Passing one spec per target would
+          // multiply the hit count by the number of targets.
+          ctx.attack(self, primary, atkHit(damage, 'skill', main, toughness, { name }), 'skill', name);
+        }
+        // A blast's debuffs apply to both the main target and its neighbours that were hit.
+        putDebuffs(ctx, self, hitTargets, skill.debuffs);
+        if (skill.delay) for (const target of hitTargets) ctx.delay(target, skill.delay);
       }
-      putDebuffs(ctx, self, primary, skill.debuffs);
-      if (skill.delay) for (const target of hitTargets) ctx.delay(target, skill.delay);
     } else if (skill.kind === 'charge') {
       ctx.apply(self, { id: CHARGE_STATUS, name: `${name}（蓄力）`, kind: 'buff', durationLabel: '下次行動' }, self);
       ctx.note(`【${name}】進入蓄力，下次行動施放「${nameOf(skill.next)}」`);
@@ -308,11 +325,32 @@ export function scriptedEnemyKit(enemy: EnemyData, _type: 'normal' | 'elite' | '
         state.charged = undefined;
         state.forced = undefined;
         ctx.removeStatus(self, CHARGE_STATUS);
+      } else if (event.type === 'break' && event.target === self && !event.again) {
+        // Weakness Break interrupts a charge-up: the queued skill is cancelled and the rotation
+        // continues after the charge skill once the unit recovers.
+        const state = stateOf(ctx, self);
+        if (state.charged) {
+          const interrupted = state.charged;
+          state.charged = undefined;
+          ctx.removeStatus(self, CHARGE_STATUS);
+          ctx.note(`【${nameOf(interrupted)}】的蓄力被弱點擊破打斷`);
+        }
       } else if (event.type === 'unitDown' && script.onAllyDown && event.unit !== self && ctx.alive(self) && ctx.def(event.unit).side === ctx.def(self).side && !reactedDefeats.has(event)) {
         reactedDefeats.add(event);
-        stateOf(ctx, self).forced = script.onAllyDown;
-        ctx.note(`【${nameOf(script.onAllyDown)}】因敵方被消滅而立即行動`);
-        ctx.extraTurn(self);
+        // A controlled unit cannot take the reaction: skip it instead of leaving a stale forced
+        // command behind for a later turn (or consuming its action bar for a skipped turn).
+        const control = ctx.unit(self).statuses.some((status) => status.control === 'frozen' || status.control === 'stun');
+        const cannotAct = ctx.isOffField(self)
+          || control
+          || Boolean(ctx.def(self).kit.cannotAct?.(ctx, self))
+          || (ctx.def(self).modules ?? []).some((module) => module.cannotAct?.(ctx, self));
+        if (cannotAct) {
+          ctx.note(`【${nameOf(script.onAllyDown)}】因自身無法行動，未觸發立即行動`);
+        } else {
+          stateOf(ctx, self).forced = script.onAllyDown;
+          ctx.note(`【${nameOf(script.onAllyDown)}】因敵方被消滅而立即行動`);
+          ctx.extraTurn(self);
+        }
       }
     },
     modifyHit: (_ctx, _self, mods) => {

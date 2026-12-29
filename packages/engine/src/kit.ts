@@ -112,6 +112,16 @@ export interface Module {
    */
   offField?: (ctx: Ctx, self: number) => boolean;
   /**
+   * Return true while the unit is off the field for targeting only: enemies cannot select it as a
+   * target, but it stays on the action bar and can take turns (e.g. Aventurine's body during a gamble).
+   */
+  untargetable?: (ctx: Ctx, self: number) => boolean;
+  /**
+   * Lowest HP the unit can be reduced to by any damage, including true and environment damage
+   * (e.g. Aventurine's "All or Nothing" dice at 1 HP).
+   */
+  minimumHp?: (ctx: Ctx, self: number) => number;
+  /**
    * Return true while the unit cannot take a turn or receive extra turns / action advances
    * (e.g. Robin during Concerto). The unit stays targetable and on the field.
    */
@@ -348,6 +358,8 @@ export interface Ctx {
   signal(target: number, tag: string, source?: number): void;
   stats(i: number): Stats;
   alive(i: number): boolean;
+  /** True while unit `i` is off the field (untargetable and taking no turns). */
+  isOffField(i: number): boolean;
   isEnemy(i: number): boolean;
   isBoss(i: number): boolean;
   /** Living enemies of unit `i`. */

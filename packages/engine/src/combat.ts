@@ -1,5 +1,5 @@
 import { computeDamage, NOT_BROKEN_MULTIPLIER } from './damage.ts';
-import { alive, cannotAct, core, emit, foes, friends, isOffField, push, stats, syncAll, syncSpeed, teamTargets, touch, type Battle } from './internal.ts';
+import { alive, cannotAct, core, emit, foes, friends, isOffField, minimumHpOf, push, stats, syncAll, syncSpeed, teamTargets, touch, type Battle } from './internal.ts';
 import type { Ctx } from './kit.ts';
 import { nextRandom } from './rng.ts';
 import { combineReduction, scaleStats } from './stats.ts';
@@ -444,7 +444,7 @@ function damageUnit(b: Battle, target: number, amount: number, source: number, k
     const remExcess = absorbLethalLoss(b, target, excess);
     incoming = safePart + remExcess;
   }
-  const hpAvailable = Math.max(0, u.hp - Math.max(0, minimumHp));
+  const hpAvailable = Math.max(0, u.hp - Math.max(0, minimumHp, minimumHpOf(b, target)));
   const dealt = Math.min(hpAvailable, incoming);
   u.hp -= dealt;
   touch(b, target);
@@ -528,7 +528,9 @@ export interface EnvironmentDamageOptions {
  * any other (`unitDown` carries `source: -1`, so nobody gains kill Energy). Returns the HP removed.
  */
 export function environmentDamage(b: Battle, target: number, amount: number, opts: EnvironmentDamageOptions = {}): number {
-  const dealt = alive(b, target) ? Math.max(0, Math.min(b.st.units[target].hp, amount)) : 0;
+  const floor = alive(b, target) ? Math.max(0, minimumHpOf(b, target)) : 0;
+  const hpAvailable = alive(b, target) ? Math.max(0, b.st.units[target].hp - floor) : 0;
+  const dealt = alive(b, target) ? Math.max(0, Math.min(hpAvailable, amount)) : 0;
   const kind = opts.kind ?? 'additional';
   const name = opts.name ?? '環境傷害';
   if (dealt > 0) {
@@ -1075,6 +1077,7 @@ export function createContext(b: Battle): Ctx {
     signal: (target, tag, source = -1) => emit(b, { type: 'targeted', target, source, tag }),
     stats: (i) => stats(b, i),
     alive: (i) => alive(b, i),
+    isOffField: (i) => isOffField(b, i),
     isEnemy: (i) => b.defs[i].side === 'enemy',
     isBoss: (i) => b.defs[i].enemy?.rank === 'boss',
     enemiesOf: (i) => foes(b, i),

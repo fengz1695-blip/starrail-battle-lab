@@ -50,6 +50,25 @@ describe('native Cocolia P2 AI', () => {
     expect(battle.st.log.some((entry) => entry.text.includes('创世纪的前奏'))).toBe(true);
     expect(battle.st.log.some((entry) => entry.text.includes('创世绝响'))).toBe(true);
   });
+
+  it('interrupts phase-two charge on Weakness Break and re-charges on the next action', () => {
+    const battle = createSimulation(configFor('1005010'));
+    const cocolia = findUnit(battle, (i) => battle.defs[i].key.startsWith('enemy:1005010:'));
+    const useSkill = () => battle.defs[cocolia].kit.abilities.skill!.use(battle.ctx, cocolia, []);
+    battle.st.units[cocolia].phase = 1;
+    battle.ctx.emit({ type: 'phaseChange', unit: cocolia, phase: 1 });
+    useSkill(); // Skill07
+    useSkill(); // Skill08 charge
+    const state = battle.st.units[cocolia].mods[0] as { aiCounter: number };
+    expect(state.aiCounter).toBe(3);
+    battle.ctx.emit({ type: 'break', target: cocolia, source: 0, element: 'Quantum' });
+    expect(state.aiCounter).toBe(2);
+    expect(battle.st.log.some((entry) => entry.text.includes('打斷'))).toBe(true);
+    useSkill(); // re-charge Skill08
+    expect(state.aiCounter).toBe(3);
+    useSkill(); // Skill09
+    expect(battle.st.log.some((entry) => entry.text.includes('创世绝响'))).toBe(true);
+  });
 });
 
 describe('Aventurine native gamble AI', () => {
@@ -142,6 +161,76 @@ describe('Aventurine native gamble AI', () => {
 });
 
 
+
+  it('hides Aventurine from ally targeting during a gamble while keeping his action bar active', () => {
+    const battle = createSimulation(configFor('8034010'));
+    const aventurine = findUnit(battle, (i) => battle.defs[i].key.startsWith('enemy:8034010:'));
+    const dice = findUnit(battle, (i) => battle.defs[i].enemySummonOwnerKey === battle.defs[aventurine].key && /所有或一无所有/.test(battle.defs[i].name));
+    const useSkill = () => battle.defs[aventurine].kit.abilities.skill!.use(battle.ctx, aventurine, []);
+    expect(battle.ctx.enemiesOf(0)).toContain(aventurine);
+    useSkill(); useSkill(); useSkill(); useSkill(); // Skill04 single gamble
+    expect(battle.ctx.enemiesOf(0)).not.toContain(aventurine);
+    expect(battle.ctx.enemiesOf(0)).toContain(dice);
+    expect(battle.ctx.isOffField(aventurine)).toBe(false);
+    battle.st.units[aventurine].phase = 1;
+    battle.ctx.emit({ type: 'phaseChange', unit: aventurine, phase: 1 });
+    useSkill(); useSkill(); useSkill(); useSkill(); // Skill02, Skill01, Skill03, Skill05
+    expect(battle.ctx.enemiesOf(0)).not.toContain(aventurine);
+    expect(battle.ctx.enemiesOf(0)).toContain(dice);
+    useSkill(); // resolve the team bet on his next action
+    expect(battle.ctx.enemiesOf(0)).toContain(aventurine);
+  });
+
+  it('base-form gamble die cannot be killed by true or environment damage', () => {
+    const battle = createSimulation(configFor('8034010'));
+    const aventurine = findUnit(battle, (i) => battle.defs[i].key.startsWith('enemy:8034010:'));
+    const dice = findUnit(battle, (i) => battle.defs[i].enemySummonOwnerKey === battle.defs[aventurine].key && /所有或一无所有/.test(battle.defs[i].name));
+    const useSkill = () => battle.defs[aventurine].kit.abilities.skill!.use(battle.ctx, aventurine, []);
+    useSkill(); useSkill(); useSkill(); useSkill();
+    const state = battle.st.units[aventurine].mods[0] as { gambleTargets: Array<{ key: string }> };
+    const gambler = battle.defs.findIndex((def) => def.key === state.gambleTargets[0].key);
+    expect(battle.st.units[dice].alive).toBe(true);
+    battle.ctx.hit(gambler, dice, { ...atkHit('Physical', 'skill', 1, 0, { name: 'true damage test' }), baseOverride: 100000, trueDamage: true });
+    expect(battle.st.units[dice].hp).toBe(1);
+    expect(battle.st.units[dice].alive).toBe(true);
+    battle.ctx.environmentHit(dice, 100000, { name: 'environment test' });
+    expect(battle.st.units[dice].hp).toBe(1);
+    expect(battle.st.units[dice].alive).toBe(true);
+  });
+
+  it('credits a participant memosprite attack to its master', () => {
+    const battle = createSimulation({
+      team: [{ characterId: '1402', technique: false }],
+      enemies: [{ enemyId: '8034010', level: 85, growth: 1, hpMult: 100, atkMult: 0.03 }],
+    });
+    const aventurine = findUnit(battle, (i) => battle.defs[i].key.startsWith('enemy:8034010:'));
+    const dice = findUnit(battle, (i) => battle.defs[i].enemySummonOwnerKey === battle.defs[aventurine].key && /所有或一无所有/.test(battle.defs[i].name));
+    const useSkill = () => battle.defs[aventurine].kit.abilities.skill!.use(battle.ctx, aventurine, []);
+    useSkill(); useSkill(); useSkill(); useSkill();
+    const state = battle.st.units[aventurine].mods[0] as { gambleTargets: Array<{ key: string; points: number }> };
+    const memo = battle.defs.findIndex((def) => def.memosprite && def.master === 0);
+    expect(memo).toBeGreaterThanOrEqual(0);
+    expect(battle.ctx.summonMemosprite(memo)).toBe(true);
+    battle.ctx.emit({ type: 'afterHit', source: memo, target: dice, kind: 'skill', damage: 0, crit: false });
+    expect(state.gambleTargets[0].points).toBeGreaterThanOrEqual(1);
+  });
+
+  it('uses activateUltimate when a special-meter character wins a gamble', () => {
+    const battle = createSimulation({
+      team: [{ characterId: '1408', technique: false }],
+      enemies: [{ enemyId: '8034010', level: 85, growth: 1, hpMult: 100, atkMult: 0.03 }],
+    }, { seed: 1, log: true, startEnergyRatio: 0 });
+    const aventurine = findUnit(battle, (i) => battle.defs[i].key.startsWith('enemy:8034010:'));
+    const useSkill = () => battle.defs[aventurine].kit.abilities.skill!.use(battle.ctx, aventurine, []);
+    useSkill(); useSkill(); useSkill(); useSkill();
+    const state = battle.st.units[aventurine].mods[0] as { gambleTargets: Array<{ key: string; points: number }>; bossPoints: number };
+    const gambler = battle.defs.findIndex((def) => def.key === state.gambleTargets[0].key);
+    battle.st.units[gambler].energy = 0;
+    state.gambleTargets[0].points = state.bossPoints + 1;
+    battle.ctx.emit({ type: 'turnEnd', unit: gambler, extra: false });
+    expect(battle.st.units[gambler].energy).toBeCloseTo(battle.defs[gambler].maxEnergy, 6);
+  });
+
 describe('Gepard raw AI cycle', () => {
   it('follows the first-phase lock, AoE and counter loop', () => {
     const battle = createSimulation(configFor('1004022'));
@@ -156,5 +245,81 @@ describe('Gepard raw AI cycle', () => {
     battle.ctx.hit(0, gepard, atkHit('Physical', 'skill', 1, 0, { name: 'counter trigger' }));
     expect(battle.st.units[0].hp).toBeLessThan(before);
     expect(battle.st.log.some((entry) => entry.text.includes('反击'))).toBe(true);
+  });
+
+  it('does not counter DoT/break/frozen/broken attacks and cannot re-enter during its own counter', () => {
+    const battle = createSimulation(configFor('1004022'));
+    const gepard = findUnit(battle, (i) => battle.defs[i].key.startsWith('enemy:1004022:'));
+    const useSkill = () => battle.defs[gepard].kit.abilities.skill!.use(battle.ctx, gepard, []);
+    useSkill(); // Skill05
+    useSkill(); // Skill04
+    useSkill(); // Skill08
+    const state = battle.st.units[gepard].mods[0] as { counterArmed: boolean };
+    expect(state.counterArmed).toBe(true);
+    const counters = () => battle.st.log.filter((entry) => entry.kind === 'hit' && entry.text.includes('霜之惩击')).length;
+    const before = counters();
+    battle.ctx.emit({ type: 'afterHit', source: 0, target: gepard, kind: 'dot', damage: 0, crit: false });
+    expect(counters()).toBe(before);
+    battle.ctx.emit({ type: 'afterHit', source: 0, target: gepard, kind: 'break', damage: 0, crit: false });
+    expect(counters()).toBe(before);
+    if (battle.defs[gepard].enemy) battle.defs[gepard].enemy!.controlImmune = false;
+    battle.ctx.apply(gepard, { id: 'test:frozen', name: '凍結', kind: 'control', control: 'frozen', turns: 1 }, 0);
+    battle.ctx.emit({ type: 'afterHit', source: 0, target: gepard, kind: 'skill', damage: 0, crit: false });
+    expect(counters()).toBe(before);
+    battle.ctx.removeStatus(gepard, 'test:frozen');
+    battle.st.units[gepard].broken = true;
+    battle.ctx.emit({ type: 'afterHit', source: 0, target: gepard, kind: 'skill', damage: 0, crit: false });
+    expect(counters()).toBe(before);
+    battle.st.units[gepard].broken = false;
+    const originalAttack = battle.ctx.attack;
+    let nested = false;
+    let counterCalls = 0;
+    battle.ctx.attack = ((...args: Parameters<typeof originalAttack>) => {
+      if (args[0] === gepard) {
+        counterCalls += 1;
+        if (!nested) {
+          nested = true;
+          battle.ctx.emit({ type: 'afterHit', source: 0, target: gepard, kind: 'skill', damage: 0, crit: false });
+          nested = false;
+        }
+      }
+      return originalAttack(...args);
+    }) as typeof originalAttack;
+    battle.ctx.emit({ type: 'afterHit', source: 0, target: gepard, kind: 'skill', damage: 0, crit: false });
+    battle.ctx.attack = originalAttack;
+    expect(counterCalls).toBe(1);
+    expect(counters()).toBe(before + 1);
+  });
+
+  it('does not counter attacks from an off-field Demiurge', () => {
+    const battle = createSimulation({
+      team: [{ characterId: '1415', technique: false }],
+      enemies: [{ enemyId: '1004022', level: 85, growth: 1, hpMult: 100, atkMult: 0.03 }],
+    });
+    const gepard = findUnit(battle, (i) => battle.defs[i].key.startsWith('enemy:1004022:'));
+    const demiurge = findUnit(battle, (i) => battle.defs[i].kit.id === 'cyrene-demiurge');
+    const useSkill = () => battle.defs[gepard].kit.abilities.skill!.use(battle.ctx, gepard, []);
+    useSkill(); useSkill(); useSkill();
+    expect(battle.ctx.summonMemosprite(demiurge)).toBe(true);
+    expect(battle.ctx.isOffField(demiurge)).toBe(true);
+    const before = battle.st.log.filter((entry) => entry.kind === 'hit' && entry.text.includes('霜之惩击')).length;
+    battle.ctx.emit({ type: 'afterHit', source: demiurge, target: gepard, kind: 'skill', damage: 0, crit: false });
+    expect(battle.st.log.filter((entry) => entry.kind === 'hit' && entry.text.includes('霜之惩击')).length).toBe(before);
+  });
+});
+
+describe('native sequenceSkillIds enemies', () => {
+  it('restarts a native sequenceSkillIds enemy at the first sequence entry after a phase change', () => {
+    const battle = createSimulation(configFor('4014034'));
+    const enemy = findUnit(battle, (i) => battle.defs[i].key.startsWith('enemy:4014034:'));
+    const useSkill = () => battle.defs[enemy].kit.abilities.skill!.use(battle.ctx, enemy, []);
+    battle.st.units[enemy].turns = 4; // global turn count that used to pick a different sequence slot
+    battle.st.units[enemy].phase = 1;
+    battle.ctx.emit({ type: 'phaseChange', unit: enemy, phase: 1 });
+    const mark = battle.st.log.length;
+    useSkill();
+    expect(battle.st.log.slice(mark).some((entry) => entry.text.includes('401403404'))).toBe(true);
+    useSkill();
+    expect(battle.st.log.some((entry) => entry.text.includes('长眠者厚土安葬'))).toBe(true);
   });
 });

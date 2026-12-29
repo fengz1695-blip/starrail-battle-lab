@@ -232,8 +232,10 @@ describe('boss behaviour scripts', () => {
     const b = battleWith('2023030');
     const enemy = enemyOf(b, '2023030');
     const bounce = castRecording(b, enemy, 'Skill01');
-    expect(bounce[0].targets).toHaveLength(3);
-    expect(bounce[0].specs.every((spec) => spec.atk === 1 && spec.toughness === 5)).toBe(true);
+    expect(bounce).toHaveLength(3);
+    expect(bounce.flatMap((hit) => hit.targets)).toHaveLength(3);
+    expect(bounce.every((hit) => hit.targets.length === 1)).toBe(true);
+    expect(bounce.every((hit) => hit.specs.every((spec) => spec.atk === 1 && spec.toughness === 5))).toBe(true);
     const hitsBefore = b.st.log.length;
     castRecording(b, enemy, 'Skill04');
     scriptState(b, enemy).charged = 'Skill05';
@@ -314,9 +316,9 @@ describe('boss behaviour scripts', () => {
     const b = battleWith('5023010');
     const enemy = enemyOf(b, '5023010');
     const joke = castRecording(b, enemy, 'Skill02');
-    expect(joke).toHaveLength(1);
-    expect(joke[0].targets).toHaveLength(4);
-    expect(joke[0].specs.every((spec) => spec.atk === 3 && spec.toughness === 5)).toBe(true);
+    expect(joke).toHaveLength(4);
+    expect(joke.every((hit) => hit.targets.length === 1)).toBe(true);
+    expect(joke.every((hit) => hit.specs.every((spec) => spec.atk === 3 && spec.toughness === 5))).toBe(true);
     expect(castRecording(b, enemy, 'Skill03')).toEqual([]);
     expect(scriptState(b, enemy).charged).toBe('Skill04');
     const spiral = castRecording(b, enemy, 'Skill04');
@@ -441,8 +443,9 @@ describe('boss behaviour scripts', () => {
     expect(burns.length).toBe(1); // 咆哮之火 is single-target
     expect(burns[0]?.remaining).toBe(2);
     const rain = castRecording(b, starflame, 'Skill05');
-    expect(rain[0].targets).toHaveLength(5);
-    expect(rain[0].specs.every((spec) => spec.atk === 1 && spec.toughness === 10)).toBe(true);
+    expect(rain).toHaveLength(5);
+    expect(rain.every((hit) => hit.targets.length === 1)).toBe(true);
+    expect(rain.every((hit) => hit.specs.every((spec) => spec.atk === 1 && spec.toughness === 10))).toBe(true);
     // 兴风者: 风化 on Skill01, charge Skill04 → 风落暴矢 4.5× AoE (Toughness 15).
     const c = battleWith('8003050');
     const windmaker = enemyOf(c, '8003050');
@@ -458,8 +461,9 @@ describe('boss behaviour scripts', () => {
     const d = battleWith('8003040');
     const echo = enemyOf(d, '8003040');
     const volley = castRecording(d, echo, 'Skill04');
-    expect(volley[0].targets).toHaveLength(9);
-    expect(volley[0].specs.every((spec) => spec.atk === 2.25 && spec.toughness === 5)).toBe(true);
+    expect(volley).toHaveLength(9);
+    expect(volley.every((hit) => hit.targets.length === 1)).toBe(true);
+    expect(volley.every((hit) => hit.specs.every((spec) => spec.atk === 2.25 && spec.toughness === 5))).toBe(true);
     // 金人司阍: 儆惧 AoE 1.5× with 虚弱; 缚束 5× single with 禁锢.
     const e = battleWith('2013010');
     const goldman = enemyOf(e, '2013010');
@@ -482,8 +486,9 @@ describe('boss behaviour scripts', () => {
     expect(hit[0].specs[0]).toMatchObject({ atk: 4, toughness: 0 });
     const crossbow = battleWith('2022060');
     const bolts = castRecording(crossbow, enemyOf(crossbow, '2022060'), 'Skill01');
-    expect(bolts[0].targets).toHaveLength(6);
-    expect(bolts[0].specs.every((spec) => spec.atk === 1 && spec.toughness === 15)).toBe(true);
+    expect(bolts).toHaveLength(6);
+    expect(bolts.every((hit) => hit.targets.length === 1)).toBe(true);
+    expect(bolts.every((hit) => hit.specs.every((spec) => spec.atk === 1 && spec.toughness === 15))).toBe(true);
     const gunner = battleWith('1002030');
     const shot = castRecording(gunner, enemyOf(gunner, '1002030'), 'Skill01');
     expect(shot[0].specs[0]).toMatchObject({ atk: 1.3, toughness: 10 });
@@ -539,7 +544,7 @@ describe('boss behaviour scripts', () => {
     }
     // A bounce delays per hit: an ally struck twice is pushed back twice.
     const prior = snap();
-    const hits = castRecording(army, foe, 'Skill14')[0].targets;
+    const hits = castRecording(army, foe, 'Skill14').flatMap((record) => record.targets);
     const struck = new Map<number, number>();
     for (const unit of hits) struck.set(unit, (struck.get(unit) ?? 0) + 1);
     for (let ally = 0; ally < 4; ally++) expect(army.st.units[ally].av).toBeCloseTo(prior[ally] + (((struck.get(ally) ?? 0) * 0.1 * army.rules.cycleAv) / army.st.units[ally].spd), 6);
@@ -557,6 +562,49 @@ describe('boss behaviour scripts', () => {
       castRecording(b, king, 'Skill06');
       expect(b.st.punchlines, `${id} Skill06`).toBe(start + 11);
     }
+  });
+
+  it('blast debuffs apply to the main target and every adjacent target hit', () => {
+    const b = battleWith('2023030');
+    const enemy = enemyOf(b, '2023030');
+    // Remove the allies' Effect RES so the 70% WIND_SHEAR roll is deterministic.
+    for (let ally = 0; ally < 4; ally++) b.ctx.apply(ally, { id: 'test:no-res', name: '測試', kind: 'buff', stats: { RES: -10 } }, ally);
+    const wave = castRecording(b, enemy, 'Skill02');
+    const main = wave[0].targets[0];
+    const neighbours = wave[1].targets;
+    expect(neighbours.length).toBeGreaterThanOrEqual(1);
+    for (const target of [main, ...neighbours]) expect(b.ctx.status(target, 'enemy:windshear'), `target ${target}`).toBeDefined();
+  });
+
+  it('weakness break interrupts a scripted charge-up and leaves the rotation after the charge skill', () => {
+    const b = battleWith('5013010');
+    const enemy = enemyOf(b, '5013010');
+    castRecording(b, enemy, 'Skill03');
+    expect(scriptState(b, enemy).charged).toBe('Skill04');
+    expect(b.ctx.status(enemy, 'enemy:script:charge')).toBeDefined();
+    b.ctx.emit({ type: 'break', target: enemy, source: 0, element: 'Wind' });
+    expect(scriptState(b, enemy).charged).toBeUndefined();
+    expect(b.ctx.status(enemy, 'enemy:script:charge')).toBeUndefined();
+    expect(b.st.log.some((entry) => entry.text.includes('打斷'))).toBe(true);
+    expect(b.defs[enemy].kit.decide!(b.ctx, enemy).ability).toBe('s_Skill05');
+  });
+
+  it('onAllyDown is skipped while the reacting enemy is controlled, keeping its action bar intact', () => {
+    const b = createSimulation({ team, enemies: [{ enemyId: '4032030', level: 80, atkMult: 0.02 }, { enemyId: '4032030', level: 80, atkMult: 0.02 }, { enemyId: '501211002', level: 80, atkMult: 0.02 }], scenario: { mode: 'peak' } }, { ...IDLE, seed: 1, maxAv: 400 });
+    const axes = b.defs.map((def, i) => (def.key.startsWith('enemy:4032030:') ? i : -1)).filter((i) => i >= 0);
+    for (const axe of axes) {
+      if (b.defs[axe].enemy) b.defs[axe].enemy!.controlImmune = false;
+      b.ctx.apply(axe, { id: 'test:frozen', name: '凍結', kind: 'control', control: 'frozen', turns: 2 }, 0);
+    }
+    const avBefore = axes.map((axe) => b.st.units[axe].av);
+    b.ctx.emit({ type: 'unitDown', unit: enemyOf(b, '501211002'), source: 0 });
+    for (let i = 0; i < axes.length; i++) {
+      const axe = axes[i]!;
+      expect(scriptState(b, axe).forced).toBeUndefined();
+      expect(b.st.units[axe].extraNext).toBe(false);
+      expect(b.st.units[axe].av).toBeCloseTo(avBefore[i]!, 6);
+    }
+    expect(b.st.log.some((entry) => entry.text.includes('自身無法行動'))).toBe(true);
   });
 
   it('黑潮蚀斧: another enemy falling makes it act at once with 仇心忿火; one reaction per defeat, rotation untouched', () => {

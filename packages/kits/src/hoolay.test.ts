@@ -163,15 +163,20 @@ describe('Hoolay native summon and Moon Rage mechanics', () => {
     // Put Hoolay into Moon Rage with the configured initial Irate stacks.
     for (let n = 0; n < 4; n++) battle.ctx.emit({ type: 'afterAttack', unit: hoolay, kind: 'skill', targets: [ally] });
     expect(battle.ctx.status(hoolay, MOON_RAGE)).toBeDefined();
-    expect(battle.ctx.stacks(hoolay, IRATE)).toBe(5);
+    expect(battle.ctx.stacks(hoolay, IRATE)).toBe(3);
 
     battle.ctx.emit({ type: 'afterAttack', unit: hoolay, kind: 'skill', targets: [ally] });
+    battle.ctx.emit({ type: 'afterAttack', unit: hoolay, kind: 'skill', targets: [ally] });
+    expect(battle.ctx.stacks(hoolay, IRATE)).toBe(7);
+    expect((battle.st.units[hoolay].mods[0] as { forceFinisher?: boolean }).forceFinisher).toBe(false);
     battle.ctx.emit({ type: 'afterAttack', unit: hoolay, kind: 'skill', targets: [ally] });
     expect(battle.ctx.stacks(hoolay, IRATE)).toBe(0);
     expect((battle.st.units[hoolay].mods[0] as { forceFinisher?: boolean }).forceFinisher).toBe(true);
 
     battle.defs[hoolay].kit.abilities.skill!.use(battle.ctx, hoolay, []);
     expect(battle.st.log.some((entry) => entry.text.includes('贪狼逐驰，血色临照'))).toBe(true);
+    // The finisher resets Irate to the raw P02 reset value (4) and its own attack does not add more.
+    expect(battle.ctx.stacks(hoolay, IRATE)).toBe(4);
   });
 
 
@@ -227,20 +232,18 @@ describe('Hoolay native summon and Moon Rage mechanics', () => {
     const hoolay = indexOf(battle, (i) => battle.defs[i].key.startsWith('enemy:2034010:'));
     const ally = 0;
 
-    // Four Hoolay attacks trigger Moon Rage; the triggering attack also adds its two Irate stacks.
+    // Four Hoolay attacks trigger Moon Rage with the initial 3 Irate; the triggering attack adds nothing.
     for (let n = 0; n < 4; n++) battle.ctx.emit({ type: 'afterAttack', unit: hoolay, kind: 'skill', targets: [ally] });
-    expect(battle.ctx.stacks(hoolay, IRATE)).toBe(5);
+    expect(battle.ctx.stacks(hoolay, IRATE)).toBe(3);
 
     battle.ctx.emit({ type: 'afterAttack', unit: ally, kind: 'skill', targets: [hoolay] });
-    expect(battle.ctx.stacks(hoolay, IRATE)).toBe(4);
-    battle.ctx.emit({ type: 'afterAttack', unit: ally, kind: 'ult', targets: [hoolay] });
-    expect(battle.ctx.stacks(hoolay, IRATE)).toBe(3);
-    battle.ctx.emit({ type: 'afterAttack', unit: ally, kind: 'fua', targets: [hoolay] });
     expect(battle.ctx.stacks(hoolay, IRATE)).toBe(2);
-    battle.ctx.emit({ type: 'afterAttack', unit: ally, kind: 'skill', targets: [hoolay] });
-    expect(battle.ctx.stacks(hoolay, IRATE)).toBe(1);
     battle.ctx.emit({ type: 'afterAttack', unit: ally, kind: 'ult', targets: [hoolay] });
+    expect(battle.ctx.stacks(hoolay, IRATE)).toBe(1);
+    battle.ctx.emit({ type: 'afterAttack', unit: ally, kind: 'fua', targets: [hoolay] });
     expect(battle.ctx.stacks(hoolay, IRATE)).toBe(4);
+    battle.ctx.emit({ type: 'afterAttack', unit: ally, kind: 'skill', targets: [hoolay] });
+    expect(battle.ctx.stacks(hoolay, IRATE)).toBe(3);
   });
 
   it('adds one Irate stack for a deployed Hoolay wolf attack, without treating unrelated enemies as pack members', () => {
@@ -258,12 +261,12 @@ describe('Hoolay native summon and Moon Rage mechanics', () => {
 
     battle.defs[queue].kit.abilities.queue!.use(battle.ctx, queue, []);
     for (let n = 0; n < 4; n++) battle.ctx.emit({ type: 'afterAttack', unit: hoolay, kind: 'skill', targets: [0] });
-    expect(battle.ctx.stacks(hoolay, IRATE)).toBe(5);
+    expect(battle.ctx.stacks(hoolay, IRATE)).toBe(3);
 
     battle.ctx.emit({ type: 'afterAttack', unit: wolf, kind: 'skill', targets: [0] });
-    expect(battle.ctx.stacks(hoolay, IRATE)).toBe(6);
+    expect(battle.ctx.stacks(hoolay, IRATE)).toBe(4);
     battle.ctx.emit({ type: 'afterAttack', unit: unrelated, kind: 'skill', targets: [0] });
-    expect(battle.ctx.stacks(hoolay, IRATE)).toBe(6);
+    expect(battle.ctx.stacks(hoolay, IRATE)).toBe(4);
   });
 
   it('allows Effect RES to resist Fear after Fear Lingering expires', () => {
