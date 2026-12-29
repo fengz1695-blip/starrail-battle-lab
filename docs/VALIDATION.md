@@ -1,12 +1,12 @@
 # 驗證報告（Validation）
 
-資料：`docs/data-report.json`（由 `npm run validate:data` 產生）。引擎測試：2026-12-29 本機執行 `npm test` **979 項（93 檔）全部通過**；`npx tsc --noEmit` 與 `npm run build` 通過；`validate:data` 未在本次重跑（缺少完整 `.cache/raw` 與來源 manifest 的重新核對）。
+資料：`docs/data-report.json`（由 `npm run validate:data` 產生）。引擎測試：2026-12-29 本機執行 `npm test` **979 項（93 檔）全部通過**；`npx tsc --noEmit` 與 `npm run build` 通過；`validate:data` 已於 2026-12-29 重跑通過（1,844/1,844 檔雜湊一致，含 Dimbreath 422 檔）。
 
 ## 1. 結論摘要（誠實版）
 
 | 項目                                | 狀態                                                                                  | 證據                                                                                                                                                                                     |
 | --------------------------------- | ----------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 下載檔案完整性                           | ⚠️ 文件數字待重新核對：本報告記載 1,422 / 1,422；README 記載 1,423 / 1,423                                                                  | `validate:data` 重算每個檔的 SHA-256 與來源 manifest 一致；StarRailRes 另驗 git blob SHA                                                                                                             |
+| 下載檔案完整性                           | ✅ 1,844 / 1,844（2026-12-29 `validate:data` 重跑：StarRailRes 48、米遊社 577、Bilibili 684、nanoka 10、hsr-trend 103、Dimbreath 422） | `validate:data` 重算每個檔的 SHA-256 與來源 manifest 一致；StarRailRes 另驗 git blob SHA |
 | 傷害公式（基礎／暴擊／增傷／防禦／抗性／易傷／減傷／未擊破／終傷） | ✅ 與社群已在遊戲對標過的 optimizer 引擎語義一致，並有 9 項乘區測試                                           | fribbels `damageCalculator.ts`；`packages/engine/src/damage.ts`                                                                                                                         |
 | 擊破傷害基礎值                           | ✅ 3767.5533（Lv80）與 `(0.5 + 韌性/120)` 取自 fribbels                                     | `battle.ts breakCurve`                                                                                                                                                                 |
 | Boss 多階段                          | ⚠️ 機制已建模（非逐隻腳本）                                                                     | 每階段血條比例來自設定表 `PhaseList`（166 個模板）；轉階段「清狀態、重置韌性、立即行動」為玩家共識機制（依本輪回饋補上，有測試）；60 個名稱的階段技能組來自 Bilibili Wiki 的「阶段N技能」欄位                                                                       |
@@ -30,6 +30,7 @@
 - 米遊社官方 Wiki：577 / 577（4 個頻道清單 + 573 個條目）
 - Bilibili Wiki：684 / 684（5 個清單 + 679 頁）
 - nanoka 設定表：10 / 10（CDN manifest + 9 個 4.8 資料表；`monster.json` 496,696B、`monstervalue.json` 1,240,087B、`HardLevelGroup.json` 219,226B、`EliteGroup.json` 209,687B 等）
+- Dimbreath/TurnBasedGameData：422 / 422（386 個 ConfigAI 文件、34 個 ExcelOutput 設定表〔敵人／終局＋角色／光錐／遺器〕、CHS／CHT 兩個 TextMap）
 
 所有來源皆可重抓：`npm run crawl:all`（冪等，已存在且 hash 相同的檔會跳過）。授權與排除的來源見 README。
 
@@ -51,6 +52,8 @@
 敵人：
 - 韌性 16 項不一致中，多個 Wiki 頁面標題自帶「（錯誤）」（例：金人司閫、驚夢劇團的十七分熟、搖滾狂徒），另有 `114190` 這種明顯誤填；剩餘為變體（「（完整）」等）。
 - 弱點差異主要來自變體：例「冰鋒」有多個 Id，弱點分別是 火/雷 與 火/量子，用名稱會配錯。
+
+角色技能參數（Dimbreath `AvatarSkillConfig` vs 產生的 `characters.json`）：`characterSkillParams` 5,233 項中 5,225 項一致（99.85%，絕對容差 1e-4；StarRailRes 參數只取 4 位小數，Dimbreath 為完整精度）。8 項不一致全部是秘技（1005／1006／1204／1218／1304／1306／1317／1409）：Dimbreath 的 `ParamList` 是空陣列，產生的資料取自 StarRailRes 的數值。
 
 ## 5. 未對標 / 近似清單（重要）
 

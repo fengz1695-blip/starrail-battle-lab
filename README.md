@@ -27,12 +27,12 @@ npm run dev                 # 啟動 Vite 開發伺服器（預設 http://localh
 npm run build               # 產出 dist/web
 
 # 資料（.cache/raw 已被 .gitignore 忽略；要重建資料庫就重跑爬蟲；需本機有 `git`：StarRailRes、fribbels、Dimbreath 三個來源以 sparse clone 取得）
-npm run crawl:all           # StarRailRes → fribbels → 米遊社官方 Wiki → Bilibili Wiki → nanoka 設定表 → 終局場景（hsr-trend，103 期）→ Dimbreath 敵人技能／AI → Dimbreath 終局玩法設定表（混沌／虛構／末日／異相）
+npm run crawl:all           # StarRailRes → fribbels → 米遊社官方 Wiki → Bilibili Wiki → nanoka 設定表 → 終局場景（hsr-trend，103 期）→ Dimbreath 敵人技能／AI → Dimbreath 終局玩法設定表（混沌／虛構／末日／異相）→ Dimbreath 角色／光錐／遺器設定表（Avatar*／Equipment*／Relic*／StatusConfig）
 npm run build:data          # 合併各來源 → packages/data/src/generated/*.json（含 endgame.json：混沌／虛構／末日／異相設定表）
 npm run validate:data       # 重驗所有下載檔 hash + 交叉校驗 → docs/data-report.json
 ```
 
-爬蟲會把每個下載檔的 URL、SHA-256、git blob SHA 寫進各來源的 `manifest.json`；`validate:data` 逐一重算並比對（目前 1,423/1,423 通過）。
+爬蟲會把每個下載檔的 URL、SHA-256、git blob SHA 寫進各來源的 `manifest.json`；`validate:data` 逐一重算並比對（目前 1,844/1,844 通過）。
 
 ## 功能
 
@@ -71,8 +71,9 @@ docs/              VALIDATION.md、COVERAGE.md、GAPS.md、V*_RELEASE_NOTES.md�
 | wiki.biligame.com/sr（Bilibili Wiki） | 星魂 1–6 與**奇緣星魂**、敵人抗性百分比／韌性／弱點／技能描述 | © Bilibili；社群資料，註明出處使用 |
 | static.nanoka.cc（hsr-trend.cduyzh.top 所用 CDN） | 遊戲設定表：怪物基礎值（HP/ATK/DEF/SPD/韌性/狀態抵抗）、HardLevelGroup 等級成長表、EliteGroup 精英倍率、各終局模式期數 | 站點未聲明授權；為遊戲設定資料，© miHoYo，轉載自 nanoka.cc，僅供個人非商業模擬與研究 |
 | hsr-trend.cduyzh.top（終局觀測站） | 103 期終局場景的逐波陣容（取自每期頁面內嵌的 `prerender-state`：怪物 id／等級／數量／單體 HP／成長倍率／弱點）；及敵人 HP 公式參考（HPBase×HPModifyRatio×HardLevelGroup.HPRatio×EliteGroup.HPRatio×成長倍率，例：狸貓記者 Lv85 ×5＝525,255） | 站點未聲明授權；僅保存擷取後的 state JSON（附 URL 與 SHA-256）供個人非商業模擬，並註明出處 |
+| [Dimbreath/TurnBasedGameData](https://gitlab.com/Dimbreath/turnbasedgamedata)（GitLab，commit `dde48a73`；舊 GitHub `Dimbreath/StarRailData` 已因 DMCA 下架） | 敵人技能／AI（`MonsterConfig`／`MonsterSkillConfig`／`ConfigAI`，`crawl:enemy-skills`）、終局設定表（`MazeBuff`／`Challenge*`，`crawl:endgame`）、角色／光錐／遺器設定表（`AvatarConfig`／`AvatarSkillConfig`／`AvatarSkillTreeConfig`／`AvatarRankConfig`／`AvatarConfigEnhanced`／`Equipment*`／`Relic*`／`StatusConfig`，`crawl:dimbreath-excel`，與私服模擬器讀的是同一份 `ExcelOutput` 資料） | 上游未聲明授權；遊戲設定資料與文字 © miHoYo / HoYoverse；僅供個人非商業模擬與研究並保留出處 |
 
-排除的來源：Prydwen（服務條款明令禁止批量爬取與再散布）、homdgcat.wiki（已停站；其後繼站有 Cloudflare 存取防護，不繞過）、Dimbreath/StarRailData（github 已 404）、Honeyhunterworld（403）。
+排除的來源：Prydwen（服務條款明令禁止批量爬取與再散布）、homdgcat.wiki（已停站；其後繼站有 Cloudflare 存取防護，不繞過）、Dimbreath/StarRailData 的 GitHub 鏡像（已因 DMCA 下架，改由上方 GitLab 儲存庫取得）、Honeyhunterworld（403）。
 
 ## 設計要點
 

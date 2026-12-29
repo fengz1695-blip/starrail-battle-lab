@@ -22,6 +22,7 @@ const manifests: [string, string][] = [
   ['biligame', 'manifest.json'],
   ['nanoka', 'manifest.json'],
   ['hsrtrend', 'hsr-trend-manifest.json'],
+  ['dimbreath', 'manifest.json'],
 ];
 for (const [source, manifestName] of manifests) {
   const manifestPath = rawDir(source, manifestName);
@@ -192,7 +193,45 @@ for (const e of Object.values(enemies) as any[]) {
 }
 report.crossChecks.enemyWeaknesses = { compared: wCompared, matched: wMatched, rate: wCompared ? wMatched / wCompared : 0, mismatches: wMismatch };
 
-// 6. sanity: some known values
+// 6. cross-check: character skill params per level — Dimbreath AvatarSkillConfig vs generated characters
+// Dimbreath carries the full-precision ParamList; StarRailRes rounds to 4 decimals, hence 1e-4 absolute tolerance.
+let dimCompared = 0;
+let dimMatched = 0;
+const dimMismatch: string[] = [];
+const dimManifestFile = rawDir('dimbreath', 'manifest.json');
+const dimRevision = existsSync(dimManifestFile) ? (readJson(dimManifestFile) as { revision?: string }).revision : '';
+const dimSkillFile = dimRevision ? rawDir('dimbreath', dimRevision, 'ExcelOutput', 'AvatarSkillConfig.json') : '';
+if (dimSkillFile && existsSync(dimSkillFile)) {
+  const dimRows = readJson(dimSkillFile) as any[];
+  const dimRowsBySkill = new Map<number, any[]>();
+  for (const row of dimRows) {
+    const list = dimRowsBySkill.get(row.SkillID) ?? [];
+    list.push(row);
+    dimRowsBySkill.set(row.SkillID, list);
+  }
+  for (const [id, character] of Object.entries<any>(characters)) {
+    for (const [kind, skill] of Object.entries<any>(character.skills ?? {})) {
+      const rows = dimRowsBySkill.get(Number(skill.id));
+      if (!rows?.length || !Array.isArray(skill.params)) continue;
+      const dimLevels = [...rows].sort((a, b) => a.Level - b.Level).map((row) => (row.ParamList ?? []).map((param: any) => param?.Value));
+      const levels = Math.min(dimLevels.length, skill.params.length);
+      for (let i = 0; i < levels; i++) {
+        dimCompared++;
+        const a: number[] = dimLevels[i];
+        const b: number[] = skill.params[i];
+        if (a.length === b.length && a.every((value, index) => Math.abs(value - b[index]) <= 1e-4)) dimMatched++;
+        else if (dimMismatch.length < 15) dimMismatch.push(`${id} ${kind} ${skill.id} Lv${i + 1}: Dimbreath ${JSON.stringify(a)} vs generated ${JSON.stringify(b)}`);
+      }
+    }
+  }
+} else if (!dimRevision) {
+  report.gaps.push('Dimbreath manifest missing: run npm run crawl:enemy-skills (or crawl:dimbreath-excel)');
+} else {
+  report.gaps.push('Dimbreath character skill table missing: run npm run crawl:dimbreath-excel');
+}
+report.crossChecks.characterSkillParams = { compared: dimCompared, matched: dimMatched, rate: dimCompared ? dimMatched / dimCompared : 0, mismatches: dimMismatch };
+
+// 7. sanity: some known values
 report.knownValues = {
   'Seele Lv80 base ATK (fribbels)': characters['1102']?.stats.ATK,
   'Seele skill Lv10 multiplier (StarRailRes)': characters['1102']?.skills.skill?.params?.[9]?.[0],

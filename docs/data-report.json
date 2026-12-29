@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-27T07:10:50.456Z",
+  "generatedAt": "2026-12-29T06:34:50.949Z",
   "integrity": {
     "mar7th": {
       "ok": 48,
@@ -8,10 +8,10 @@
       "files": 48
     },
     "miyoushe": {
-      "ok": 578,
+      "ok": 577,
       "bad": 0,
       "missing": 0,
-      "files": 578
+      "files": 577
     },
     "biligame": {
       "ok": 684,
@@ -30,6 +30,12 @@
       "bad": 0,
       "missing": 0,
       "files": 103
+    },
+    "dimbreath": {
+      "ok": 422,
+      "bad": 0,
+      "missing": 0,
+      "files": 422
     }
   },
   "coverage": {
@@ -42,7 +48,7 @@
       "黃泉(1308)：奇緣星魂「虚隙一顾…枯骨眠霜」"
     ],
     "lightCones": 174,
-    "lightConesWithPassive": 172,
+    "lightConesWithPassive": 174,
     "relicSets": 64,
     "enemies": 2791,
     "enemyWikiTitles": 245,
@@ -113,6 +119,21 @@
         "蚀月狼卒(2032022): config=Imaginary,Physical,Quantum,Wind wiki=Physical,Wind",
         "喰云之首(2032042): config=Fire,Physical,Quantum,Wind wiki=Fire,Quantum,Wind",
         "裂维之爪(2032052): config=Fire,Lightning,Physical,Wind wiki=Fire,Wind"
+      ]
+    },
+    "characterSkillParams": {
+      "compared": 5233,
+      "matched": 5225,
+      "rate": 0.9984712402063826,
+      "mismatches": [
+        "1005 technique 100506 Lv1: Dimbreath [] vs generated [0.5,1]",
+        "1006 technique 100606 Lv1: Dimbreath [] vs generated [0,0]",
+        "1204 technique 120406 Lv1: Dimbreath [] vs generated [0,0]",
+        "1218 technique 121806 Lv1: Dimbreath [] vs generated [0,0]",
+        "1304 technique 130406 Lv1: Dimbreath [] vs generated [0,0]",
+        "1306 technique 130606 Lv1: Dimbreath [] vs generated [0,0]",
+        "1317 technique 131706 Lv1: Dimbreath [] vs generated [0,0]",
+        "1409 technique 140906 Lv1: Dimbreath [] vs generated [0,0]"
       ]
     }
   },
