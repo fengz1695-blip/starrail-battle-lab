@@ -22,6 +22,8 @@ describe('Archer (1015)', () => {
     for (let i = 1; i < b.defs.length; i++) b.st.units[i].av = 50;
     const st = b.st.units[0].mods[0] as { active: boolean; stacks: number; count: number; justExited: boolean };
     for (let n = 0; n < 5; n++) {
+      // 偽•螺旋劍 costs 2 SP per cast; keep enough SP available for the 5-cast cap check.
+      b.st.sp = 6;
       advance(b, { ults: () => [], action: () => ({ ability: 'skill', targets: [e] }) });
     }
     expect(st.count).toBe(0);

@@ -208,7 +208,7 @@ interface MiyoEnhancedSkill {
 interface MiyoParse {
   roleId: string | null;
   title: string;
-  points: { name: string; kind: string; tag: string; subTags: string[]; desc: string }[];
+  points: { name: string; kind: string; tag: string; subTags: string[]; desc: string; tableData?: { headers?: unknown[]; rows?: unknown[][] } }[];
   rich: string;
   /** 角色加強 (enhanced) data from the official wiki's 加強後 section, when present. */
   enhanced: {
@@ -232,17 +232,23 @@ function htmlToPlain(html: string): string {
 function parseMiyoTable(tableData: { headers?: unknown[]; rows?: unknown[][] } | undefined): number[][] {
   const cols = Math.max(0, (tableData?.headers?.length ?? 1) - 1);
   const rows = tableData?.rows ?? [];
+  if (cols <= 0) return [];
+  // Some rows omit the unit on repeated values (e.g. basic ATK 50 / 60 / 70 / 80 then 90%): a column that
+  // ever carries "%" is a percentage column, so its unit-less cells are divided by 100 as well.
+  const pctCol: boolean[] = [];
+  for (const row of rows) {
+    for (let c = 1; c <= cols; c++) if (String(row?.[c] ?? '').includes('%')) pctCol[c] = true;
+  }
   return rows.map((row) => {
     const out: number[] = [];
     for (let c = 1; c <= cols; c++) {
-      const raw = row[c];
+      const raw = row?.[c];
       if (raw == null) {
         out.push(0);
         continue;
       }
-      const text = String(raw).trim();
-      const n = parseFloat(text);
-      out.push(Number.isNaN(n) ? 0 : text.includes('%') ? n / 100 : n);
+      const n = parseFloat(String(raw).trim());
+      out.push(Number.isNaN(n) ? 0 : pctCol[c] ? n / 100 : n);
     }
     return out;
   });
@@ -293,6 +299,7 @@ function parseMiyoChar(entry: JsonObj): MiyoParse {
               tag: p.tag ?? '',
               subTags: sub?.subTag ?? [],
               desc: String(sub?.subDesc ?? '').replace(/<[^>]+>/g, '').trim(),
+              tableData: p.tableData as { headers?: unknown[]; rows?: unknown[][] } | undefined,
             });
           }
           out.enhanced = parseMiyoEnhanced(data);
@@ -317,11 +324,11 @@ function parseSkillTags(tags: string[]): { energy?: number; sp?: number; toughne
   for (const tag of tags) {
     let m = tag.match(/^回能\s*(-?\d+)/);
     if (m) out.energy = Number(m[1]);
-    m = tag.match(/^战技点\s*([+-]?\d+)/);
+    m = tag.match(/^(?:战技点|技能点)\s*([+-]?\d+)/);
     if (m) out.sp = Number(m[1]);
-    m = tag.match(/^削韧\s*(\d+)/);
+    m = tag.match(/^削韧值?\s*(\d+)/);
     if (m) out.toughness = Number(m[1]);
-    m = tag.match(/^能量\s*(\d+)/);
+    m = tag.match(/^(?:消耗)?能量\s*(\d+)/);
     if (m) out.maxEnergy = Number(m[1]);
   }
   return out;
@@ -402,6 +409,7 @@ for (const [id, c] of Object.entries<any>(fb.characters)) {
     const srSkill = srByKind.get(kind);
     const tagInfo = parseSkillTags(point?.subTags ?? []);
     if (!point && !srSkill) continue;
+    const miyoParams = parseMiyoTable(point?.tableData);
     skills[kind] = {
       id: srSkill?.sid ?? null,
       name: srSkill?.name ?? point?.name ?? kind,
@@ -409,8 +417,8 @@ for (const [id, c] of Object.entries<any>(fb.characters)) {
       desc: point?.desc || srSkill?.desc || '',
       descZhTw: srSkill?.desc ?? '',
       ...tagInfo,
-      params: srSkill?.params ?? [],
-      maxLevel: srSkill?.max_level ?? (kind === 'basic' ? 10 : kind === 'talent' ? 15 : 15),
+      params: srSkill?.params?.length ? srSkill.params : miyoParams,
+      maxLevel: srSkill?.max_level ?? (kind === 'basic' ? 10 : 15),
     };
   }
   const bonusAbilities = miyoPoints.filter((p) => p.tag === '额外能力').map((p) => ({ name: p.name, desc: p.desc, req: p.subTags[0] ?? '' }));
@@ -456,7 +464,7 @@ for (const [id, c] of Object.entries<any>(fb.characters)) {
   characters[id] = {
     id,
     techniqueType,
-    name: srChar?.name ?? c.name,
+    name: srChar?.name ?? miyo?.title ?? c.name,
     nameEn: c.name,
     rarity: c.rarity,
     path: c.path,
@@ -477,18 +485,51 @@ measures.checks.push({ check: 'characters: biligame page matched by name', value
 // ---------------------------------------------------------------------------------------------
 // 2. light cones
 // ---------------------------------------------------------------------------------------------
+// 4.8 collab cones 23066 / 23067 are not in mar7th's index_min yet; their passive text and S1–S5
+// parameters are transcribed from the cached Bilibili wiki pages (44166 / 44167.json).
+const MANUAL_LIGHT_CONES: Record<string, { name: string; skill: { name: string; desc: string; params: number[][] } }> = {
+  '23066': {
+    name: '雨天請勿排班',
+    skill: {
+      name: '摸魚',
+      desc: '使裝備者的暴擊傷害提高#1[i]%，能量恢復效率提高#2[i]%。裝備者施放普攻時，獲得【零食】，持續2回合。持有【零食】時，裝備者的攻擊力提高#3[i]%。裝備者戰鬥開始時或施放終結技時，獲得【冰飲】，持續3回合。持有【冰飲】時，裝備者造成的普攻和終結技傷害無視目標#4[i]%的防禦力。同時持有【零食】和【冰飲】時，額外獲得【好心情】，造成的普攻和終結技傷害額外無視目標#5[i]%的防禦力。',
+      params: [
+        [0.24, 0.12, 0.2, 0.12, 0.12],
+        [0.28, 0.14, 0.23, 0.14, 0.14],
+        [0.32, 0.16, 0.26, 0.16, 0.16],
+        [0.36, 0.18, 0.28, 0.18, 0.18],
+        [0.4, 0.2, 0.32, 0.2, 0.2],
+      ],
+    },
+  },
+  '23067': {
+    name: '閃亮如她',
+    skill: {
+      name: '詠唱',
+      desc: '使裝備者的攻擊力提高#1[i]%，裝備者施放終結技後，使我方全體行動提前#2[i]%，同時裝備者獲得【你我的旋律】，使我方全體的暴擊傷害提高#3[i]%，持續#4[i]回合。',
+      params: [
+        [0.36, 0.24, 0.4, 4],
+        [0.45, 0.24, 0.5, 4],
+        [0.54, 0.24, 0.6, 4],
+        [0.63, 0.24, 0.7, 4],
+        [0.72, 0.24, 0.8, 4],
+      ],
+    },
+  },
+};
 const lightCones: JsonObj = {};
 for (const [id, lc] of Object.entries<any>(fb.lightCones)) {
   const sr = srLc[id];
   const rank = srLcRanks[id];
+  const manual = MANUAL_LIGHT_CONES[id];
   lightCones[id] = {
     id,
-    name: sr?.name ?? lc.name,
+    name: sr?.name ?? manual?.name ?? lc.name,
     nameEn: lc.name,
     rarity: lc.rarity,
     path: lc.path,
     stats: { ...lc.stats },
-    skill: rank ? { name: rank.skill, desc: rank.desc, params: rank.params ?? [] } : undefined,
+    skill: rank ? { name: rank.skill, desc: rank.desc, params: rank.params ?? [] } : manual ? { ...manual.skill } : undefined,
   };
 }
 let lcMissingSkill = 0;

@@ -214,7 +214,7 @@ describe('Rin Tohsaka (1508)', () => {
     const b = make([rin(), archer()], [enemy()], { startSp: 4 });
     const e = enemyIdx(b);
     const archerIdx = 1;
-    // Archer's Skill costs 1 SP: 4 → 3 (≤ 3) → the joint follow-up triggers.
+    // Archer's Skill costs 2 SP: 4 → 2 (≤ 3) → the joint follow-up triggers.
     focus(b, archerIdx);
     advance(b, { ults: () => [], action: () => ({ ability: 'skill', targets: [e] }) });
     expect(rinState(b).jointUsed).toBe(true);
@@ -224,9 +224,9 @@ describe('Rin Tohsaka (1508)', () => {
     const rinHit = jointHits.find((l) => !l.text.includes('·Archer'))!;
     expect(num(archerHit, 'base')).toBeCloseTo(3 * b.ctx.stats(archerIdx).ATK!, 4); // 300% at Talent Lv10
     expect(num(rinHit, 'base')).toBeCloseTo(3 * b.ctx.stats(0).ATK!, 4);
-    // 3 + 4 = 7 SP; Talent: Archer's Skill spend +1 Gem Energy, the restore +4 → 20 + 5 = 25.
-    expect(b.st.sp).toBe(7);
-    expect(rinState(b).gemEnergy).toBe(25);
+    // 2 + 4 = 6 SP; Talent: Archer's Skill spend +2 Gem Energy, the restore +4 → 20 + 6 = 26.
+    expect(b.st.sp).toBe(6);
+    expect(rinState(b).gemEnergy).toBe(26);
     // Sourced from Archer, so Archer's 心眼（真） does not chain off the joint attack.
     expect(hits(b, '心眼（真）')).toHaveLength(0);
 
@@ -244,16 +244,20 @@ describe('Rin Tohsaka (1508)', () => {
     advance(b, { ults: () => [], action: () => ({ ability: 'skill', targets: [e] }) });
     expect(rinState(b).jointUsed).toBe(true);
     expect(hits(b, '自在遠坂流')).toHaveLength(4);
-    expect(b.st.sp).toBe(5); // 2 − 1 + 4
+    expect(b.st.sp).toBe(4); // 2 − 2 + 4
 
     // The other trigger: the 5th Skill cast in the current 迴路連接, even with SP > 3.
     const c = make([rin(), archer()], [enemy()], { startSp: 9 });
     const ce = enemyIdx(c);
     focus(c, 1);
-    for (let k = 0; k < 5; k++) advance(c, { ults: () => [], action: () => ({ ability: 'skill', targets: [ce] }) });
+    for (let k = 0; k < 5; k++) {
+      // Keep SP above 3 after the 2-SP cost so only the 5th-cast clause triggers 自在遠坂流.
+      c.st.sp = 6;
+      advance(c, { ults: () => [], action: () => ({ ability: 'skill', targets: [ce] }) });
+    }
     expect(rinState(c).jointUsed).toBe(true);
     expect(hits(c, '自在遠坂流')).toHaveLength(2);
-    expect(c.st.sp).toBe(8); // 9 − 5 + 4
-    expect(rinState(c).gemEnergy).toBe(20 + 5 + 4);
+    expect(c.st.sp).toBe(8); // 6 − 2 + 4
+    expect(rinState(c).gemEnergy).toBe(20 + 5 * 2 + 4);
   });
 });

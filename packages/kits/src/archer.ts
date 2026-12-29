@@ -29,6 +29,8 @@ export function archerKit(char: CharacterData): Kit {
     return Math.min(15, base + (e >= 5 ? 2 : 0));
   };
   const stateOf = (ctx: Ctx, self: number): ArcherState => modState<ArcherState>(ctx, self, id);
+  // The game data lists 技能點 -2 for 偽•螺旋劍/結束 (2 SP per cast).
+  const skillCost = Math.max(1, -(char.skills.skill?.sp ?? -1));
   const maxStacks = (ctx: Ctx, self: number): number => (eid(ctx, self) >= 6 ? 3 : 2);
   const exitState = (ctx: Ctx, self: number): void => {
     const st = stateOf(ctx, self);
@@ -82,7 +84,8 @@ export function archerKit(char: CharacterData): Kit {
       }
       if (eid(ctx, self) >= 1 && st.count === 3) ctx.changeSp(2, self);
       // Exit after 5 Skills, or when there are not enough Skill Points for another one.
-      if (st.count >= 5 || ctx.st.sp - 1 < 1) exitState(ctx, self);
+      const spAfter = ctx.st.sp + (char.skills.skill?.sp ?? -1);
+      if (st.count >= 5 || spAfter < skillCost) exitState(ctx, self);
       else ctx.touch(self);
     },
   };
@@ -146,12 +149,12 @@ export function archerKit(char: CharacterData): Kit {
       const st = stateOf(ctx, self);
       if (st.justExited) return enemies.map((t) => ({ ability: 'basic', targets: [t] }));
       if (st.active) {
-        const out = ctx.st.sp >= 1 && st.count < 5 ? enemies.map((t) => ({ ability: 'skill', targets: [t] })) : [];
+        const out = ctx.st.sp >= skillCost && st.count < 5 ? enemies.map((t) => ({ ability: 'skill', targets: [t] })) : [];
         out.push({ ability: 'endCircuit', targets: [] });
         return out;
       }
       const out = enemies.map((t) => ({ ability: 'basic', targets: [t] }));
-      if (ctx.st.sp >= 1) out.push(...enemies.map((t) => ({ ability: 'skill', targets: [t] })));
+      if (ctx.st.sp >= skillCost) out.push(...enemies.map((t) => ({ ability: 'skill', targets: [t] })));
       return out;
     },
     ultOptions: (ctx, self) => ctx.enemiesOf(self).map((t) => ({ ability: 'ult', targets: [t] })),
@@ -160,10 +163,10 @@ export function archerKit(char: CharacterData): Kit {
       if (!enemies.length) return { ability: 'basic', targets: [] };
       const st = stateOf(ctx, self);
       if (st.active) {
-        if (ctx.st.sp >= 1 && st.count < 5) return { ability: 'skill', targets: [enemies[0]] };
+        if (ctx.st.sp >= skillCost && st.count < 5) return { ability: 'skill', targets: [enemies[0]] };
         return { ability: 'endCircuit', targets: [] };
       }
-      if (!st.justExited && ctx.st.sp >= 1) return { ability: 'skill', targets: [enemies[0]] };
+      if (!st.justExited && ctx.st.sp >= skillCost) return { ability: 'skill', targets: [enemies[0]] };
       return { ability: 'basic', targets: [enemies[0]] };
     },
     maxSp: () => 2,
@@ -173,7 +176,7 @@ export function archerKit(char: CharacterData): Kit {
       if (event.type === 'turnStart' && event.unit === self) {
         st.justExited = false;
         if (eid(ctx, self) >= 6) ctx.changeSp(1, self);
-        if (st.active && ctx.st.sp < 1) exitState(ctx, self);
+        if (st.active && ctx.st.sp < skillCost) exitState(ctx, self);
         if (st.e2Target >= 0) {
           const t = st.e2Target;
           if (!ctx.alive(t) || !ctx.status(t, 'archer:e2')) {
