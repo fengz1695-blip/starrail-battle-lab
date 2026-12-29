@@ -1,6 +1,6 @@
 import type { Ability, Ctx, Kit } from '../../engine/src/index.ts';
 import type { CharacterData } from '../../data/src/index.ts';
-import { cleanseOne, eid, modState, randomFoe, skLevel, sv, type SkillKind } from './helpers.ts';
+import { eid, modState, randomFoe, skLevel, sv, type SkillKind } from './helpers.ts';
 import { addCertifiedBanger, certifiedBangerOf, getAhaAscension, invokeElationSkill, maxTeamCertifiedBanger } from './elation.ts';
 
 /** Raw Bilibili Wiki Elation Skill tables for Trailblazer (8009/8010), levels 1–15. */
@@ -45,6 +45,12 @@ export function trailblazerElationKit(char: CharacterData): Kit {
   };
   const stateOf = (ctx: Ctx, self: number): TrailblazerElationState => modState<TrailblazerElationState>(ctx, self, id);
   const hasBanger = (ctx: Ctx, self: number): boolean => certifiedBangerOf(ctx, self) > 0;
+  /** Ultimate: dispels every control debuff on the target (not one arbitrary debuff). */
+  const cleanseControls = (ctx: Ctx, target: number): void => {
+    const control = ctx.unit(target).statuses.filter((s) => s.kind === 'control' || s.control !== undefined);
+    for (const s of control) ctx.removeStatus(target, s.id);
+    if (control.length) ctx.note(`解除 ${ctx.def(target).name} 的控制類負面效果 ×${control.length}`);
+  };
 
   const syncA2 = (ctx: Ctx, self: number): void => {
     const atk = ctx.stats(self).ATK ?? 0;
@@ -119,7 +125,7 @@ export function trailblazerElationKit(char: CharacterData): Kit {
       ctx.addPunchlines(sv(char, 'ult', l, 5), self);
       const target = targets[0] ?? self;
       if (!ctx.alive(target)) return;
-      cleanseOne(ctx, target);
+      cleanseControls(ctx, target);
       const ascTier = getAhaAscension(ctx);
       const ascRow = ascTier > 0 ? TB_ASCENSION_800929[ascTier - 1] : undefined;
       const cdVal = sv(char, 'ult', l, 0) + (ascRow ? ascRow[0] : 0);

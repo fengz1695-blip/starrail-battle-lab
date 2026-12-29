@@ -175,6 +175,12 @@ export function seeleKit(char: CharacterData): Kit {
         }
       }
     },
+    stats: (ctx, self) => {
+      // 行跡·夜行 (base): at ≤50% HP, the chance of being targeted by enemies is lowered.
+      if (isEnh(ctx, self)) return {};
+      const u = ctx.unit(self);
+      return u.maxHp > 0 && u.hp / u.maxHp <= 0.5 ? { AGGRO: -(ctx.def(self).trace?.AGGRO ?? 0.75) * 0.5 } : {};
+    },
     on: (event, ctx, self) => {
       const state = modState<State>(ctx, self, id);
       const enh = isEnh(ctx, self);
@@ -2246,7 +2252,7 @@ export function sparkleKit(char: CharacterData): Kit {
       }
       if (enh && event.type === 'turnEnd') {
         // Overflow Skill Points are refilled at the end of each ally's turn, up to the cap.
-        if (state.overflow > 0 && ctx.alive(self)) {
+        if (ctx.def(event.unit).side === 'ally' && state.overflow > 0 && ctx.alive(self)) {
           const cap = ctx.rules.maxSp + 2 + (eid(ctx, self) >= 4 ? 1 : 0);
           const need = Math.max(0, cap - ctx.st.sp);
           const use = Math.min(state.overflow, need);

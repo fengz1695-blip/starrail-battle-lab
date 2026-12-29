@@ -154,6 +154,13 @@ describe('Cyrene (1415) and the memosprite 德謬歌', () => {
     expect(e.st.units[0].energy).toBeCloseTo(6, 6); // E1's +6 追憶 (after the 12-cost ult → 0 + 6)
     // E6: first 真我之詩 trigger → enemies lose 20% DEF while 德謬歌 is on the field; second → allies advance 24%.
     expect(e.ctx.status(foe(e), 'cyrene:seal')?.stats?.DEF_P).toBeCloseTo(-0.2, 9);
+    // E4 is additive: at 24 stacks the bounce multiplier is 66% + 6% × 24 = 210%, not 66% × (1 + 1.44).
+    st(e).e4Stacks = 24;
+    const mark2 = e.st.log.length;
+    e.defs[dm].kit.abilities.dance.use(e.ctx, dm, []);
+    const bounces2 = hitsSince(e, mark2, '獻予「真我」之詩');
+    expect(bounces2.length).toBeGreaterThan(0);
+    expect(bounces2[0].data.base).toBeCloseTo(e.st.units[dm].maxHp * (0.66 + 0.06 * 24), 3);
     // E2: +12 追憶 at battle start and the field ratio grows with each distinct ally buffed by 此詩.
     const e2 = make([cyrene({ eidolon: 2 }), xueyi]);
     expect(e2.st.units[0].energy).toBe(12); // A2 0 (1102 is not 黃金裔) + E2 12
@@ -168,6 +175,18 @@ describe('Cyrene (1415) and the memosprite 德謬歌', () => {
     // 憶靈技 Lv6: 老主顧 DEF −20%, 賽飛兒 DMG +36%.
     expect(cf.ctx.status(foe(cf), 'cyrene:patronShare')?.stats?.DEF_P).toBeCloseTo(-0.2, 9);
     expect(cf.ctx.status(1, 'cyrene:poem')?.stats?.DMG_P).toBeCloseTo(0.36, 9);
+  });
+
+  it('風堇 gains 2 stacks of 獻予「天空」之詩 whenever 德謬歌 casts either memosprite skill (dance and poem)', () => {
+    const b = make([cyrene(), { characterId: '1409', technique: false }]);
+    const dm = demiurge(b);
+    expect(b.ctx.summonMemosprite(dm)).toBe(true);
+    // 花與箭的舞曲 (憶靈技) grants 2 stacks.
+    b.defs[dm].kit.abilities.dance.use(b.ctx, dm, []);
+    expect(b.ctx.status(1, 'cyrene:skyPoem')?.stacks).toBe(2);
+    // 此詩，獻予一切生命 also grants 2 stacks (4 total).
+    b.defs[dm].kit.abilities.poem.use(b.ctx, dm, [1]);
+    expect(b.ctx.status(1, 'cyrene:skyPoem')?.stacks).toBe(4);
   });
 
   it('talent DMG aura defaults to skill level 10 (20%); E6 advances and 德謬歌 cleanses allied memosprites; auto 此詩 picks the highest-ATK 黃金裔 too', () => {

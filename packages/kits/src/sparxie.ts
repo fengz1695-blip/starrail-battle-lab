@@ -398,7 +398,7 @@ export function sparxieKit(char: CharacterData): Kit {
     if (!ctx.alive(self)) return;
     const punchlines = Math.max(0, Math.floor(ctx.st.punchlines));
     const resPen = eid(ctx, self) >= 1 ? Math.min(E1_RES_PEN_CAP, E1_RES_PEN_PER_PUNCHLINE * punchlines) : 0;
-    for (const a of ctx.alliesOf(self)) {
+    for (const a of ctx.teamTargetsOf(self)) {
       setTeamBuff(ctx, self, a, A6_STATUS, '沸騰！真偽調色盤', 'CD', Math.min(A6_CAP, A6_PER_PUNCHLINE * punchlines));
       setTeamBuff(ctx, self, a, E1_STATUS, '#全網熱搜：她是誰？', 'RES_PEN', resPen);
     }

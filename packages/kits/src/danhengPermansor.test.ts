@@ -62,6 +62,8 @@ describe('Dan Heng · Permansor Terrae (1414)', () => {
     const hits = b.st.log.slice(mark).filter((l) => l.kind === 'hit');
     expect(hits.some((l) => (l.data as { name?: string }).name === '龍靈·強化擺尾')).toBe(true);
     expect(hits.some((l) => (l.data as { name?: string }).name === '龍靈·同袍屬性附加')).toBe(true);
+    // A6 崢嶸: even an enhanced 龍靈 action still shields the ally with the lowest shield.
+    expect([0, 1].some((i) => b.ctx.unit(i).statuses.some((st) => st.name === '崢嶸'))).toBe(true);
   });
 
   it('Ultimate hits all enemies, shields the team, grants SP (E1) and advances the spirit by 100% (E2)', () => {

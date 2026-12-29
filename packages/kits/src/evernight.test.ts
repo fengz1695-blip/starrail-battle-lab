@@ -113,6 +113,14 @@ describe('Evernight (1413) and the memosprite 「長夜」', () => {
     b.st.sp = 3;
     act(b, 0, { ability: 'skill', targets: [] });
     expect(st(b).motes).toBe(m0 + 1 + 2 + 2 + 12);
+    // New waves / enemies entering during 【至暗之謎】 also get the vulnerability.
+    const f = foes(b)[0];
+    b.ctx.removeStatus(f, 'evernight:mysteryVuln');
+    b.ctx.emit({ type: 'waveStart', wave: 1 });
+    expect(b.ctx.status(f, 'evernight:mysteryVuln')?.stats?.VULN).toBeCloseTo(0.3, 9);
+    b.ctx.removeStatus(f, 'evernight:mysteryVuln');
+    b.ctx.emit({ type: 'enemyEnter', unit: f });
+    expect(b.ctx.status(f, 'evernight:mysteryVuln')?.stats?.VULN).toBeCloseTo(0.3, 9);
     // With no charges left the state ends at her next turn start.
     st(b).charges = 0;
     autoTurn(b, 0);

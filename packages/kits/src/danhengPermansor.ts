@@ -360,6 +360,26 @@ export function danhengPermansorSpiritDef(masterIndex: number, level: number, ch
           const e2 = eid(ctx, master) >= 2;
           const shieldMul = (enhanced && e2 ? 2 : 1) * (poemEnh ? DH_POEM_ENH_SHIELD : 1);
           grantTeamShield(ctx, master, char, (atk * sv(char, 'talent', tl, 0) + sv(char, 'talent', tl, 1)) * shieldMul);
+          // A6 崢嶸: every 龍靈 action (enhanced or not) additionally shields the ally with the lowest shield by 5% ATK + 100.
+          let low = -1;
+          let lowShield = Infinity;
+          for (const a of ctx.alliesOf(master)) {
+            const s = ctx.unit(a).statuses.reduce((sum, x) => sum + (x.shield ?? 0), 0);
+            if (s < lowShield) {
+              lowShield = s;
+              low = a;
+            }
+          }
+          if (low >= 0 && ctx.alive(low)) {
+            const boost = 1 + (ctx.stats(master).SHIELD_BOOST ?? 0);
+            const effCap = 3 * skillShieldAmount(ctx, master, char) * boost;
+            const have = dhpShieldTotal(ctx, low);
+            const effAdd = Math.min((atk * 0.05 + 100) * boost, effCap - have);
+            if (effAdd > 1e-9) {
+              st.shieldSeq += 1;
+              ctx.addShield(low, { id: `dhp:shield:${st.shieldSeq}`, name: '崢嶸', amount: effAdd / boost, turns: Math.round(sv(char, 'talent', tl, 2)), source: master });
+            }
+          }
           if (enhanced) {
             if (poemEnh) st.poemNextEnh = false;
             else st.spiritEnh -= 1;
@@ -392,27 +412,6 @@ export function danhengPermansorSpiritDef(masterIndex: number, level: number, ch
                 for (const foe of enemies) {
                   if (ctx.alive(foe)) ctx.hit(c, foe, { element: compEl, kind: 'additional', baseOverride: compShield * ratio, name: '獻予「大地」之詩' });
                 }
-              }
-            }
-          } else {
-            // A6 崢嶸: the unenhanced action shields the ally with the lowest shield by 5% ATK + 100.
-            let low = -1;
-            let lowShield = Infinity;
-            for (const a of ctx.alliesOf(master)) {
-              const s = ctx.unit(a).statuses.reduce((sum, x) => sum + (x.shield ?? 0), 0);
-              if (s < lowShield) {
-                lowShield = s;
-                low = a;
-              }
-            }
-            if (low >= 0 && ctx.alive(low)) {
-              const boost = 1 + (ctx.stats(master).SHIELD_BOOST ?? 0);
-              const effCap = 3 * skillShieldAmount(ctx, master, char) * boost;
-              const have = dhpShieldTotal(ctx, low);
-              const effAdd = Math.min((atk * 0.05 + 100) * boost, effCap - have);
-              if (effAdd > 1e-9) {
-                st.shieldSeq += 1;
-                ctx.addShield(low, { id: `dhp:shield:${st.shieldSeq}`, name: '崢嶸', amount: effAdd / boost, turns: Math.round(sv(char, 'talent', tl, 2)), source: master });
               }
             }
           }

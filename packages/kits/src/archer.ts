@@ -132,10 +132,10 @@ export function archerKit(char: CharacterData): Kit {
     kind: 'technique',
     name: '千里眼',
     use: (ctx, self) => {
-      // 101507 千里眼 (params [2, 1]): 100% ATK Quantum to all enemies on entering battle, and gain 2 charge.
+      // 101507 千里眼 (params [2, 1]): 200% ATK Quantum to all enemies on entering battle, and gain 1 charge.
       const enemies = ctx.enemiesOf(self);
-      if (enemies.length) ctx.attack(self, enemies, { element: el, kind: 'technique', scaling: { ATK: 1 }, name: '千里眼' }, 'technique', '千里眼');
-      addCharge(ctx, self, 2);
+      if (enemies.length) ctx.attack(self, enemies, { element: el, kind: 'technique', scaling: { ATK: 2 }, name: '千里眼' }, 'technique', '千里眼');
+      addCharge(ctx, self, 1);
     },
   };
 

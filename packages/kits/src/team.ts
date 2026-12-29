@@ -743,7 +743,7 @@ function teamAuraModules(team: AllyBuildConfig[]): Module[] {
       id: 'aura:1504a6',
       name: '不死途·頭狼',
       stats: (ctx, self) => {
-        if (ctx.def(self).kit.id === 'char:1504' || ctx.def(self).summon || !ctx.alive(self)) return undefined;
+        if (ctx.def(self).kit.id === 'char:1504' || (ctx.def(self).summon && !ctx.def(self).memosprite) || !ctx.alive(self)) return undefined;
         for (let i = 0; i < ctx.count(); i++) {
           const d = ctx.def(i);
           if (d.kit.id === 'char:1504' && ctx.alive(i)) return { CD: 0.4 };

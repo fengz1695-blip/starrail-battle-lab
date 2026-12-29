@@ -75,11 +75,11 @@ describe('Archer (1015)', () => {
     expect(b.ctx.status(0, 'archer:a6')).toBeUndefined();
   });
 
-  it('technique 千里眼: 100% ATK Quantum to all enemies and +2 charge (A4 adds the third)', () => {
+  it('technique 千里眼: 200% ATK Quantum to all enemies and +1 charge (A4 adds the second)', () => {
     const b = make([{ characterId: '1015', technique: true }], { techniques: true });
-    expect((b.st.units[0].mods[0] as { charge: number }).charge).toBe(3);
+    expect((b.st.units[0].mods[0] as { charge: number }).charge).toBe(2);
     const hit = b.st.log.find((l) => l.kind === 'hit' && (l.data as { name?: string }).name === '千里眼');
     expect(hit).toBeDefined();
-    expect((hit!.data as { base: number }).base).toBeCloseTo(b.ctx.stats(0).ATK ?? 0, 6);
+    expect((hit!.data as { base: number }).base).toBeCloseTo((b.ctx.stats(0).ATK ?? 0) * 2, 6);
   });
 });

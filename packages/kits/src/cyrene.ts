@@ -519,6 +519,21 @@ function demiurgeStatsFrom(ctx: Ctx, self: number, pool: Readonly<Stats>): Stats
   };
 }
 
+/** 風堇: whenever 德謬歌 casts a memosprite skill (either ability), she gains 2 stacks of 獻予「天空」之詩. */
+function grantSkyPoem(ctx: Ctx, master: number): void {
+  for (const a of ctx.alliesOf(master)) {
+    if (ctx.def(a).key.split(':')[0] !== '1409' || !ctx.alive(a)) continue;
+    const have = ctx.status(a, SKY_POEM);
+    const stacks = Math.min(99, (have?.stacks ?? 0) + 2);
+    ctx.apply(a, { id: SKY_POEM, name: '獻予「天空」之詩', kind: 'buff', maxStacks: 99, manualTurns: true, durationLabel: '風堇戰技／終結技後消耗 1 層' }, master);
+    const inst = ctx.status(a, SKY_POEM);
+    if (inst) {
+      inst.stacks = stacks;
+      ctx.touch(a);
+    }
+  }
+}
+
 /** 花與箭的舞曲: all enemies take 30–84% of 德謬歌's Max HP, then 真我之詩's bounces. */
 function castDance(ctx: Ctx, master: number, memo: number, char: CharacterData): void {
   const st = stateOf(ctx, master);
@@ -529,6 +544,7 @@ function castDance(ctx: Ctx, master: number, memo: number, char: CharacterData):
     ctx.attack(memo, foes, { element: 'Ice', kind: 'fua', baseOverride: maxHp * DANCE[l - 1], toughness: DANCE_TOUGHNESS, name: '花與箭的舞曲' }, 'fua', '花與箭的舞曲');
   }
   ctx.emit({ type: 'memospriteSkill', unit: memo, master, targets: foes, allyTargeted: false });
+  grantSkyPoem(ctx, master);
   // 獻予「真我」之詩: one bounce per distinct teammate who gave 昔漣 追憶 (E4 stacks from earlier casts raise them).
   let bounces = Object.keys(st.tellers).length;
   if (bounces > 0) {
@@ -537,7 +553,8 @@ function castDance(ctx: Ctx, master: number, memo: number, char: CharacterData):
       gainMotes(ctx, master, E1_MOTES, '星魂1·獻予「真我」之詩');
     }
     const row = TRUE_SELF_ROWS[l - 1];
-    const mult = row[0] * (1 + E4_PER_STACK * st.e4Stacks);
+    // E4 raises the bounce multiplier by +6 percentage points per stack (additive to the multiplier).
+    const mult = row[0] + E4_PER_STACK * st.e4Stacks;
     for (let n = 0; n < bounces; n++) {
       const alive = ctx.enemiesOf(memo);
       if (!alive.length) break;
@@ -613,18 +630,7 @@ export function cyreneDemiurgeDef(masterIndex: number, level: number, char: Char
       if (target === undefined || !ctx.alive(target)) return;
       applyPoem(ctx, master, target, memo);
       ctx.emit({ type: 'memospriteSkill', unit: memo, master, targets: [target], allyTargeted: true });
-      // 風堇: 德謬歌施放憶靈技時，使風堇獲得 2 層【獻予「天空」之詩】.
-      for (const a of ctx.alliesOf(master)) {
-        if (ctx.def(a).key.split(':')[0] !== '1409' || !ctx.alive(a)) continue;
-        const have = ctx.status(a, SKY_POEM);
-        const stacks = Math.min(99, (have?.stacks ?? 0) + 2);
-        ctx.apply(a, { id: SKY_POEM, name: '獻予「天空」之詩', kind: 'buff', maxStacks: 99, manualTurns: true, durationLabel: '風堇戰技／終結技後消耗 1 層' }, master);
-        const inst = ctx.status(a, SKY_POEM);
-        if (inst) {
-          inst.stacks = stacks;
-          ctx.touch(a);
-        }
-      }
+      grantSkyPoem(ctx, master);
     },
   };
 

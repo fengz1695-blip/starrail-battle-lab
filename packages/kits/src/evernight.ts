@@ -621,6 +621,23 @@ export function evernightKit(char: CharacterData): Kit {
             gainMotes(ctx, self, char, TECHNIQUE_MOTES);
           }
           break;
+        case 'waveStart': {
+          // 【至暗之謎】: new wave enemies also take +VULN while the state is active.
+          if (ctx.alive(self) && ctx.status(self, MYSTERY)) {
+            const vuln = sv(char, 'ult', evernightLv(ctx, self, char, 'ult'), 3);
+            for (const t of ctx.enemiesOf(self)) {
+              if (ctx.alive(t)) ctx.apply(t, { id: MYSTERY_VULN, name: '至暗之謎', kind: 'debuff', stats: { VULN: vuln }, manualTurns: true, durationLabel: '至暗之謎期間' }, self);
+            }
+          }
+          break;
+        }
+        case 'enemyEnter': {
+          if (ctx.alive(self) && ctx.status(self, MYSTERY) && ctx.isEnemy(event.unit) && ctx.alive(event.unit)) {
+            const vuln = sv(char, 'ult', evernightLv(ctx, self, char, 'ult'), 3);
+            ctx.apply(event.unit, { id: MYSTERY_VULN, name: '至暗之謎', kind: 'debuff', stats: { VULN: vuln }, manualTurns: true, durationLabel: '至暗之謎期間' }, self);
+          }
+          break;
+        }
         case 'turnStart':
           if (event.unit === self) {
             // 加速效果無法疊加，長夜月下個回合開始時移除.

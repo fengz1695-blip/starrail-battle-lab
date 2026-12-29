@@ -11,6 +11,14 @@ const sim = (team: SimConfig['team'], opts: Record<string, unknown> = {}) =>
   createSimulation({ team, enemies: [enemy] }, { log: true, ...opts });
 
 describe('4★ text audit', () => {
+  it('希兒 行跡•夜行 (base): at ≤50% HP the chance of being targeted by enemies is lowered', () => {
+    const b = sim([{ characterId: '1102', technique: false }]);
+    const base = b.ctx.stats(0).AGGRO!;
+    b.st.units[0].hp = 0.5 * b.st.units[0].maxHp;
+    b.ctx.touch(0);
+    expect(b.ctx.stats(0).AGGRO!).toBeCloseTo(base - 0.375, 6);
+  });
+
   it('丹恆 行跡•潛龍: at ≤50% HP the chance of being targeted by enemies is lowered (targeting weight halved)', () => {
     const b = sim([{ characterId: '1002', technique: false }]);
     const base = b.ctx.stats(0).AGGRO!;
