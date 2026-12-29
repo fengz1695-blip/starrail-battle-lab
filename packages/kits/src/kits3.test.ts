@@ -105,6 +105,26 @@ describe('Sparkle kit (SP cap, skill CD buff + advance, talent stacks, 謎詭)',
     const three = createSimulation(cfg([{ characterId: '1306', technique: false }, { characterId: '1102', technique: false }, { characterId: '1102', technique: false }], [enemyDef()]), { log: false });
     expect(three.ctx.stats(0).ATK_P!).toBeCloseTo(0.15 + 0.3, 6);
   });
+
+  it('A4 人造花 (base): the Skill CD buff persists through the target turn end until the target next turn start; refreshing resets it', () => {
+    const b = createSimulation(cfg([{ characterId: '1306', technique: false }, { characterId: '1102', technique: false }], [enemyDef()]), { log: true });
+    const seele = 1;
+    b.defs[0].kit.abilities.skill.use(b.ctx, 0, [seele]);
+    expect(b.ctx.status(seele, 'sparkle:skill')).toBeDefined();
+    // The target's upcoming turn start does not remove the buff; its turn end marks it done.
+    b.ctx.emit({ type: 'turnStart', unit: seele, extra: false });
+    expect(b.ctx.status(seele, 'sparkle:skill')).toBeDefined();
+    b.ctx.emit({ type: 'turnEnd', unit: seele, extra: false });
+    expect(b.ctx.status(seele, 'sparkle:skill')).toBeDefined(); // covers follow-up attacks between turns
+    // Re-applying the Skill before the next turn start resets the countdown.
+    b.defs[0].kit.abilities.skill.use(b.ctx, 0, [seele]);
+    b.ctx.emit({ type: 'turnStart', unit: seele, extra: false });
+    expect(b.ctx.status(seele, 'sparkle:skill')).toBeDefined();
+    b.ctx.emit({ type: 'turnEnd', unit: seele, extra: false });
+    // Without a refresh it expires at the start of the target's next turn.
+    b.ctx.emit({ type: 'turnStart', unit: seele, extra: false });
+    expect(b.ctx.status(seele, 'sparkle:skill')).toBeUndefined();
+  });
 });
 
 describe('Ruan Mei kit (break efficiency aura, break damage, field + 殘梅綻)', () => {

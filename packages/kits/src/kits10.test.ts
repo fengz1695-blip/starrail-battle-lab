@@ -178,6 +178,66 @@ describe('Black Swan kit (奧跡, 揭露, DoT shred, E1–E6, enhanced)', () => 
     const offBoost = off.ctx.hit(1, e2, { element: 'Quantum', kind: 'skill', scaling: { ATK: 1 } })[0].breakdown.dmgBoost;
     expect(onBoost - offBoost).toBeCloseTo(0.36, 6); // EHR 0.1 trace + 0.5 relic = 0.6 × 60%
   });
+
+  it('enhanced E2 enters with 30 Arcana, E1 counts Arcana as all four DoTs without Epiphany, every DoT hit procs the talent, and E6 doubles layers with an 80 cap (overcap removed after the damage tick)', () => {
+    const b = createSimulation({ team: [{ characterId: '1307', technique: false, enhanced: true, eidolon: 2, relics: relicEhr(2.0) }], enemies: [enemyDef()] }, { log: true, startEnergyRatio: 0, seed: 1 });
+    const e = b.defs.findIndex((d) => d.side === 'enemy');
+    // A4 1 + enhanced E2 30.
+    expect(arcanaCount(b, 0, e)).toBe(31);
+    // Enhanced talent: Arcana counts as all four DoT types even without Epiphany.
+    for (const el of ['Wind', 'Physical', 'Fire', 'Lightning']) {
+      expect((b.ctx.status(e, `bs:e1:${el}`)!.stats as Record<string, number>)[`${el}_RES_PEN`]).toBeCloseTo(0.25, 6);
+    }
+    // Every DoT damage instance taken has a 65% base chance for +1 Arcana (guaranteed with high EHR).
+    const before = arcanaCount(b, 0, e);
+    b.ctx.hit(0, e, { element: 'Lightning', kind: 'dot', baseOverride: 1 });
+    expect(arcanaCount(b, 0, e)).toBe(before + 1);
+
+    // Enhanced E6: cap 80, every applied layer adds one more layer.
+    const six = createSimulation({ team: [{ characterId: '1307', technique: false, enhanced: true, eidolon: 6, relics: relicEhr(2.0) }], enemies: [enemyDef()] }, { log: true, startEnergyRatio: 0, seed: 1 });
+    const e6 = six.defs.findIndex((d) => d.side === 'enemy');
+    expect(six.ctx.status(e6, 'bs:arcana')!.maxStacks).toBe(80);
+    // A4 1 → +2; E2 30 → +60.
+    expect(arcanaCount(six, 0, e6)).toBe(62);
+    // Each enhanced Basic triggers A2's 5 layers → +10 each.
+    six.defs[0].kit.abilities.basic.use(six.ctx, 0, [e6]);
+    expect(arcanaCount(six, 0, e6)).toBe(72);
+    six.defs[0].kit.abilities.basic.use(six.ctx, 0, [e6]);
+    expect(arcanaCount(six, 0, e6)).toBe(82); // over the 80 cap until the Arcana damage tick
+    six.st.log.length = 0;
+    six.ctx.emit({ type: 'turnStart', unit: e6, extra: false });
+    const atk = six.ctx.stats(0).ATK!;
+    const tick = hitsNamed(six, '奧跡')[0];
+    // E6 includes E3/E5: enhanced talent Lv12 → 264% + 13.2% per stack, using all 82 stacks.
+    expect(num(tick, 'base')).toBeCloseTo(atk * (2.64 + 0.132 * 82), 2);
+    // 82 halves to 41; the tick's own talent roll adds 1 layer (+1 extra from enhanced E6) → 43.
+    expect(arcanaCount(six, 0, e6)).toBe(43);
+  });
+
+  it('enhanced Epiphany gives all-damage VULN (+20% with E4), E4 restores 8 Energy at every Epiphany target turn start and death; E2 no longer spreads on death', () => {
+    const b = createSimulation({ team: [{ characterId: '1307', technique: false, enhanced: true, eidolon: 4, relics: relicEhr(2.0) }], enemies: [enemyDef(), enemyDef()] }, { log: true, startEnergyRatio: 0, seed: 1 });
+    const enemies = b.defs.map((d, i) => (d.side === 'enemy' ? i : -1)).filter((i) => i >= 0);
+    const [e0, e1] = enemies;
+    b.st.units[0].energy = 120;
+    advance(b, { ults: () => [{ unit: 0, ability: 'ult', targets: [] }], action: () => ({ ability: 'basic', targets: [] }) });
+    const epi = b.ctx.status(e0, 'bs:epiphany')!;
+    expect(epi.stats!.VULN).toBeCloseTo(0.25 + 0.2, 6); // ult 25% + enhanced E4 20%
+    expect(epi.stats!.TURN_VULN).toBeUndefined();
+    expect(epi.stats!.EFFECT_RES_DOWN).toBeUndefined();
+    // Outside the enemy's turn the vulnerability still applies.
+    expect(b.ctx.hit(0, e0, { element: 'Wind', kind: 'basic', scaling: { ATK: 1 } })[0].breakdown.vuln).toBeCloseTo(0.45, 6);
+    // E4 energy triggers every turn start (no once-per-Epiphany limit).
+    b.st.units[0].energy = 0;
+    b.ctx.emit({ type: 'turnStart', unit: e0, extra: false });
+    expect(b.st.units[0].energy).toBeCloseTo(8, 6);
+    b.ctx.emit({ type: 'turnStart', unit: e0, extra: false });
+    expect(b.st.units[0].energy).toBeCloseTo(16, 6);
+    // E2 no longer spreads 6 Arcana on death: neighbor count stays unchanged after e0 dies.
+    const neighborBefore = arcanaCount(b, 0, e1);
+    b.ctx.hit(0, e0, { element: 'Wind', kind: 'basic', baseOverride: 1e9 });
+    expect(b.ctx.alive(e0)).toBe(false);
+    expect(arcanaCount(b, 0, e1)).toBe(neighborBefore);
+  });
 });
 
 describe('Firefly kit (完全燃燒, enhanced attacks, Fire weakness, Super Break, E1–E6, enhanced)', () => {

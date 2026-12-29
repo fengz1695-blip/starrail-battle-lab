@@ -2024,6 +2024,8 @@ export function sparkleKit(char: CharacterData): Kit {
     freeSkill: boolean;
     /** 加強 A4：當前回合我方累計消耗的戰技點。 */
     turnSpent: number;
+    /** 未加強 A4 人造花：已度過目標的一個回合，將在下一次 turnStart 移除戰技暴傷 buff。 */
+    skillDone: Record<string, boolean>;
   }
   const lv = (ctx: Ctx, self: number, kind: SkillKind): number => levelOf(ctx, self, char, kind, { skill: 2, basic: 1 }, { ult: 2, talent: 2 });
   const isEnh = (ctx: Ctx, self: number): boolean => ctx.def(self).enhanced === true;
@@ -2058,16 +2060,34 @@ export function sparkleKit(char: CharacterData): Kit {
     const p = isEnh(ctx, self) ? char.enhanced?.skills.skill?.params : char.skills.skill?.params;
     return svp(p, l, 0) * cd + svp(p, l, 1) + (eid(ctx, self) >= 6 ? 0.3 * cd : 0);
   };
+  const skillBuffSpec = (ctx: Ctx, self: number): StatusSpec => {
+    const enh = isEnh(ctx, self);
+    return {
+      id: 'sparkle:skill',
+      name: '夢遊魚',
+      kind: 'buff',
+      stats: { CD: skillBuffValue(ctx, self) },
+      turns: enh ? 2 : 1,
+      // Base A4 人造花: the CD buff lasts until the start of the target's next turn (after it
+      // has taken one turn); kit-managed so it survives the target's turn-end tick.
+      ...(enh ? {} : { manualTurns: true, durationLabel: '至下回合開始' }),
+    };
+  };
   const applySkillBuff = (ctx: Ctx, self: number, target: number): void => {
     const enh = isEnh(ctx, self);
-    const spec: StatusSpec = { id: 'sparkle:skill', name: '夢遊魚', kind: 'buff', stats: { CD: skillBuffValue(ctx, self) }, turns: enh ? 2 : 1 };
+    const state = modState<State>(ctx, self, id);
+    const spec = skillBuffSpec(ctx, self);
     ctx.apply(target, spec, self);
+    if (!enh) state.skillDone[String(target)] = false;
     // 50% action advance; not when Sparkle targets herself.
     if (target !== self) ctx.advance(target, 0.5);
     // E6: the skill's CD buff also applies to every ally holding 謎詭.
     if (eid(ctx, self) >= 6) {
       for (const ally of ctx.alliesOf(self)) {
-        if (ally !== target && ctx.status(ally, 'sparkle:cipher')) ctx.apply(ally, spec, self);
+        if (ally !== target && ctx.status(ally, 'sparkle:cipher')) {
+          ctx.apply(ally, spec, self);
+          if (!enh) state.skillDone[String(ally)] = false;
+        }
       }
     }
   };
@@ -2153,10 +2173,11 @@ export function sparkleKit(char: CharacterData): Kit {
       if (eid(ctx, self) >= 6) {
         const holder = ctx.teamTargetsOf(self).find((a) => ctx.status(a, 'sparkle:skill') !== undefined);
         if (holder !== undefined) {
-          const value = skillBuffValue(ctx, self);
+          const spec = skillBuffSpec(ctx, self);
           for (const ally of ctx.teamTargetsOf(self)) {
             if (ally !== holder && ctx.status(ally, 'sparkle:cipher')) {
-              ctx.apply(ally, { id: 'sparkle:skill', name: '夢遊魚', kind: 'buff', stats: { CD: value }, turns: enh ? 2 : 1 }, self);
+              ctx.apply(ally, spec, self);
+              if (!enh) state.skillDone[String(ally)] = false;
             }
           }
         }
@@ -2178,7 +2199,7 @@ export function sparkleKit(char: CharacterData): Kit {
   return {
     id,
     name: char.name,
-    createState: (): State => ({ overflow: 0, freeSkill: false, turnSpent: 0 }),
+    createState: (): State => ({ overflow: 0, freeSkill: false, turnSpent: 0, skillDone: {} }),
     abilities: { basic, skill, skillEnh, ult, technique },
     // 天賦: while Sparkle is on the field, SP cap +2 (+1 with E4).
     maxSp: (ctx, self) => (ctx.alive(self) ? 2 + (eid(ctx, self) >= 4 ? 1 : 0) : 0),
@@ -2233,6 +2254,21 @@ export function sparkleKit(char: CharacterData): Kit {
             state.overflow -= use;
             ctx.changeSp(use, self);
             ctx.note(`記錄的戰技點補回 +${use}（剩 ${state.overflow}/10）`);
+          }
+        }
+      }
+      if (!enh) {
+        // A4 人造花 (base): the Skill's CD buff survives the target's first turn end and is
+        // removed at the start of the target's next turn (extra turns do not consume it).
+        if (event.type === 'turnEnd' && !event.extra) {
+          const key = String(event.unit);
+          if (state.skillDone[key] !== true && ctx.status(event.unit, 'sparkle:skill') !== undefined) state.skillDone[key] = true;
+        }
+        if (event.type === 'turnStart' && !event.extra) {
+          const key = String(event.unit);
+          if (state.skillDone[key] === true && ctx.status(event.unit, 'sparkle:skill') !== undefined) {
+            ctx.removeStatus(event.unit, 'sparkle:skill');
+            delete state.skillDone[key];
           }
         }
       }
@@ -6527,6 +6563,8 @@ export function blackswanKit(char: CharacterData): Kit {
     e4Death: Record<string, boolean>;
     /** Open ability casts (base A4 counts DoT damage instances inside one ally attack). */
     frames: Frame[];
+    /** Enhanced: true while the main Arcana tick's own hit is resolving (avoid double talent procs). */
+    inArcanaTick: boolean;
     tech: boolean;
     syncing: boolean;
   }
@@ -6559,10 +6597,12 @@ export function blackswanKit(char: CharacterData): Kit {
     return isEnh(ctx, self) ? svp(char.enhanced?.skills.ult?.params, l, 1) : sv(char, 'ult', l, 2);
   };
 
+  const arcanaCap = (ctx: Ctx, self: number): number => 50 + (isEnh(ctx, self) && eid(ctx, self) >= 6 ? 30 : 0);
   const arcanaCount = (ctx: Ctx, self: number, t: number): number => stateOf(ctx, self).arcana[String(t)] ?? 0;
   const setArcana = (ctx: Ctx, self: number, t: number, n: number): void => {
     const state = stateOf(ctx, self);
-    const next = Math.max(0, Math.min(50, Math.round(n)));
+    // Enhanced Arcana may exceed its cap until its next damage tick removes the excess.
+    const next = Math.max(0, Math.min(isEnh(ctx, self) ? 999 : 50, Math.round(n)));
     const key = String(t);
     if (next <= 0) {
       delete state.arcana[key];
@@ -6577,7 +6617,7 @@ export function blackswanKit(char: CharacterData): Kit {
     const dot = { element: el, name: '奧跡', scaling: { ATK: perStack }, noAutoTick: true };
     const inst = ctx.status(t, BS_ARCANA);
     if (!inst) {
-      ctx.apply(t, { id: BS_ARCANA, name: '奧跡', kind: 'dot', maxStacks: 50, dot }, self);
+      ctx.apply(t, { id: BS_ARCANA, name: '奧跡', kind: 'dot', maxStacks: arcanaCap(ctx, self), dot }, self);
       const created = ctx.status(t, BS_ARCANA);
       if (created) {
         created.stacks = next;
@@ -6593,16 +6633,19 @@ export function blackswanKit(char: CharacterData): Kit {
   const applyArcana = (ctx: Ctx, self: number, t: number, n: number): number => {
     if (n <= 0 || !ctx.alive(t) || !ctx.isEnemy(t)) return 0;
     let total = n;
-    if (isEnh(ctx, self) && ctx.status(t, BS_EPIPHANY) !== undefined) {
-      // Enhanced ult: each Arcana layer has a 50% fixed chance to add one extra layer.
-      let extra = 0;
-      for (let k = 0; k < n; k++) if (ctx.random() < 0.5) extra += 1;
-      total += extra;
+    if (isEnh(ctx, self)) {
+      if (ctx.status(t, BS_EPIPHANY) !== undefined) {
+        // Enhanced ult: during Epiphany each Arcana layer has a 50% fixed chance to add one extra layer.
+        for (let k = 0; k < n; k++) if (ctx.random() < 0.5) total += 1;
+      }
+      // Enhanced E6: every Arcana layer applied adds one extra layer.
+      if (eid(ctx, self) >= 6) total += n;
+    } else if (eid(ctx, self) >= 6 && ctx.random() < 0.5) {
+      total += 1; // base E6: 50% fixed chance for one extra layer
     }
-    if (eid(ctx, self) >= 6 && ctx.random() < 0.5) total += 1; // E6 extra layer
     const before = arcanaCount(ctx, self, t);
-    const cap = 50;
-    const next = Math.min(cap, before + total);
+    const cap = arcanaCap(ctx, self);
+    const next = isEnh(ctx, self) ? before + total : Math.min(cap, before + total);
     setArcana(ctx, self, t, next);
     ctx.note(`奧跡 → ${ctx.def(t).name}（+${next - before} 層，共 ${next} 層）`);
     return next - before;
@@ -6621,8 +6664,8 @@ export function blackswanKit(char: CharacterData): Kit {
     ctx.apply(t, { id: BS_DEFDOWN, name: '失墜·降防', kind: 'debuff', stats: { DEF_P: -skillDefDown(ctx, self) }, turns: 3 }, self);
     return true;
   };
-  /** Elements among Wind/Physical/Fire/Lightning currently represented by DoTs (Epiphany makes Arcana count as all four). */
-  const dotTypes = (ctx: Ctx, t: number): Set<Element> => {
+  /** Elements among Wind/Physical/Fire/Lightning currently represented by DoTs (Epiphany or enhanced Arcana makes Arcana count as all four). */
+  const dotTypes = (ctx: Ctx, self: number, t: number): Set<Element> => {
     const out = new Set<Element>();
     const u = ctx.unit(t);
     for (const s of u.statuses) {
@@ -6631,7 +6674,7 @@ export function blackswanKit(char: CharacterData): Kit {
       if (BS_E1.some(([el2]) => el2 === e)) out.add(e);
     }
     const hasArcana = ctx.unit(t).statuses.some((s) => s.id === BS_ARCANA && s.stacks > 0);
-    if (hasArcana && ctx.status(t, BS_EPIPHANY) !== undefined) {
+    if (hasArcana && (isEnh(ctx, self) || ctx.status(t, BS_EPIPHANY) !== undefined)) {
       for (const [el2] of BS_E1) out.add(el2);
     }
     return out;
@@ -6643,7 +6686,7 @@ export function blackswanKit(char: CharacterData): Kit {
     try {
       const active = ctx.alive(self) && eid(ctx, self) >= 1;
       for (const t of ctx.enemiesOf(self)) {
-        const types = active ? dotTypes(ctx, t) : new Set<Element>();
+        const types = active ? dotTypes(ctx, self, t) : new Set<Element>();
         for (const [element, statKey] of BS_E1) {
           const sid = `bs:e1:${element}`;
           const has = types.has(element);
@@ -6658,8 +6701,12 @@ export function blackswanKit(char: CharacterData): Kit {
   };
   const applyEpiphany = (ctx: Ctx, self: number, t: number): void => {
     const state = stateOf(ctx, self);
-    const stats: Stats = { TURN_VULN: ultVuln(ctx, self) };
-    if (eid(ctx, self) >= 4) stats.EFFECT_RES_DOWN = 0.1; // E4: Effect RES −10%
+    const enh = isEnh(ctx, self);
+    // Enhanced Epiphany raises all damage taken (+25% VULN, +20% with E4); base only during
+    // the enemy's own turn and E4 is Effect RES −10%.
+    const stats: Stats = enh
+      ? { VULN: ultVuln(ctx, self) + (eid(ctx, self) >= 4 ? 0.2 : 0) }
+      : { TURN_VULN: ultVuln(ctx, self), ...(eid(ctx, self) >= 4 ? { EFFECT_RES_DOWN: 0.1 } : {}) };
     ctx.apply(t, { id: BS_EPIPHANY, name: '揭露', kind: 'debuff', stats, turns: 2 }, self);
     state.epiphanyNoReset[String(t)] = true;
     state.e4Used[String(t)] = false;
@@ -6685,17 +6732,22 @@ export function blackswanKit(char: CharacterData): Kit {
     const n0 = arcanaCount(ctx, self, t);
     if (n0 <= 0) return;
     const tv = talentVals(ctx, self);
-    // Talent: each DoT instance taken at the start of the enemy's turn has a base chance to add 1 Arcana.
-    const otherDots = ctx.unit(t).statuses.filter((s) => s.dot && s.id !== BS_ARCANA).length;
-    for (let k = 0; k < otherDots; k++) {
-      if (!ctx.alive(t)) return;
-      rollArcana(ctx, self, t, 1, tv.chance);
+    // Base talent: each DoT instance taken at the start of the enemy's turn has a base chance to
+    // add 1 Arcana. Enhanced talent triggers on every DoT damage instance instead (see afterHit).
+    if (!isEnh(ctx, self)) {
+      const otherDots = ctx.unit(t).statuses.filter((s) => s.dot && s.id !== BS_ARCANA).length;
+      for (let k = 0; k < otherDots; k++) {
+        if (!ctx.alive(t)) return;
+        rollArcana(ctx, self, t, 1, tv.chance);
+      }
     }
     const stacks = arcanaCount(ctx, self, t);
     if (stacks <= 0) return;
     const mult = tv.base + tv.per * stacks;
     const defIgnore = isEnh(ctx, self) ? 0.2 : (stacks >= tv.th7 ? tv.defIgnore : 0);
+    state.inArcanaTick = isEnh(ctx, self);
     ctx.hit(self, t, { element: el, kind: 'dot', scaling: { ATK: mult }, ...(defIgnore ? { defIgnore } : {}), name: '奧跡' });
+    state.inArcanaTick = false;
     if (!ctx.alive(t)) return;
     const epi = ctx.status(t, BS_EPIPHANY) !== undefined;
     const splash = isEnh(ctx, self) || stacks >= tv.th3;
@@ -6707,9 +6759,12 @@ export function blackswanKit(char: CharacterData): Kit {
         if (!isEnh(ctx, self) && ctx.alive(a)) rollArcana(ctx, self, a, 1, tv.chance);
       }
     }
-    // Reset: base once-per-Epiphany skips the reset; enhanced halves every tick unless Epiphany is up.
+    // Reset: base once-per-Epiphany skips the reset; enhanced halves every tick unless Epiphany is up,
+    // and removes stacks above the cap after the damage tick.
     if (isEnh(ctx, self)) {
       if (!epi) setArcana(ctx, self, t, Math.max(1, Math.ceil(arcanaCount(ctx, self, t) / 2)));
+      const cap = arcanaCap(ctx, self);
+      if (arcanaCount(ctx, self, t) > cap) setArcana(ctx, self, t, cap);
     } else if (epi && state.epiphanyNoReset[key]) {
       state.epiphanyNoReset[key] = false;
     } else {
@@ -6735,7 +6790,7 @@ export function blackswanKit(char: CharacterData): Kit {
       if (!ctx.alive(t) || enh) return;
       // Base: 65% base chance to inflict 1 Arcana, plus one roll per existing DoT type on the target.
       rollArcana(ctx, self, t, 1, sv(char, 'basic', l, 1));
-      const types = dotTypes(ctx, t);
+      const types = dotTypes(ctx, self, t);
       for (let k = 0; k < types.size; k++) rollArcana(ctx, self, t, 1, sv(char, 'basic', l, 2));
     },
   };
@@ -6762,7 +6817,7 @@ export function blackswanKit(char: CharacterData): Kit {
       for (const t of aliveTargets) rollArcana(ctx, self, t, 1, 1.0);
       if (ctx.alive(first)) {
         // 行跡·臟中躁動 (base): one 65% roll per DoT type present on the main target.
-        const types = dotTypes(ctx, first);
+        const types = dotTypes(ctx, self, first);
         for (let k = 0; k < types.size; k++) rollArcana(ctx, self, first, 1, 0.65);
       }
     },
@@ -6780,7 +6835,7 @@ export function blackswanKit(char: CharacterData): Kit {
       const enemies = ctx.enemiesOf(self);
       for (const t of enemies) {
         applyEpiphany(ctx, self, t);
-        ctx.note(`揭露 → ${ctx.def(t).name}（敵方回合內受傷提高 ${(ultVuln(ctx, self) * 100).toFixed(1)}%，2 回合）`);
+        ctx.note(`揭露 → ${ctx.def(t).name}（${enh ? '受到傷害提高' : '敵方回合內受傷提高'} ${(ultVuln(ctx, self) * 100).toFixed(1)}%，2 回合）`);
       }
       if (enemies.length) ctx.attack(self, enemies, atkHit(el, 'ult', dmg, 20), 'ult', char.skills.ult?.name);
     },
@@ -6795,9 +6850,11 @@ export function blackswanKit(char: CharacterData): Kit {
     },
   };
 
-  const enterBattleEffects = (ctx: Ctx, self: number): void => {
-    for (const t of ctx.enemiesOf(self)) {
+  const enterBattleEffects = (ctx: Ctx, self: number, targets: number[] = ctx.enemiesOf(self)): void => {
+    for (const t of targets) {
+      if (!ctx.alive(t) || !ctx.isEnemy(t)) continue;
       rollArcana(ctx, self, t, 1, 0.65); // 行跡·杯底端倪: 65% base chance
+      if (isEnh(ctx, self) && eid(ctx, self) >= 2) rollArcana(ctx, self, t, 30, 1.0); // 加強 E2: 進場 30 層
       if (isEnh(ctx, self)) rollDefDown(ctx, self, t, 1.0); // enhanced: also 100% base chance skill DEF down
     }
   };
@@ -6805,7 +6862,7 @@ export function blackswanKit(char: CharacterData): Kit {
   return {
     id,
     name: char.name,
-    createState: (): State => ({ arcana: {}, epiphanyNoReset: {}, e4Used: {}, e4Death: {}, frames: [], tech: false, syncing: false }),
+    createState: (): State => ({ arcana: {}, epiphanyNoReset: {}, e4Used: {}, e4Death: {}, frames: [], inArcanaTick: false, tech: false, syncing: false }),
     abilities: { basic, skill, ult, technique },
     modifyHit: (ctx, self, mods) => {
       if (isEnh(ctx, self)) return; // enhanced A6 is a team-wide aura in team.ts
@@ -6853,9 +6910,14 @@ export function blackswanKit(char: CharacterData): Kit {
         case 'turnStart': {
           if (!ctx.isEnemy(event.unit)) break;
           const t = event.unit;
-          if (eid(ctx, self) >= 4 && ctx.status(t, BS_EPIPHANY) !== undefined && !state.e4Used[String(t)]) {
-            state.e4Used[String(t)] = true;
-            ctx.restoreEnergy(self, 8, '星魂4·淚水，亦是禮物');
+          if (eid(ctx, self) >= 4 && ctx.status(t, BS_EPIPHANY) !== undefined) {
+            if (isEnh(ctx, self)) {
+              // Enhanced E4: restores 8 Energy at every turn start of an Epiphany target (no once-per-Epiphany limit).
+              ctx.restoreEnergy(self, 8, '星魂4·淚水，亦是禮物');
+            } else if (!state.e4Used[String(t)]) {
+              state.e4Used[String(t)] = true;
+              ctx.restoreEnergy(self, 8, '星魂4·淚水，亦是禮物');
+            }
           }
           tickArcana(ctx, self, t);
           break;
@@ -6872,12 +6934,12 @@ export function blackswanKit(char: CharacterData): Kit {
           const t = event.unit;
           if (!ctx.isEnemy(t)) break;
           const key = String(t);
-          if (eid(ctx, self) >= 4 && state.e4Death[key] && ctx.status(t, BS_EPIPHANY) !== undefined && !state.e4Used[key]) {
-            state.e4Used[key] = true;
+          if (eid(ctx, self) >= 4 && state.e4Death[key] && ctx.status(t, BS_EPIPHANY) !== undefined && (isEnh(ctx, self) || !state.e4Used[key])) {
+            if (!isEnh(ctx, self)) state.e4Used[key] = true;
             ctx.restoreEnergy(self, 8, '星魂4·淚水，亦是禮物');
           }
           const deadArcana = state.arcana[key] ?? 0;
-          if (eid(ctx, self) >= 2 && deadArcana > 0) {
+          if (!isEnh(ctx, self) && eid(ctx, self) >= 2 && deadArcana > 0) {
             for (const a of enemyNeighbors(ctx, t)) rollArcana(ctx, self, a, 6, 1.0);
           }
           delete state.arcana[key];
@@ -6894,6 +6956,10 @@ export function blackswanKit(char: CharacterData): Kit {
           delete state.e4Death[key];
           break;
         }
+        case 'enemyEnter': {
+          if (ctx.alive(self) && ctx.isEnemy(event.unit)) enterBattleEffects(ctx, self, [event.unit]);
+          break;
+        }
         case 'afterHit': {
           // Base A4: each DoT damage instance inside a single ally attack (e.g. Kafka detonation) can add 1 Arcana (max 3).
           if (!isEnh(ctx, self) && event.kind === 'dot' && state.frames.length > 0 && ctx.isEnemy(event.target) && event.source >= 0 && ctx.def(event.source).side === 'ally') {
@@ -6904,6 +6970,11 @@ export function blackswanKit(char: CharacterData): Kit {
               frame.dots[key] = n + 1;
               rollArcana(ctx, self, event.target, 1, 0.65);
             }
+          }
+          // Enhanced talent: every DoT damage instance taken has a 65% base chance to add 1 Arcana
+          // (the main Arcana tick handles its own roll after resetting, so skip that one hit).
+          if (isEnh(ctx, self) && event.kind === 'dot' && ctx.isEnemy(event.target) && ctx.alive(event.target) && !state.inArcanaTick) {
+            rollArcana(ctx, self, event.target, 1, 0.65);
           }
           break;
         }
