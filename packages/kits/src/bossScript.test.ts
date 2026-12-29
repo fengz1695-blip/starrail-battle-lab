@@ -172,12 +172,30 @@ describe('boss behaviour scripts', () => {
     const b = battleWith('5013040');
     const enemy = enemyOf(b, '5013040');
     const wheel = castRecording(b, enemy, 'Skill02');
-    expect(wheel).toHaveLength(1);
-    // The target and its neighbours: one neighbour fewer when the target stands at an edge.
-    expect(wheel[0].targets.length).toBeGreaterThanOrEqual(2);
-    expect(wheel[0].targets.length).toBeLessThanOrEqual(3);
+    // Two calls (main target, then neighbours); the engine coalesces them into one afterAttack frame.
+    expect(wheel).toHaveLength(2);
+    expect(wheel[0].targets).toHaveLength(1);
+    expect(wheel[0].specs).toHaveLength(1);
     expect(wheel[0].specs[0].atk).toBe(6);
-    expect(wheel[0].specs.slice(1).map((spec) => spec.atk)).toEqual(wheel[0].targets.slice(1).map(() => 3));
+    expect(wheel[1].targets.length).toBeGreaterThanOrEqual(1);
+    expect(wheel[1].targets.length).toBeLessThanOrEqual(2);
+    expect(wheel[1].specs).toHaveLength(1);
+    expect(wheel[1].specs[0].atk).toBe(3);
+  });
+
+  it('黑日狮鹫: 黑光透射 hits each ally exactly once at 3×', () => {
+    const b = battleWith('4033030');
+    const enemy = enemyOf(b, '4033030');
+    const before = b.st.log.length;
+    const splash = castRecording(b, enemy, 'Skill01');
+    expect(splash).toHaveLength(1);
+    expect(splash[0].targets).toHaveLength(4);
+    expect(splash[0].specs).toHaveLength(1);
+    expect(splash[0].specs[0].atk).toBe(3);
+    const hits = b.st.log.slice(before).filter((entry) => entry.kind === 'hit' && (entry.data as { name?: string } | undefined)?.name === '黑光透射');
+    expect(hits).toHaveLength(4);
+    const atk = b.ctx.stats(enemy).ATK!;
+    for (const h of hits) expect((h.data as { base: number }).base).toBeCloseTo(atk * 3, 4);
   });
 
   it('波涛夫人: the AoE lowers DEF and all-type RES of everyone for two turns', () => {
@@ -333,9 +351,13 @@ describe('boss behaviour scripts', () => {
     const b = battleWith('4034010');
     const enemy = enemyOf(b, '4034010');
     const cloud = castRecording(b, enemy, 'Skill01');
-    expect(cloud).toHaveLength(1);
+    expect(cloud).toHaveLength(2);
+    expect(cloud[0].targets).toHaveLength(1);
+    expect(cloud[0].specs).toHaveLength(1);
     expect(cloud[0].specs[0]).toMatchObject({ atk: 4, toughness: 10 });
-    expect(cloud[0].specs.slice(1).map((spec) => spec.atk)).toEqual(cloud[0].targets.slice(1).map(() => 2));
+    expect(cloud[1].specs).toHaveLength(1);
+    expect(cloud[1].specs[0]).toMatchObject({ atk: 2, toughness: 10 });
+    expect(cloud[1].targets.length).toBeGreaterThanOrEqual(1);
     const fate = castRecording(b, enemy, 'Skill02');
     expect(fate[0].targets).toHaveLength(4);
     expect(fate[0].specs.every((spec) => spec.atk === 3 && spec.toughness === 10)).toBe(true);
@@ -365,8 +387,11 @@ describe('boss behaviour scripts', () => {
     const c = battleWith('3024030');
     const locust = enemyOf(c, '3024030');
     const wing = castRecording(c, locust, 'Skill02');
+    expect(wing).toHaveLength(2);
     expect(wing[0].specs[0]).toMatchObject({ atk: 2.4, toughness: 10 });
-    expect(wing[0].specs.slice(1).map((spec) => spec.atk)).toEqual(wing[0].targets.slice(1).map(() => 1.8));
+    expect(wing[0].targets).toHaveLength(1);
+    expect(wing[1].specs[0]).toMatchObject({ atk: 1.8, toughness: 10 });
+    expect(wing[1].targets.length).toBeGreaterThanOrEqual(1);
     expect(castRecording(c, locust, 'Skill05')[0].specs.every((spec) => spec.atk === 3 && spec.toughness === 10)).toBe(true);
     const d = battleWith('5014010');
     const tok = enemyOf(d, '5014010');
@@ -399,8 +424,11 @@ describe('boss behaviour scripts', () => {
     const a = battleWith('8013010');
     const antimatter = enemyOf(a, '8013010');
     const blast = castRecording(a, antimatter, 'Skill03');
+    expect(blast).toHaveLength(2);
+    expect(blast[0].targets).toHaveLength(1);
     expect(blast[0].specs[0]).toMatchObject({ atk: 2.5, toughness: 10 });
-    expect(blast[0].specs.slice(1).map((spec) => spec.atk)).toEqual(blast[0].targets.slice(1).map(() => 1.25));
+    expect(blast[1].specs[0]).toMatchObject({ atk: 1.25, toughness: 10 });
+    expect(blast[1].targets.length).toBeGreaterThanOrEqual(1);
     expect(castRecording(a, antimatter, 'Skill04')).toEqual([]);
     expect(scriptState(a, antimatter).charged).toBe('Skill05');
     const finisher = castRecording(a, antimatter, 'Skill05');
@@ -505,7 +533,7 @@ describe('boss behaviour scripts', () => {
     const snap = () => army.st.units.map((u) => u.av);
     for (const [key, delay] of [['Skill11', 0.1], ['Skill12', 0.15], ['Skill13', 0.1]] as const) {
       const prior = snap();
-      const struck = castRecording(army, foe, key)[0].targets;
+      const struck = castRecording(army, foe, key).flatMap((record) => record.targets);
       for (const unit of new Set(struck)) expect(army.st.units[unit].av).toBeCloseTo(prior[unit] + (delay * army.rules.cycleAv) / army.st.units[unit].spd, 6);
       for (let ally = 0; ally < 4; ally++) if (!struck.includes(ally)) expect(army.st.units[ally].av).toBeCloseTo(prior[ally], 6);
     }

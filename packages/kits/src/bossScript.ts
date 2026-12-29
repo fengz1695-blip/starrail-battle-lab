@@ -236,11 +236,17 @@ export function scriptedEnemyKit(enemy: EnemyData, _type: 'normal' | 'elite' | '
         const target = primary[0];
         const neighbours = adjacentFoes(ctx, self, target);
         hitTargets = [target, ...neighbours];
-        ctx.attack(self, hitTargets, [{ ...atkHit(damage, 'skill', main, toughness, { name }) }, ...neighbours.map(() => atkHit(damage, 'skill', skill.adjacent ?? 0, toughness, { name }))], 'skill', name);
+        // Ctx.attack applies every HitSpec to every target, so mixed main/adjacent multipliers need separate
+        // calls; the engine coalesces them into one afterAttack for the ability frame.
+        ctx.attack(self, [target], atkHit(damage, 'skill', main, toughness, { name }), 'skill', name);
+        if (neighbours.length > 0) {
+          ctx.attack(self, neighbours, atkHit(damage, 'skill', skill.adjacent ?? 0, toughness, { name }), 'skill', name);
+        }
       } else {
         hitTargets = primary;
-        const specs = primary.map(() => atkHit(damage, 'skill', main, toughness, { name }));
-        ctx.attack(self, primary, specs, 'skill', name);
+        // A single spec hits each target once (AOE/split/sweep) or once per bounce entry. Passing one
+        // spec per target here would multiply the hit count by the number of targets.
+        ctx.attack(self, primary, atkHit(damage, 'skill', main, toughness, { name }), 'skill', name);
       }
       putDebuffs(ctx, self, primary, skill.debuffs);
       if (skill.delay) for (const target of hitTargets) ctx.delay(target, skill.delay);
