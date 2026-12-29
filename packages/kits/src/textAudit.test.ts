@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { advance } from '../../engine/src/index.ts';
 import { createSimulation, type SimConfig } from './index.ts';
 
 /**
@@ -62,5 +63,29 @@ describe('4★ text audit', () => {
     expect(base.ctx.status(1, 'lynx:hot')?.remaining).toBe(2);
     const e6 = sim([{ characterId: '1110', technique: true, eidolon: 6 }, { characterId: '1102', technique: false }], { techniques: true, startEnergyRatio: 0 });
     expect(e6.ctx.status(1, 'lynx:hot')?.remaining).toBe(3);
+  });
+
+  it('姬子 行跡•道標: +15% CRIT Rate at ≥80% HP', () => {
+    const b = sim([{ characterId: '1003', technique: false }]);
+    b.st.units[0].hp = 0.79 * b.st.units[0].maxHp;
+    b.ctx.touch(0);
+    const below = b.ctx.stats(0).CR!;
+    b.st.units[0].hp = 0.8 * b.st.units[0].maxHp;
+    b.ctx.touch(0);
+    expect(b.ctx.stats(0).CR!).toBeCloseTo(below + 0.15, 9);
+  });
+
+  it('姬子 行跡•星火: any attack (Skill, Ultimate, follow-up) can inflict Burn, not only the basic attack', () => {
+    const b = sim([{ characterId: '1003', technique: false }]);
+    const e = b.defs.findIndex((d) => d.side === 'enemy');
+    const origRandom = b.ctx.random;
+    b.ctx.random = () => 0.1; // burn roll succeeds
+    b.defs[0].kit.abilities.skill.use(b.ctx, 0, [e]);
+    expect(b.ctx.status(e, 'himeko:burn')).toBeDefined();
+    b.ctx.removeStatus(e, 'himeko:burn');
+    b.st.units[0].energy = 120;
+    advance(b, { ults: () => [{ unit: 0, ability: 'ult', targets: [] }], action: () => ({ ability: 'basic', targets: [] }) });
+    expect(b.ctx.status(e, 'himeko:burn')).toBeDefined();
+    b.ctx.random = origRandom;
   });
 });

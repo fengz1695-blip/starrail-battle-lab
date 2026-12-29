@@ -1351,8 +1351,6 @@ export function himekoKit(char: CharacterData): Kit {
       if (target === undefined) return;
       const l = lv(ctx, self, 'basic');
       ctx.attack(self, target, atkHit(el, 'basic', sv(char, 'basic', l, 0), char.skills.basic?.toughness ?? 10), 'basic', char.skills.basic?.name);
-      // Bonus ability 星火: 50% base chance to Burn (30% ATK Fire DoT for 2 turns).
-      if (ctx.alive(target)) tryDebuff(ctx, self, target, { id: 'himeko:burn', name: '灼燒', kind: 'dot', turns: 2, dot: { element: 'Fire', name: '灼燒', scaling: { ATK: 0.3 } } }, 0.5);
     },
   };
   const skill: Ability = {
@@ -1439,6 +1437,11 @@ export function himekoKit(char: CharacterData): Kit {
       if (enemies.length === 0) return { ability: 'basic', targets: [] };
       return ctx.st.sp >= 1 ? { ability: 'skill', targets: [enemies[0]] } : { ability: 'basic', targets: [enemies[0]] };
     },
+    stats: (ctx, self) => {
+      // 行跡•道標: at or above 80% HP, CRIT Rate +15%.
+      const u = ctx.unit(self);
+      return u.maxHp > 0 && u.hp / u.maxHp >= 0.8 - 1e-9 ? { CR: 0.15 } : {};
+    },
     modifyHit: (ctx, self, mods, target, hit) => {
       if (!ctx.isEnemy(target) || hit.kind === 'break' || hit.kind === 'dot') return;
       // Bonus ability 灼熱: skill deals +20% DMG to burning enemies.
@@ -1449,6 +1452,15 @@ export function himekoKit(char: CharacterData): Kit {
     on: (event, ctx, self) => {
       if (event.type === 'break' && ctx.isEnemy(event.target)) addCharge(ctx, self, 1);
       if (event.type === 'afterAttack' && ALLY_ATTACKS.has(event.kind) && ctx.def(event.unit).side === 'ally' && ctx.alive(self)) {
+        // Bonus ability 星火: after Himeko's own attack (any kind), 50% base chance to Burn one of the
+        // enemies hit (30% ATK Fire DoT for 2 turns).
+        if (event.unit === self) {
+          const hit = event.targets.filter((t) => ctx.isEnemy(t) && ctx.alive(t));
+          if (hit.length) {
+            const t = hit[Math.min(hit.length - 1, Math.floor(ctx.random() * hit.length))];
+            tryDebuff(ctx, self, t, { id: 'himeko:burn', name: '灼燒', kind: 'dot', turns: 2, dot: { element: 'Fire', name: '灼燒', scaling: { ATK: 0.3 } } }, 0.5);
+          }
+        }
         const state = modState<State>(ctx, self, id);
         if (state.charges >= maxCharges(ctx, self)) {
           state.charges = 0;
@@ -5517,7 +5529,7 @@ export function weltKit(char: CharacterData): Kit {
   const skillHit = (ctx: Ctx, self: number, target: number, mult: number, slowChance: number, name: string): void => {
     ctx.attack(self, target, atkHit(el, 'skill', mult, 10, { name }), 'skill', name);
     if (!ctx.alive(target)) return;
-    tryDebuff(ctx, self, target, { id: 'welt:slow', name: '減速', kind: 'debuff', stats: { SPD_P: -0.1 }, turns: 2 }, slowChance + (eid(ctx, self) >= 4 ? 0.35 : 0));
+    tryDebuff(ctx, self, target, { id: 'welt:slow', name: '減速', kind: 'debuff', stats: { SPD_P: -0.1 }, turns: 2 }, slowChance);
     talentHit(ctx, self, target);
   };
 
@@ -5562,12 +5574,21 @@ export function weltKit(char: CharacterData): Kit {
       const main = svK(ctx, self, 'skill', l, 0);
       const extraMult = enh ? svp(char.enhanced?.skills.skill?.params, l, 1) : main;
       const slowBase = enh ? svp(char.enhanced?.skills.skill?.params, l, 2) : sv(char, 'skill', l, 1);
-      const extraHits = (enh ? 4 : 2) + (eid(ctx, self) >= 6 ? 1 : 0);
-      skillHit(ctx, self, first, main, slowBase, char.skills.skill?.name ?? 'skill');
+      const slowChance = slowBase + (!enh && eid(ctx, self) >= 4 ? 0.35 : 0);
+      const extraHits = (enh ? 4 : 2) + (!enh && eid(ctx, self) >= 6 ? 1 : 0);
+      const e1Hit = new Set<number>();
+      const maybeEnhE1 = (target: number): void => {
+        if (!enh || eid(ctx, self) < 1 || !ctx.alive(target) || !weightlessOf(ctx, target) || e1Hit.has(target)) return;
+        e1Hit.add(target);
+        ctx.hit(self, target, { element: el, kind: 'additional', scaling: { ATK: 0.4 * svK(ctx, self, 'ult', lv(ctx, self, 'ult'), 0) }, name: '名的傳承' });
+      };
+      skillHit(ctx, self, first, main, slowChance, char.skills.skill?.name ?? 'skill');
+      maybeEnhE1(first);
       for (let h = 0; h < extraHits; h++) {
         const t = randomFoe(ctx, self);
         if (t < 0) break;
-        skillHit(ctx, self, t, extraMult, slowBase, `${char.skills.skill?.name ?? 'skill'}·彈射`);
+        skillHit(ctx, self, t, extraMult, slowChance, `${char.skills.skill?.name ?? 'skill'}·彈射`);
+        maybeEnhE1(t);
       }
       const mainTarget = ctx.alive(first) ? first : -1;
       if (mainTarget < 0) return;
@@ -5591,7 +5612,14 @@ export function weltKit(char: CharacterData): Kit {
       const l = lv(ctx, self, 'ult');
       const enh = isEnh(ctx, self);
       const enemies = ctx.enemiesOf(self);
-      if (enemies.length) ctx.attack(self, enemies, atkHit(el, 'ult', svK(ctx, self, 'ult', l, 0), char.skills.ult?.toughness ?? 20), 'ult', char.skills.ult?.name);
+      // 加強 E1: track 失重 targets already present before this ultimate (the ultimate applies 失重 afterwards).
+      const weightlessBefore = enh && eid(ctx, self) >= 1 ? new Set(enemies.filter((t) => weightlessOf(ctx, t))) : new Set<number>();
+      const ultMult = svK(ctx, self, 'ult', l, 0);
+      if (enemies.length) ctx.attack(self, enemies, atkHit(el, 'ult', ultMult, char.skills.ult?.toughness ?? 20), 'ult', char.skills.ult?.name);
+      // 加強 E1 名的傳承: Skill/Ultimate hits on 失重 targets deal an extra 40% of the ultimate multiplier.
+      for (const t of weightlessBefore) {
+        if (ctx.alive(t)) ctx.hit(self, t, { element: el, kind: 'additional', scaling: { ATK: 0.4 * ultMult }, name: '名的傳承' });
+      }
       // 禁錮: 100% base chance, 1 turn; the target is delayed and slowed by 10% while imprisoned.
       const baseDelay = sv(char, 'ult', l, 1);
       const enhDelay = svp(char.enhanced?.skills.ult?.params, l, 1);
@@ -5607,9 +5635,17 @@ export function weltKit(char: CharacterData): Kit {
         if (landed) ctx.delay(t, enh ? enhDelay : baseDelay);
       }
       if (enh) {
-        // 失重: all enemies take −40% DEF and −5% SPD for 2 turns (enhanced talent).
+        // 失重: all enemies take −40% DEF and −5% SPD for 2 turns (enhanced talent); E4 adds −30% all-type RES.
         for (const t of ctx.enemiesOf(self)) {
-          if (ctx.alive(t)) ctx.apply(t, { id: 'welt:weightless', name: '失重', kind: 'debuff', stats: { DEF_P: -0.4, SPD_P: -0.05 }, turns: 2 }, self);
+          if (ctx.alive(t)) {
+            ctx.apply(t, {
+              id: 'welt:weightless',
+              name: '失重',
+              kind: 'debuff',
+              stats: { DEF_P: -0.4, SPD_P: -0.05, ...(eid(ctx, self) >= 4 ? { RES_PEN: 0.3 } : {}) },
+              turns: 2,
+            }, self);
+          }
         }
         ctx.restoreEnergy(self, 5, '行跡·裁決');
       } else {
@@ -5620,8 +5656,8 @@ export function weltKit(char: CharacterData): Kit {
         // 審判 (basic): the ultimate restores 10 Energy.
         ctx.restoreEnergy(self, 10, '行跡·審判');
       }
-      // E1 名的傳承: the next 2 basic attacks or skills gain an extra additional hit.
-      if (eid(ctx, self) >= 1) state.e1Left = 2;
+      // E1 名的傳承: the next 2 basic attacks or skills gain an extra additional hit (base kit only).
+      if (!enh && eid(ctx, self) >= 1) state.e1Left = 2;
     },
   };
   const technique: Ability = {
@@ -5657,6 +5693,11 @@ export function weltKit(char: CharacterData): Kit {
         // 裁決 (basic): +20% DMG against weakness-broken enemies.
         if (ctx.isEnemy(target) && ctx.unit(target).broken) mods.dmgBoost += 0.2;
         return;
+      }
+      // 加強 E6: Skill/Ultimate hits on slowed enemies get +30% CRIT Rate and +60% CRIT DMG.
+      if (eid(ctx, self) >= 6 && ctx.isEnemy(target) && (hit.kind === 'skill' || hit.kind === 'ult') && isSlowed(ctx, target)) {
+        mods.critRate += 0.3;
+        mods.critDmg += 0.6;
       }
       if (hit.kind === 'break' || !hit.scaling?.ATK) return;
       // 加強 裁決: Effect Hit Rate above 40% grants +20% ATK per 10% over, up to +80%.

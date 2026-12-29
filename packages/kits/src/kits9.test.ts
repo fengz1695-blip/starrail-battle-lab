@@ -484,4 +484,39 @@ describe('Welt kit (slows, 禁錮, 失重; base and enhanced)', () => {
     const hit = b.ctx.hit(0, e, { element: 'Imaginary', kind: 'basic', scaling: { ATK: 1 } })[0];
     expect(hit.breakdown.base).toBeCloseTo(atk + baseAtk * 0.2, 3);
   });
+
+  it('enhanced eidolons: E1 detonates 失重 targets per hit, E4 gives 失重 enemies −30% all-type RES (and no base slow-chance bonus), E6 gives +30% CR / +60% CD against slowed targets', () => {
+    const b = createSimulation({ team: [{ characterId: '1004', enhanced: true, eidolon: 6, technique: false }], enemies: [enemyDef('1002011')] }, { log: true, startEnergyRatio: 0 });
+    const e = b.defs.findIndex((d) => d.side === 'enemy');
+    const atk = b.ctx.stats(0).ATK!;
+    // E4 is active (eidolon 6 includes E4), so no base E4 slow-chance bonus: with random 0.8 the
+    // enhanced Skill's 75% base chance must miss (0.8 >= 0.75; the old +35% would have guaranteed it).
+    const origRandom = b.ctx.random;
+    b.ctx.random = () => 0.8;
+    b.st.units[0].energy = 120;
+    advance(b, { ults: () => [{ unit: 0, ability: 'ult', targets: [] }], action: () => ({ ability: 'basic', targets: [] }) });
+    const w = b.ctx.status(e, 'welt:weightless')!;
+    expect(w.stats!.RES_PEN).toBeCloseTo(0.3, 9);
+    b.st.log.length = 0;
+    b.defs[0].kit.abilities.skill.use(b.ctx, 0, [e]);
+    expect(b.ctx.status(e, 'welt:slow')).toBeUndefined();
+    // E1: one 名的傳承 additional hit per 失重 target per Skill (not per bounce): 0.4 × 162% ult
+    // multiplier (ultimate Lv 12 with E5, part of E6).
+    const e1 = hitsNamed(b, '名的傳承');
+    expect(e1).toHaveLength(1);
+    expect(num(e1[0], 'base')).toBeCloseTo(atk * 0.4 * 1.62, 4);
+    // No base E6 extra bounce and no base 審判/E1 double counting beyond the enhanced kit.
+    expect(hitsNamed(b, '虛空斷界·彈射').length).toBe(4);
+    b.ctx.random = origRandom;
+    // E6: Skill hit against a slowed target gets +30% CR and +60% CD. Remove 失重 first (it is itself a
+    // 5% slow) so the plain comparison hit is not slowed.
+    b.ctx.apply(e, { id: 'welt:slow', name: '減速', kind: 'debuff', stats: { SPD_P: -0.1 }, turns: 2 }, 0);
+    const slowed = b.ctx.hit(0, e, { element: 'Imaginary', kind: 'skill', scaling: { ATK: 1 } })[0].breakdown;
+    b.ctx.removeStatus(e, 'welt:slow');
+    b.ctx.removeStatus(e, 'welt:weightless');
+    b.ctx.removeStatus(e, 'welt:imprison');
+    const plain = b.ctx.hit(0, e, { element: 'Imaginary', kind: 'skill', scaling: { ATK: 1 } })[0].breakdown;
+    expect(slowed.critRate - plain.critRate).toBeCloseTo(0.3, 9);
+    expect(slowed.critDmg - plain.critDmg).toBeCloseTo(0.6, 9);
+  });
 });
