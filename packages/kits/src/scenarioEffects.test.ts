@@ -170,4 +170,24 @@ describe('endgame environment effects', () => {
     expect(getScenarioEffectSupport({ name: '完全未知', desc: '造成伤害提高999%。' }).status).toBe('none');
     expect(getScenarioEffectSupport({ name: '清扫时间', desc: '普攻提高。' }).status).toBe('none');
   });
+
+  it('出奇制胜 counts characters and active memosprites, excluding non-memosprite summons and off-field units', () => {
+    const effect = { name: '出奇制胜', desc: '当前在场的我方目标数量不等于4时，我方全体造成的伤害提高60%。' };
+    // A four-character team with Jing Yuan's Lightning-Lord still has four targets on the field.
+    const withSummon = createSimulation(peak([effect], ['1102', '1101', '1103', '1204']), { log: false, techniques: false, battleStart: false });
+    const lord = withSummon.defs.findIndex((def) => def.side === 'ally' && def.summon && !def.memosprite);
+    expect(lord).toBeGreaterThanOrEqual(0);
+    expect(withSummon.ctx.alive(lord)).toBe(true);
+    const plainFour = createSimulation(peak([effect], ['1102', '1101', '1103', '1104']), { log: false, techniques: false, battleStart: false });
+    expect(getStats(withSummon, 0).DMG_P ?? 0).toBeCloseTo(getStats(plainFour, 0).DMG_P ?? 0, 9);
+    // A three-character team with Cyrene's off-field Demiurge still counts as three and keeps +60%.
+    const plainThree = createSimulation(peak([effect], ['1415', '1102', '1101']), { log: false, techniques: false, battleStart: false });
+    const withDemiurge = createSimulation(peak([effect], ['1415', '1102', '1101']), { log: false, techniques: false, battleStart: false });
+    const demiurge = withDemiurge.defs.findIndex((def) => def.kit.id === 'cyrene-demiurge');
+    expect(demiurge).toBeGreaterThanOrEqual(0);
+    expect(withDemiurge.ctx.summonMemosprite(demiurge)).toBe(true);
+    expect(withDemiurge.ctx.isOffField(demiurge)).toBe(true);
+    expect(getStats(withDemiurge, 1).DMG_P ?? 0).toBeCloseTo(getStats(plainThree, 1).DMG_P ?? 0, 9);
+    expect(getStats(withDemiurge, 1).DMG_P ?? 0).toBeGreaterThanOrEqual(0.6 - 1e-9);
+  });
 });

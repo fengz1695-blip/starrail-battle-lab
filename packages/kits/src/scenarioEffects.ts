@@ -101,12 +101,19 @@ function isCharacter(ctx: Ctx, index: number): boolean {
   return def.side === 'ally' && !def.summon && !def.countdown;
 }
 
-/** Allies currently on the field, summons and memosprites included ("当前在场的我方目标"). */
+/**
+ * Allies currently on the field ("当前在场的我方目标"): living characters plus active deployed
+ * memosprites. Non-memosprite summons (神君, 帳帳, 浮元, 龍靈, 鯊牙布 …) and off-field units
+ * (e.g. 德謬歌) are not counted.
+ */
 function onFieldAllies(ctx: Ctx): number {
   let count = 0;
   for (let i = 0; i < ctx.count(); i++) {
     const def = ctx.def(i);
-    if (def.side === 'ally' && !def.countdown && ctx.alive(i)) count += 1;
+    if (def.side !== 'ally' || def.countdown || !ctx.alive(i)) continue;
+    if (def.summon && !def.memosprite) continue;
+    if (ctx.isOffField(i)) continue;
+    count += 1;
   }
   return count;
 }

@@ -151,8 +151,8 @@
 ## V16 分支 2026-12-29 本機驗證紀錄
 
 - `npx tsc --noEmit`：通過（無錯誤輸出）。
-- `npx vitest run`：`93 passed (93)`、`954 passed (954)`。
-- `npm run build`：成功（`built in 6.11s`）。
+- `npx vitest run`：`93 passed (93)`、`977 passed (977)`。
+- `npm run build`：成功（`built in 5.63s`）。
 - `npm run validate:data`：未執行（缺完整 `.cache/raw` 與 manifest 的重新核對），不宣稱 hash 驗證結果。
-- 本分支同時完成審計清單 P0–P2 與清單三的內容建模（1514 艾蓮、1515 耀嘉音、零號連線與鯊牙布、光錐 23066／23067、昔漣五首黃金裔詩篇、晴歌【特邀嘉賓】限制、Archer 2 戰技點與米遊社表格解析），詳細逐條記錄見 `docs/VALIDATION.md` §83–§85。
+- 本分支同時完成審計清單 P0–P2 與清單三的內容建模（1514 艾蓮、1515 耀嘉音、零號連線與鯊牙布、光錐 23066／23067、昔漣五首黃金裔詩篇、晴歌【特邀嘉賓】限制、Archer 2 戰技點與米遊社表格解析），並完成 Gemini 審查第一至四階段修正（引擎行動條與憶靈 Buff、昔漣詩篇／聯動角、Boss 腳本與專屬首領 AI、終局環境與前端配裝），詳細逐條記錄見 `docs/VALIDATION.md` §83–§90。
 

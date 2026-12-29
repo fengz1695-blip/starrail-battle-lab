@@ -13,6 +13,8 @@
 
 - Gemini 審查當下（本輪修改前）：93 個測試檔、954 項測試通過；`npx tsc --noEmit` 0 錯誤；`npm run build` 成功。
 - 完成第一階段後：93 個測試檔、**957 項測試**通過；`npx tsc --noEmit` 0 錯誤；`npm run build` 成功。
+- 完成第二階段後：93 個測試檔、**965 項測試**通過；`npx tsc --noEmit` 0 錯誤；`npm run build` 成功。
+- 完成第三、四階段後：93 個測試檔、**977 項測試**通過；`npx tsc --noEmit` 0 錯誤；`npm run build` 成功（5.63s）。
 
 ## 藿藿（1217）專項檢查
 
@@ -35,7 +37,7 @@
 | 5 | 死龍、長夜、德謬歌 `base.HP=0`、衣匠與晴空樂手 `base.SPD=0`，百分比 Buff 乘 0 | 屬實。`stats.ts` finalize 為 `base*(1+percent)+preFlat+postFlat`，需在 `statsFrom` 轉換 | `castorice.ts`／`evernight.ts`／`cyrene.ts` 的 `statsFrom` 補 `HP_C`，`aglaea.ts`／`robinSummeretto.ts` 補 `SPD_C`；`bugfixes.test.ts` 驗證衣匠 SPD_P 縮放 |
 | 6 | 緹寶／阮•梅／知更鳥／花火與團隊型遺器以 `alliesOf` 套用，憶靈完全吃不到；`323` 誤把一般召喚物當憶靈、`321` 把界外德謬歌算進在場人數 | 屬實。`alliesOf` 排除召喚物；`memospriteSummon` 也無補掛 | 新增 `hasOwnMemosprite`；`isActiveSummon` 排除 `isOffField`；角色隊伍 Buff 與 `relicConditions.ts`／`relicExpansion.ts` 隊伍套用迴圈改用 `teamTargetsOf`，叫出憶靈時由 `memospriteSummon` 補掛；123／124／127 改用憶靈專屬判定，323 改用 `hasOwnMemosprite`。`equipmentExpansion.test.ts` 更新為長夜（憶靈）測試；`bugfixes.test.ts` 新增憶靈 Buff 測試 |
 
-## 第二階段（待修，已核對方向）
+## 第二階段（已修復，含回歸測試）
 
 | # | Gemini 指出的問題 | 狀態 |
 | --- | --- | --- |
@@ -50,28 +52,28 @@
 | 15 | 光錐 23067 在 `ult` 事件（施放前）觸發，應在 `abilityEnd` + `kind === 'ult'` | ✅ 已修復（第二階段） |
 | 16 | Archer A6 在自身回合獲得時 `turns:1` 無 `skipTick`，當回合結束立即消失 | ✅ 已修復（第二階段） |
 
-## 第三階段（待修，已核對方向）
+## 第三階段（已修復，含回歸測試）
 
 | # | Gemini 指出的問題 | 狀態 |
 | --- | --- | --- |
-| 17 | `bossScript.ts` 擴散攻擊（blast）負面效果只施加主目標 | 待修 |
-| 18 | 弱點擊破未打斷 `state.charged`／`CHARGE_STATUS` 與可可利亞 P2 蓄力 | 待修 |
-| 19 | 彈射技能（bounce）預先抽完目標且 `targets` 重複，導致擊殺後不重選、被動重複計數（如砂金盲注） | 待修 |
-| 20 | 黑潮蝕斧 `onAllyDown` 強制額外回合未處理控制狀態與原行動條 | 待修 |
-| 21 | 詭弈砂金：本體未 offField、骰子缺 `minHp=1`、憶靈攻擊未計分、勝利未呼叫 `activateUltimate` | 待修 |
-| 22 | 呼雷：進月狂當次攻擊多疊 2 層怒意；施放月狂大招後怒意清 0 而非重置為 4 層 | 待修 |
-| 23 | 傑帕德反擊：`counterArmed=false` 時機過晚可重入、未排除 DoT／擊破／界外傷害、被擊破或凍結仍反擊 | 待修 |
-| 24 | `sequenceSkillIds` 敵人轉階段後用全域 `u.turns` 取模，未重置新階段序列 | 待修 |
+| 17 | `bossScript.ts` 擴散攻擊（blast）負面效果只施加主目標 | ✅ 已修復（第三階段） |
+| 18 | 弱點擊破未打斷 `state.charged`／`CHARGE_STATUS` 與可可利亞 P2 蓄力 | ✅ 已修復（第三階段） |
+| 19 | 彈射技能（bounce）預先抽完目標且 `targets` 重複，導致擊殺後不重選、被動重複計數（如砂金盲注） | ✅ 已修復（第三階段） |
+| 20 | 黑潮蝕斧 `onAllyDown` 強制額外回合未處理控制狀態與原行動條 | ✅ 已修復（第三階段） |
+| 21 | 詭弈砂金：本體未 offField、骰子缺 `minHp=1`、憶靈攻擊未計分、勝利未呼叫 `activateUltimate` | ✅ 已修復（第三階段） |
+| 22 | 呼雷：進月狂當次攻擊多疊 2 層怒意；施放月狂大招後怒意清 0 而非重置為 4 層 | ✅ 已修復（第三階段） |
+| 23 | 傑帕德反擊：`counterArmed=false` 時機過晚可重入、未排除 DoT／擊破／界外傷害、被擊破或凍結仍反擊 | ✅ 已修復（第三階段） |
+| 24 | `sequenceSkillIds` 敵人轉階段後用全域 `u.turns` 取模，未重置新階段序列 | ✅ 已修復（第三階段） |
 
-## 第四階段（待修，已核對方向）
+## 第四階段（已修復，含回歸測試）
 
 | # | Gemini 指出的問題 | 狀態 |
 | --- | --- | --- |
-| 25 | 終局環境【出奇制勝】把非憶靈召喚物與界外德謬歌算入在場人數 | 待修 |
-| 26 | `App.tsx` 缺 1514 於 `SUMMON_OWNER_IDS`，缺 1514／1515 預設配裝 | 待修 |
-| 27 | `docs/GAPS.md` 對全隊光環掛載與腳本數量的描述過時 | 待修 |
+| 25 | 終局環境【出奇制勝】把非憶靈召喚物與界外德謬歌算入在場人數 | ✅ 已修復（第四階段） |
+| 26 | `App.tsx` 缺 1514 於 `SUMMON_OWNER_IDS`，缺 1514／1515 預設配裝 | ✅ 已修復（第四階段） |
+| 27 | `docs/GAPS.md` 對全隊光環掛載與腳本數量的描述過時 | ✅ 已修復（第四階段） |
 
 ## 備註
 
 - 第一階段對「所有團隊型遺器」採統一管線修正（`syncPartyStatus`／`applyToAlliesOnce`／`applyAllies` 改用 `teamTargetsOf`，個別套裝以 `hasOwnMemosprite` 與憶靈清單判定）；後續階段補測試時會逐套核對實際覆蓋，不把 Gemini 的概括敘述當作已逐套證明。
-- 本記錄隨第一階段提交一併入庫；第二至第四階段完成後於 `docs/VALIDATION.md` 追加對應回歸測試與最終狀態。
+- 第一至第四階段已全數完成並補回歸測試；逐項記錄同步於 `docs/VALIDATION.md` §87–§90。
