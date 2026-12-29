@@ -86,6 +86,11 @@ export interface Module {
    */
   absorbExcessHpLoss?: (ctx: Ctx, self: number, target: number, excess: number) => number;
   /**
+   * Return true to cancel an action advance `target` (an allied unit) would receive from `self`
+   * (the acting unit), e.g. Robin Summeretto's 【特邀嘉賓】 holder cannot advance other allies.
+   */
+  preventActionAdvance?: (ctx: Ctx, self: number, target: number) => boolean;
+  /**
    * Adjusts (or suppresses, by returning 0) energy gained through the normal Energy system
    * (abilities, being hit, defeating enemies) before Energy Regeneration Rate is applied.
    * Used by characters whose ultimate is not powered by ordinary Energy (Acheron).

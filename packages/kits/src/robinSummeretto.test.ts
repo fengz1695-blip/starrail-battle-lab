@@ -166,6 +166,26 @@ describe('Robin • Summeretto (1512) and the 晴空樂手 memosprites', () => {
     expect(opts.every((o) => o.targets[0] !== 0)).toBe(true);
   });
 
+  it('【特邀嘉賓】 restriction: the holder cannot advance other allies while the status is held', () => {
+    const b = make([robin(), { characterId: '1101', technique: false }, xueyi]);
+    const bronya = 1;
+    const seele = 2;
+    b.ctx.apply(bronya, { id: 'robinSummer:guest', name: '特邀嘉賓', kind: 'buff', turns: 2 }, 0);
+    b.st.sp = 3;
+    const spd = b.ctx.stats(seele).SPD ?? 1;
+    onlyTurn(b, bronya);
+    b.st.units[seele].av = 300;
+    advance(b, { ults: () => [], action: () => ({ ability: 'skill', targets: [seele] }) });
+    expect(b.st.units[seele].av).toBeCloseTo(300, 6); // Bronya's 100% advance is blocked
+    // Once the status is gone, the same Skill advances Seele normally.
+    b.ctx.removeStatus(bronya, 'robinSummer:guest');
+    b.ctx.touch(bronya);
+    onlyTurn(b, bronya);
+    b.st.units[seele].av = 300;
+    advance(b, { ults: () => [], action: () => ({ ability: 'skill', targets: [seele] }) });
+    expect(b.st.units[seele].av).toBeCloseTo(300 - b.rules.cycleAv / spd, 5);
+  });
+
   it('A1 gives the ally that grants 氣氛 an ATK (Max HP share) or CRIT DMG buff; A2 【律動】 restores 3 Energy on the first 氣氛 gain of a turn', () => {
     // 1102 has more ATK than Robin → ATK_C = Robin Max HP × (16% + 氣氛 × 0.4%).
     const b = make();

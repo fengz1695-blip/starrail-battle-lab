@@ -1,4 +1,4 @@
-import type { Ability, ActionCommand, Ctx, Element, Kit, Stats, UnitDef } from '../../engine/src/index.ts';
+import type { Ability, ActionCommand, Ctx, Element, Kit, Module, Stats, UnitDef } from '../../engine/src/index.ts';
 import { addStats } from '../../engine/src/index.ts';
 import type { CharacterData } from '../../data/src/index.ts';
 import { eid, modState, skLevel, sv, type SkillKind } from './helpers.ts';
@@ -597,6 +597,29 @@ export function robinSummerettoCountdownDef(masterIndex: number, level: number, 
     countdown: true,
     master: masterIndex,
     kit,
+  };
+}
+
+/**
+ * 【特邀嘉賓】 restriction: the holder (and its summons) cannot make any other allied target
+ * gain action advance while the status is held.
+ */
+export function robinSummerettoGuestAura(): Module {
+  return {
+    id: 'aura:1512guest',
+    name: '知更鳥•晴歌·特邀嘉賓',
+    preventActionAdvance: (ctx, self, target) => {
+      if (ctx.def(target).side !== 'ally') return false;
+      let holder = -1;
+      if (ctx.status(self, GUEST)) holder = self;
+      else if (ctx.def(self).summon) {
+        // Summons belong to their static owner (a dynamic master, e.g. 龍靈's 同袍, is not the owner).
+        const master = ctx.def(self).master ?? ctx.masterOf(self) ?? -1;
+        if (master >= 0 && ctx.status(master, GUEST)) holder = master;
+      }
+      if (holder < 0) return false;
+      return target !== holder && target !== self;
+    },
   };
 }
 

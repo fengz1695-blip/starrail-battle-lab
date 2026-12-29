@@ -170,6 +170,18 @@ export function heal(b: Battle, src: number, target: number, scaling: Scaling, f
 export function advanceUnit(b: Battle, i: number, fraction: number): void {
   const u = b.st.units[i];
   if (!u.deployed || !u.alive || fraction <= 0 || cannotAct(b, i) || isOffField(b, i)) return;
+  // An acting unit's module can block it from granting action advance to other allies
+  // (e.g. 【特邀嘉賓】: the holder cannot advance other allies).
+  const source = b.trace.actor;
+  if (source >= 0 && source < b.defs.length && source !== i) {
+    const sourceMods = b.mods[source] ?? [];
+    for (let k = 0; k < sourceMods.length; k++) {
+      if (sourceMods[k].preventActionAdvance?.(b.ctx, source, i)) {
+        push(b, 'info', `${b.defs[source].name} 無法使 ${b.defs[i].name} 獲得行動提前`, { unit: source, target: i, data: { blockedAdvance: true } });
+        return;
+      }
+    }
+  }
   if (i === b.st.current) {
     u.nextAdvance = Math.min(1, u.nextAdvance + fraction);
     return;

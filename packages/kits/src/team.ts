@@ -833,6 +833,8 @@ function teamAuraModules(team: AllyBuildConfig[]): Module[] {
   if (ids.has('1513')) out.push(teamFeature<() => Module>('1513', 'shajinTeamAura')());
   // --- Astra Yao (1515): 不夜巡演 DMG%, E2 切分音 CRIT DMG, E6 結界 RES PEN, talent Basic DMG per 切分音 ---
   if (ids.has('1515')) out.push(teamFeature<() => Module>('1515', 'astraTeamAura')());
+  // --- Robin • Summeretto (1512): 【特邀嘉賓】 holder cannot advance other allies ---
+  if (ids.has('1512')) out.push(teamFeature<() => Module>('1512', 'robinSummerettoGuestAura')());
   // --- Cyrene (1415): talent DMG% for all allies and A3 (+20% DMG while her SPD is ≥ 180) ---
   if (ids.has('1415')) out.push(teamFeature<() => Module>('1415', 'cyreneTeamDmgAura')());
   // --- Evernight (1413) E6: while she is on the field, all allies gain +20% all-type RES PEN ---
