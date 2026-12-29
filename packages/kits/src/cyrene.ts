@@ -494,6 +494,8 @@ function demiurgeStatsFrom(ctx: Ctx, self: number, pool: Readonly<Stats>): Stats
   return {
     ATK_C: md.base.ATK * (pool.ATK_P ?? 0),
     DEF_C: md.base.DEF * (pool.DEF_P ?? 0),
+    // base.HP is 0; percentage Max HP buffs scale the derived Max HP (昔漣's Max HP).
+    HP_C: (ctx.unit(master).maxHp ?? 0) * (pool.HP_P ?? 0),
     // A3 三相的因果: 昔漣 & 德謬歌 Ice RES PEN per SPD above 180 (max 60).
     Ice_RES_PEN: A3_PARAMS[2] * Math.min(A3_PARAMS[3], Math.max(0, (ctx.stats(master).SPD ?? 0) - A3_PARAMS[0])),
   };

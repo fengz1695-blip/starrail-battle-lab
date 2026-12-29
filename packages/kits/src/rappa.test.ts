@@ -50,7 +50,8 @@ describe('Rappa (1317)', () => {
       defs[ei].enemy!.maxToughness = 120;
     });
     b.st.units[0].energy = 140;
-    for (let i = 0; i < b.defs.length; i++) b.st.units[i].av = 10000;
+    b.st.units[0].av = 0;
+    for (let i = 1; i < b.defs.length; i++) b.st.units[i].av = 10000;
     const st = b.st.units[0].mods[0] as RappaState;
     advance(b, { ults: () => [{ unit: 0, ability: 'ult', targets: [e] }], action: () => { throw new Error('x'); } });
     expect(b.ctx.status(0, 'rappa:seal')?.stats?.DEF_PEN).toBeCloseTo(0.15, 6); // E1

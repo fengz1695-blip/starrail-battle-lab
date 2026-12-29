@@ -49,6 +49,8 @@ export interface Battle {
   trace: {
     /** Unit using the ability that is currently resolving. */
     actor: number;
+    /** Module owner whose callback (or ability) is currently resolving, used as the source of action advances. */
+    effectOwner: number;
     /** Enemies hit by that ability so far (basic attacks regenerate more energy against crowds). */
     enemiesHit: number[];
     /** True while inside `emit()`, so reactive attacks in `on()` handlers run as distinct attack actions. */
@@ -194,7 +196,10 @@ export function syncSpeed(b: Battle, i: number): void {
   const u = b.st.units[i];
   const spd = stats(b, i).SPD ?? 0;
   if (spd === u.spd) return;
-  if (u.spd > 0 && spd > 0 && i !== b.st.current && u.deployed) u.av = (u.av * u.spd) / spd;
+  if (u.spd > 0 && spd > 0 && u.deployed) {
+    if (i !== b.st.current) u.av = (u.av * u.spd) / spd;
+    if (u.resumeAv !== undefined) u.resumeAv = (u.resumeAv * u.spd) / spd;
+  }
   u.spd = spd;
 }
 
@@ -205,14 +210,21 @@ export function syncAll(b: Battle): void {
 /** Send an event to every module of every unit. */
 export function emit(b: Battle, event: GameEvent): void {
   const prev = b.trace.inEmit;
+  const prevOwner = b.trace.effectOwner;
   b.trace.inEmit = true;
   try {
     const mods = b.mods;
     for (let i = 0; i < mods.length; i++) {
       const list = mods[i];
-      for (let k = 0; k < list.length; k++) list[k].on?.(event, b.ctx, i);
+      for (let k = 0; k < list.length; k++) {
+        const hook = list[k].on;
+        if (!hook) continue;
+        b.trace.effectOwner = i;
+        hook(event, b.ctx, i);
+      }
     }
   } finally {
+    b.trace.effectOwner = prevOwner;
     b.trace.inEmit = prev;
   }
 }

@@ -192,7 +192,7 @@ export function createBattle(defs: UnitDef[], options: BattleOptions = {}, rules
     rules: mergedRules,
     st: createState(defs, resolved.seed, mergedRules.firstCycleAv ?? 150),
     ctx: undefined as unknown as Ctx,
-    trace: { actor: -1, enemiesHit: [], inEmit: false, coalesce: null, toughLog: [] },
+    trace: { actor: -1, effectOwner: -1, enemiesHit: [], inEmit: false, coalesce: null, toughLog: [] },
   };
   b.ctx = createContext(b);
   b.refillWave = () => void spawnWaveEnemies(b, b.st.wave, true);
@@ -202,7 +202,7 @@ export function createBattle(defs: UnitDef[], options: BattleOptions = {}, rules
 
 /** An independent copy that shares the static definitions. Cheap enough for search to branch on. */
 export function cloneBattle(b: Battle): Battle {
-  const clone: Battle = { ...b, st: structuredClone(b.st), trace: { actor: -1, enemiesHit: [], inEmit: false, coalesce: null, toughLog: [] } };
+  const clone: Battle = { ...b, st: structuredClone(b.st), trace: { actor: -1, effectOwner: -1, enemiesHit: [], inEmit: false, coalesce: null, toughLog: [] } };
   clone.ctx = createContext(clone);
   clone.refillWave = () => void spawnWaveEnemies(clone, clone.st.wave, true);
   return clone;
@@ -275,8 +275,9 @@ function drainFua(b: Battle): void {
 
 /** Execute one ability end to end: its effects, queued follow-ups, then skill points and energy. */
 function perform(b: Battle, i: number, ability: Ability, targets: number[], via: 'turn' | 'ult' | 'fua' | 'technique'): void {
-  const outer = { actor: b.trace.actor, enemiesHit: b.trace.enemiesHit };
+  const outer = { actor: b.trace.actor, effectOwner: b.trace.effectOwner, enemiesHit: b.trace.enemiesHit };
   b.trace.actor = i;
+  b.trace.effectOwner = i;
   b.trace.enemiesHit = [];
   const evKind = ability.kind as 'basic' | 'skill' | 'ult' | 'fua' | 'technique';
   const evVia = via as 'turn' | 'ult' | 'fua' | 'technique';
@@ -334,6 +335,7 @@ function perform(b: Battle, i: number, ability: Ability, targets: number[], via:
   emit(b, { type: 'abilityEnd', unit: i, ability: ability.id, kind: evKind, via: evVia });
   b.trace.toughLog.length = 0;
   b.trace.actor = outer.actor;
+  b.trace.effectOwner = outer.effectOwner;
   b.trace.enemiesHit = outer.enemiesHit;
 }
 
@@ -664,7 +666,9 @@ function endTurn(b: Battle, i: number): void {
     // advances everyone else's clocks, but must not receive a fresh action bar.
     const elapsed = u.av;
     for (let k = 0; k < st.units.length; k++) {
-      if (k !== i && st.units[k].deployed && !isOffField(b, k)) st.units[k].av = Math.max(0, st.units[k].av - elapsed);
+      if (k === i || !st.units[k].deployed || isOffField(b, k)) continue;
+      st.units[k].av = Math.max(0, st.units[k].av - elapsed);
+      if (st.units[k].resumeAv !== undefined) st.units[k].resumeAv = Math.max(0, st.units[k].resumeAv! - elapsed);
     }
     st.totalAv += elapsed;
     let rem = elapsed;
@@ -682,6 +686,13 @@ function endTurn(b: Battle, i: number): void {
       if (u.extraNext) {
         u.av = u.scheduledExtraAv ?? 0; // the accumulated advance waits for the natural turn after this extra one
         u.scheduledExtraAv = undefined;
+      } else if (st.currentIsExtra && u.resumeAv !== undefined) {
+        // Immediate extra turn over: restore the natural action bar and apply advances/delays from the extra turn.
+        const advance = Math.min(1, Math.max(-1, u.nextAdvance));
+        const fullBar = spd > 0 ? b.rules.cycleAv / spd : Number.POSITIVE_INFINITY;
+        u.av = Number.isFinite(fullBar) ? Math.max(0, u.resumeAv - advance * fullBar) : Number.POSITIVE_INFINITY;
+        u.resumeAv = undefined;
+        u.nextAdvance = 0;
       } else {
         // nextAdvance may be negative (delays applied to the current actor); clamp to one full bar.
         const advance = Math.min(1, Math.max(-1, u.nextAdvance));
@@ -694,6 +705,7 @@ function endTurn(b: Battle, i: number): void {
       // A defeated unit remains deployed for logs/target history, but never acts again.
       u.av = Number.POSITIVE_INFINITY;
       u.extraNext = false;
+      u.resumeAv = undefined;
       u.scheduledExtraAv = undefined;
       u.nextAdvance = 0;
     }

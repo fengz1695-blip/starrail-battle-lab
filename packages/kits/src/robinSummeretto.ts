@@ -459,10 +459,16 @@ function memoStatsFrom(ctx: Ctx, self: number, pool: Readonly<Stats>, char: Char
   if (master < 0) return undefined;
   const md = ctx.def(master);
   const tl = rslLv(ctx, master, char, 'talent');
+  const st = stateOf(ctx, master);
+  const mk = modState<MemoState>(ctx, self, ctx.def(self).kit.id);
+  let spd = st.fever && mk.baseSpd > 0 ? mk.baseSpd : 0;
+  if (spd > 0 && eid(ctx, master) >= 4) spd *= 1 + E4_SPD + st.atmo * E4_SPD_PER_ATMO;
   return {
     ATK_C: md.base.ATK * (pool.ATK_P ?? 0),
     DEF_C: md.base.DEF * (pool.DEF_P ?? 0),
     HP_C: (ctx.unit(master).maxHp ?? 0) * sv(char, 'talent', tl, 0) * (pool.HP_P ?? 0),
+    // base.SPD is 0; percentage SPD buffs scale the derived 晴空樂手 speed.
+    SPD_C: spd * (pool.SPD_P ?? 0),
   };
 }
 
@@ -613,8 +619,8 @@ export function robinSummerettoGuestAura(): Module {
       let holder = -1;
       if (ctx.status(self, GUEST)) holder = self;
       else if (ctx.def(self).summon) {
-        // Summons belong to their static owner (a dynamic master, e.g. 龍靈's 同袍, is not the owner).
-        const master = ctx.def(self).master ?? ctx.masterOf(self) ?? -1;
+        // Use the live dynamic master (e.g. 龍靈's current 【同袍】), not the initial static owner.
+        const master = ctx.masterOf(self) ?? -1;
         if (master >= 0 && ctx.status(master, GUEST)) holder = master;
       }
       if (holder < 0) return false;
@@ -686,7 +692,8 @@ export function robinSummerettoKit(char: CharacterData): Kit {
       if (target >= 0) {
         ctx.advance(target, Math.round(sv(char, 'ult', l, 0)));
         ctx.restoreEnergy(target, ctx.def(target).maxEnergy * sv(char, 'ult', l, 2), '躍入這片蔚藍狂想');
-        ctx.apply(target, { id: GUEST, name: '特邀嘉賓', kind: 'buff', turns: Math.round(sv(char, 'ult', l, 1)) }, self);
+        const guestTurns = Math.round(sv(char, 'ult', l, 1));
+        ctx.apply(target, { id: GUEST, name: '特邀嘉賓', kind: 'buff', turns: guestTurns, manualTurns: true, durationLabel: `${guestTurns} 回合（持有者回合開始遞減）` }, self);
       }
       // E6: during Fever the Ultimate stores a second cast.
       const st = stateOf(ctx, self);
@@ -758,6 +765,20 @@ export function robinSummerettoKit(char: CharacterData): Kit {
           }
           break;
         }
+        case 'turnStart': {
+          // 該角色每回合開始時持續回合數減1: decrement a holder's 【特邀嘉賓】 at its own turn start.
+          const guest = ctx.status(event.unit, GUEST);
+          if (guest) {
+            if (guest.remaining !== undefined) guest.remaining -= 1;
+            if (guest.remaining !== undefined && guest.remaining <= 0) {
+              ctx.removeStatus(event.unit, GUEST);
+              ctx.note(`${ctx.def(event.unit).name} 的【特邀嘉賓】結束`);
+            } else {
+              ctx.touch(event.unit);
+            }
+          }
+          break;
+        }
         case 'afterAttack': {
           if (!ctx.alive(self) || ctx.def(event.unit).side !== 'ally') break;
           const u = event.unit;
@@ -767,7 +788,7 @@ export function robinSummerettoKit(char: CharacterData): Kit {
           const viaSkill = event.kind === 'basic' || event.kind === 'skill' || event.kind === 'ult' || ud.memosprite === true;
           gainAtmo(ctx, self, char, 1, u, viaSkill);
           // 特邀嘉賓: the holder and its summons give 2 more 氣氛.
-          const master = ud.summon ? ud.master ?? -1 : u;
+          const master = ud.summon ? ctx.masterOf(u) ?? -1 : u;
           if (master >= 0 && ctx.status(master, GUEST)) gainAtmo(ctx, self, char, 2, u, false);
           break;
         }

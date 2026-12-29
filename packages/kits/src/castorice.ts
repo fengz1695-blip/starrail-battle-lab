@@ -439,6 +439,8 @@ function dragonStatsFrom(ctx: Ctx, self: number, pool: Readonly<Stats>): Stats |
   return {
     ATK_C: md.base.ATK * (pool.ATK_P ?? 0),
     DEF_C: md.base.DEF * (pool.DEF_P ?? 0),
+    // base.HP is 0; percentage Max HP buffs (e.g. 風堇's 雨過天晴, 救世主 4pc) scale the 新蕊-based HP.
+    HP_C: ctx.def(master).maxEnergy * (pool.HP_P ?? 0),
   };
 }
 

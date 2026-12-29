@@ -278,7 +278,9 @@ function teamAuraModules(team: AllyBuildConfig[]): Module[] {
         const rm = findRm(ctx);
         if (rm < 0) return undefined;
         const res: Stats = { BE: 0.2 };
-        if (self !== rm) {
+        const selfDef = ctx.def(self);
+        // Non-memosprite summons (神君, 帳帳, 浮元, 龍靈, 鯊牙布) have fixed/independent action bars.
+        if (self !== rm && (!selfDef.summon || selfDef.memosprite)) {
           const def = ctx.def(rm);
           const lvl = Math.min(15, skillLevel(rmChar, 'talent', def.skillLevels?.talent) + ((def.eidolon ?? 0) >= 3 ? 2 : 0));
           res.SPD_P = sv(rmChar, 'talent', lvl, 0);
@@ -420,7 +422,9 @@ function teamAuraModules(team: AllyBuildConfig[]): Module[] {
     out.push({
       id: 'aura:1217',
       name: '藿藿·禳命',
-      stats: (ctx) => {
+      stats: (ctx, self) => {
+        const sd = ctx.def(self);
+        if (sd.summon && !sd.memosprite) return undefined;
         for (let i = 0; i < ctx.count(); i++) {
           const d = ctx.def(i);
           if (d.kit.id === 'char:1217' && ctx.alive(i) && (d.eidolon ?? 0) >= 1 && ctx.status(i, 'huo:renling') !== undefined) return { SPD_P: 0.12 };

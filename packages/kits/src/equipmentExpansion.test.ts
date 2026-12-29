@@ -150,8 +150,8 @@ describe('relic expansion: cavern sets', () => {
   });
 
   it('123/124/127 interact with active summons; 125 heals trigger Ganyu; 126 ally targeting builds stacks', () => {
-    const with123 = simulate([{ characterId: '1204', technique: false, relics: set4('123') }]);
-    const without123 = simulate([{ characterId: '1204', technique: false }]);
+    const with123 = simulate([{ characterId: '1413', technique: false, relics: set4('123') }]);
+    const without123 = simulate([{ characterId: '1413', technique: false }]);
     expect(with123.ctx.stats(0).SPD! - without123.ctx.stats(0).SPD!).toBeGreaterThan(5);
 
     const relic124 = set4('124');
@@ -160,10 +160,12 @@ describe('relic expansion: cavern sets', () => {
     const without124 = simulate([{ characterId: '1102', technique: false }]);
     expect(with124.ctx.stats(0).CR! - without124.ctx.stats(0).CR!).toBeCloseTo(0.2, 6);
 
-    const b127 = simulate([{ characterId: '1204', technique: false, relics: set4('127') }]);
+    const b127 = simulate([{ characterId: '1413', technique: false, relics: set4('127') }]);
     const e127 = b127.defs.findIndex((d) => d.side === 'enemy');
     b127.st.units[0].energy = 0;
-    advance(b127, { ults: () => [], action: () => ({ ability: 'basic', targets: [e127] }) });
+    b127.st.units[0].av = 0;
+    for (let i = 1; i < b127.defs.length; i++) b127.st.units[i].av = 10000;
+    advance(b127, { ults: () => [], action: (_b, u) => (u === 0 ? { ability: 'basic', targets: [e127] } : { ability: 'basic', targets: [] }) });
     expect(b127.ctx.status(0, 'set:127:hp')?.stats?.HP_P).toBeCloseTo(0.24, 6);
     expect(b127.ctx.status(0, 'set:127:dmg')?.stats?.DMG_P).toBeCloseTo(0.15, 6);
 

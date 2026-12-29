@@ -251,6 +251,46 @@ describe('action value', () => {
     near(b.st.units[1].av, 50); // an extra turn moves nobody else
   });
 
+  it('preserves the natural action bar when an out-of-turn extra turn ends', () => {
+    const rec = recorder();
+    const b = duel({ spd: 100, modules: [rec.module] }, { spd: 50, enemy: { maxToughness: 1e6 } });
+    advance(b, basics); // ally acts at 100 AV; its next natural bar is 100 AV away
+    b.ctx.advance(0, 0.6); // natural bar 100 -> 40
+    near(b.st.units[0].av, 40);
+    b.ctx.extraTurn(0);
+    near(b.st.units[0].av, 0);
+    expect(advance(b, basics)).toMatchObject({ kind: 'action', unit: 0 });
+    expect(rec.events.filter((e) => e.type === 'turnStart').map((e) => (e as { extra: boolean }).extra)).toEqual([false, true]);
+    near(b.st.units[0].av, 40); // extra turn did not wipe the accumulated bar or reset it to 100
+    near(b.st.units[1].av, 100); // an immediate extra turn moves nobody else
+  });
+
+  it('attributes an action advance to the module owner, not an unrelated current actor', () => {
+    const guest: Module = {
+      id: 'guest-block',
+      preventActionAdvance: (ctx, self, target) => ctx.status(self, 'guest') !== undefined && target !== self,
+    };
+    const selfAdvance: Module = {
+      id: 'self-advance',
+      on: (event, ctx, self) => {
+        if (event.type === 'afterAttack' && event.unit === 0) ctx.advance(self, 0.5);
+      },
+    };
+    const b = createBattle(
+      [
+        unit({ key: 'holder', side: 'ally', spd: 100, modules: [guest] }, 0),
+        unit({ key: 'ally', side: 'ally', spd: 50, modules: [selfAdvance] }, 1),
+        unit({ key: 'enemy', side: 'enemy', spd: 10, hp: 1e9 }, 2),
+      ],
+      { log: false, techniques: false },
+    );
+    b.ctx.apply(0, { id: 'guest', name: 'guest', kind: 'buff' }, 0);
+    advance(b, basics); // holder (unit 0) attacks; ally 1's own passive advances itself during that attack
+    // ally 1's 50% advance = 0.5 × 10000 / 50 = 100 AV
+    // holder's 100 AV turn elapsed → ally 1 had 100 left, and its 100 AV advance brings it to 0.
+    near(b.st.units[1].av, 0);
+  });
+
   it('leaves off-field units untouched by advance, delay and extra turns', () => {
     let off = false;
     const offField: Module = { id: 'off', offField: () => off };

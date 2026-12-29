@@ -416,6 +416,8 @@ function garmentStatsFrom(ctx: Ctx, self: number, pool: Readonly<Stats>, char: C
     ATK_C: md.base.ATK * (pool.ATK_P ?? 0),
     DEF_C: md.base.DEF * (pool.DEF_P ?? 0),
     HP_C: garmentHpBase(ctx, master, char) * (pool.HP_P ?? 0),
+    // base.SPD is 0; percentage SPD buffs scale the derived 衣匠 speed.
+    SPD_C: garmentSpd(ctx, master, self) * (pool.SPD_P ?? 0),
   };
 }
 

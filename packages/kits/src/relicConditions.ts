@@ -26,7 +26,7 @@ function isOffField(ctx: Ctx, i: number): boolean {
 /** Countdown timers are not real summons/memosprites; Lingsha's 浮元 only counts while it has actions left; 龍靈 only counts while assigned to a living 【同袍】. */
 export function isActiveSummon(ctx: Ctx, i: number): boolean {
   const def = ctx.def(i);
-  if (!def.summon || def.countdown || !ctx.alive(i)) return false;
+  if (!def.summon || def.countdown || !ctx.alive(i) || isOffField(ctx, i)) return false;
   const kitId = def.kit.id;
   if (kitId === 'robin-countdown' || kitId === 'ff-countdown') return false;
   if (kitId === 'lingsha-fuyuan') return (modState<{ actions?: number }>(ctx, i, kitId).actions ?? 0) > 0;
@@ -44,6 +44,15 @@ export function hasOwnSummon(ctx: Ctx, self: number): boolean {
   for (let i = 0; i < ctx.count(); i++) {
     const def = ctx.def(i);
     if (def.summon && ctx.masterOf(i) === self && isActiveSummon(ctx, i)) return true;
+  }
+  return false;
+}
+
+/** True when the unit has an active memosprite (憶靈) on the field — excludes ordinary summons such as 神君/帳帳. */
+export function hasOwnMemosprite(ctx: Ctx, self: number): boolean {
+  for (let i = 0; i < ctx.count(); i++) {
+    const def = ctx.def(i);
+    if (def.memosprite && ctx.masterOf(i) === self && isActiveSummon(ctx, i)) return true;
   }
   return false;
 }
@@ -103,7 +112,7 @@ function syncSelfStatus(ctx: Ctx, self: number, id: string, name: string, stats:
 
 /** Sync a status on every ally of `self` (used by party-wide threshold buffs). */
 function syncPartyStatus(ctx: Ctx, self: number, id: string, name: string, stats: Stats, active: boolean, unique = false): void {
-  for (const a of ctx.alliesOf(self)) {
+  for (const a of ctx.teamTargetsOf(self)) {
     if (!ctx.alive(a)) continue;
     const existing = unique ? ctx.status(a, id) : ctx.unit(a).statuses.find((s) => s.id === id && s.source === self);
     if (!active) {
@@ -125,7 +134,7 @@ function syncPartyStatus(ctx: Ctx, self: number, id: string, name: string, stats
 }
 
 function applyToAlliesOnce(ctx: Ctx, source: number, id: string, name: string, stats: Stats, onlyIfAbsent = true): void {
-  for (const a of ctx.alliesOf(source)) {
+  for (const a of ctx.teamTargetsOf(source)) {
     if (onlyIfAbsent && ctx.status(a, id)) continue;
     ctx.apply(a, { id, name, kind: 'buff', stats, unique: true }, source);
   }
@@ -153,7 +162,7 @@ export function planarConditionalModules(loadout: RelicLoadout): Module[] {
     id: 'set:302:2',
     name: '不老者的仙舟 2件套',
     on: (event, ctx, self) => {
-      if (event.type !== 'battleStart' && event.type !== 'turnStart' && event.type !== 'statusApplied' && event.type !== 'abilityEnd') return;
+      if (event.type !== 'battleStart' && event.type !== 'turnStart' && event.type !== 'statusApplied' && event.type !== 'abilityEnd' && event.type !== 'memospriteSummon') return;
       const active = (ctx.stats(self).SPD ?? 0) >= 120;
       syncPartyStatus(ctx, self, 'set:302:atk', '仙舟', { ATK_P: 0.08 }, active);
     },
@@ -164,7 +173,7 @@ export function planarConditionalModules(loadout: RelicLoadout): Module[] {
     id: 'set:310:2',
     name: '折斷的龍骨 2件套',
     on: (event, ctx, self) => {
-      if (event.type !== 'battleStart' && event.type !== 'turnStart' && event.type !== 'statusApplied' && event.type !== 'abilityEnd') return;
+      if (event.type !== 'battleStart' && event.type !== 'turnStart' && event.type !== 'statusApplied' && event.type !== 'abilityEnd' && event.type !== 'memospriteSummon') return;
       const active = (ctx.stats(self).RES ?? 0) >= 0.3 - 1e-9;
       syncPartyStatus(ctx, self, 'set:310:cd', '龍骨', { CD: 0.1 }, active);
     },
@@ -372,7 +381,7 @@ export function planarConditionalModules(loadout: RelicLoadout): Module[] {
         event.type !== 'memospriteSummon' &&
         event.type !== 'memospriteDisappear'
       ) return;
-      syncPartyStatus(ctx, self, 'set:323:spd', '翁法羅斯', { SPD_P: 0.08 }, hasOwnSummon(ctx, self), true);
+      syncPartyStatus(ctx, self, 'set:323:spd', '翁法羅斯', { SPD_P: 0.08 }, hasOwnMemosprite(ctx, self), true);
     },
   });
 
@@ -453,7 +462,7 @@ export function planarConditionalModules(loadout: RelicLoadout): Module[] {
     id: 'set:330:2',
     name: '亞空異容所 2件套',
     on: (event, ctx, self) => {
-      if (event.type !== 'battleStart' && event.type !== 'turnStart' && event.type !== 'statusApplied' && event.type !== 'abilityEnd') return;
+      if (event.type !== 'battleStart' && event.type !== 'turnStart' && event.type !== 'statusApplied' && event.type !== 'abilityEnd' && event.type !== 'memospriteSummon') return;
       syncPartyStatus(ctx, self, 'set:330:be', '亞空異容所', { BE: 0.18 }, (ctx.stats(self).SPD ?? 0) > 145, true);
     },
   });

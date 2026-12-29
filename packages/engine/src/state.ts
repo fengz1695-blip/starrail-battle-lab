@@ -56,6 +56,8 @@ export interface UnitState {
   extraNext: boolean;
   /** Optional action-value distance for a scheduled extra turn (e.g. Khaslana's 8 extra turns); defaults to 0. */
   scheduledExtraAv?: number;
+  /** Natural action bar remaining when an out-of-turn immediate extra turn overwrote av; restored when it ends. */
+  resumeAv?: number;
   /** Dynamic summon/memosprite owner index (defaults to `UnitDef.master`; updated e.g. when 丹恆•騰荒 switches 【同袍】). */
   master?: number;
   /** Action-advance fraction for the unit's next natural turn, accumulated while it is acting. */

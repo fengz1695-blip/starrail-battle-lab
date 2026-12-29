@@ -338,13 +338,16 @@ function nightStats(ctx: Ctx, self: number, char: CharacterData): Stats | undefi
   return out;
 }
 
-function nightStatsFrom(ctx: Ctx, self: number, pool: Readonly<Stats>): Stats | undefined {
+function nightStatsFrom(ctx: Ctx, self: number, pool: Readonly<Stats>, char: CharacterData): Stats | undefined {
   const master = ctx.def(self).master ?? -1;
   if (master < 0) return undefined;
   const md = ctx.def(master);
+  const hpBase = (ctx.unit(master).maxHp ?? 0) * sv(char, 'talent', evernightLv(ctx, master, char, 'talent'), 4);
   return {
     ATK_C: md.base.ATK * (pool.ATK_P ?? 0),
     DEF_C: md.base.DEF * (pool.DEF_P ?? 0),
+    // base.HP is 0; percentage Max HP buffs scale the derived Max HP.
+    HP_C: hpBase * (pool.HP_P ?? 0),
   };
 }
 
@@ -459,7 +462,7 @@ export function evernightNightDef(masterIndex: number, level: number, char: Char
     id: NIGHT_KIT_ID,
     name: '長夜',
     stats: (ctx, self) => nightStats(ctx, self, char),
-    statsFrom: (ctx, self, pool) => nightStatsFrom(ctx, self, pool),
+    statsFrom: (ctx, self, pool) => nightStatsFrom(ctx, self, pool, char),
     // 孤獨，浮游，漆黑: 「長夜」免疫控制類負面狀態.
     immune: (_ctx, _self, spec) => spec.kind === 'control',
     // 孤獨，浮游，漆黑: 「長夜」在場時，長夜月和「長夜」造成的傷害提高.

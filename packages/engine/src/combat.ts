@@ -170,9 +170,9 @@ export function heal(b: Battle, src: number, target: number, scaling: Scaling, f
 export function advanceUnit(b: Battle, i: number, fraction: number): void {
   const u = b.st.units[i];
   if (!u.deployed || !u.alive || fraction <= 0 || cannotAct(b, i) || isOffField(b, i)) return;
-  // An acting unit's module can block it from granting action advance to other allies
-  // (e.g. 【特邀嘉賓】: the holder cannot advance other allies).
-  const source = b.trace.actor;
+  // The effect owner is the module or actor granting the advance (an ally's own passive may
+  // trigger while somebody else is taking a turn); fall back to the acting unit.
+  const source = b.trace.effectOwner >= 0 ? b.trace.effectOwner : b.trace.actor;
   if (source >= 0 && source < b.defs.length && source !== i) {
     const sourceMods = b.mods[source] ?? [];
     for (let k = 0; k < sourceMods.length; k++) {
@@ -188,7 +188,13 @@ export function advanceUnit(b: Battle, i: number, fraction: number): void {
   }
   syncSpeed(b, i);
   if (u.spd <= 0) return;
-  const nextAv = Math.max(0, u.av - (fraction * b.rules.cycleAv) / u.spd);
+  const deltaAv = (fraction * b.rules.cycleAv) / u.spd;
+  if (u.resumeAv !== undefined) {
+    // The unit is waiting for a pending immediate extra turn; advance its natural bar underneath it.
+    u.resumeAv = Math.max(0, u.resumeAv - deltaAv);
+    return;
+  }
+  const nextAv = Math.max(0, u.av - deltaAv);
   u.av = nextAv;
   if (u.extraNext && u.scheduledExtraAv !== undefined) u.scheduledExtraAv = nextAv;
 }
@@ -206,6 +212,11 @@ export function delayUnit(b: Battle, i: number, fraction: number): void {
   syncSpeed(b, i);
   if (u.spd <= 0) return;
   const delayAv = (fraction * b.rules.cycleAv) / u.spd;
+  if (u.resumeAv !== undefined) {
+    // Delay the natural bar while an immediate extra turn is pending.
+    u.resumeAv += delayAv;
+    return;
+  }
   u.av += delayAv;
   // Scheduled extra turns keep their own absolute AV marker; update it alongside the
   // visible action bar or endTurn() would restore the old scheduled value and erase this delay.
@@ -216,9 +227,13 @@ export function delayUnit(b: Battle, i: number, fraction: number): void {
 export function grantExtraTurn(b: Battle, i: number): void {
   const u = b.st.units[i];
   if (!u.alive || cannotAct(b, i) || isOffField(b, i)) return;
+  if (i !== b.st.current) {
+    // Preserve the natural action bar; the immediate extra turn must not erase accumulated progress.
+    if (!u.extraNext && u.resumeAv === undefined) u.resumeAv = u.av;
+    u.av = 0;
+  }
   u.extraNext = true;
   u.scheduledExtraAv = 0;
-  if (i !== b.st.current) u.av = 0;
 }
 
 /** Schedule an extra turn at `av` action value (e.g. Khaslana's speed-spaced extra turns). */
@@ -305,6 +320,7 @@ export function dismissMemosprite(b: Battle, unitIdx: number): boolean {
   u.deployed = false;
   u.statuses = [];
   u.extraNext = false;
+  u.resumeAv = undefined;
   u.nextAdvance = 0;
   u.thawing = false;
   u.av = Number.POSITIVE_INFINITY;
@@ -331,6 +347,7 @@ export function summonMemosprite(b: Battle, unitIdx: number, opts?: { hpRatio?: 
   // Module state is left alone: memosprite kits prime the sprite's modules before calling this
   // (衣匠's base SPD is written into its module state just before the summon).
   u.extraNext = false;
+  u.resumeAv = undefined;
   u.nextAdvance = 0;
   u.thawing = false;
   touch(b, unitIdx);
@@ -365,6 +382,7 @@ export function summonEnemyUnit(
   u.statuses = [];
   u.mods = b.mods[unitIdx].map((m) => (m.createState ? m.createState() : null));
   u.extraNext = false;
+  u.resumeAv = undefined;
   u.scheduledExtraAv = undefined;
   u.nextAdvance = 0;
   u.thawing = false;
@@ -392,6 +410,7 @@ export function dismissEnemySummonUnit(b: Battle, unitIdx: number): boolean {
   u.deployed = false;
   u.av = Number.POSITIVE_INFINITY;
   u.extraNext = false;
+  u.resumeAv = undefined;
   u.scheduledExtraAv = undefined;
   touch(b, unitIdx);
   push(b, 'info', `${def.name} 行動序列已移除`, { unit: unitIdx });
@@ -476,6 +495,7 @@ function resolveZeroHp(b: Battle, target: number, source: number): boolean {
   u.alive = false;
   u.statuses = [];
   u.extraNext = false;
+  u.resumeAv = undefined;
   u.thawing = false;
   push(b, 'death', `${b.defs[target].name} 倒下`, { unit: source >= 0 ? source : undefined, target });
   emit(b, { type: 'unitDown', unit: target, source });

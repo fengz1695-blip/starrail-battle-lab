@@ -2122,16 +2122,16 @@ export function sparkleKit(char: CharacterData): Kit {
       }
       const turns = enh ? 3 : sv(char, 'ult', l, 3) + (eid(ctx, self) >= 1 ? 1 : 0);
       const cipherStats: Stats | undefined = eid(ctx, self) >= 1 ? { ATK_P: 0.4 } : undefined;
-      for (const ally of ctx.alliesOf(self)) {
+      for (const ally of ctx.teamTargetsOf(self)) {
         ctx.apply(ally, { id: 'sparkle:cipher', name: '謎詭', kind: 'buff', stats: cipherStats, turns }, self);
       }
       if (!enh) syncTalentStats(ctx, self);
       // E6: if any ally carries the skill's CD buff, spread it to all cipher holders.
       if (eid(ctx, self) >= 6) {
-        const holder = ctx.alliesOf(self).find((a) => ctx.status(a, 'sparkle:skill') !== undefined);
+        const holder = ctx.teamTargetsOf(self).find((a) => ctx.status(a, 'sparkle:skill') !== undefined);
         if (holder !== undefined) {
           const value = skillBuffValue(ctx, self);
-          for (const ally of ctx.alliesOf(self)) {
+          for (const ally of ctx.teamTargetsOf(self)) {
             if (ally !== holder && ctx.status(ally, 'sparkle:cipher')) {
               ctx.apply(ally, { id: 'sparkle:skill', name: '夢遊魚', kind: 'buff', stats: { CD: value }, turns: enh ? 2 : 1 }, self);
             }
@@ -2281,7 +2281,7 @@ export function ruanmeiKit(char: CharacterData): Kit {
     // 行跡·落燭照水燃: BE above 120% adds 6% per extra 10%, up to 36%.
     if (be > 1.2 + 1e-9) boost += Math.min(0.36, Math.floor((be - 1.2 + 1e-9) / 0.1 + 1e-9) * 0.06);
     const e1 = eid(ctx, self) >= 1;
-    for (const ally of ctx.alliesOf(self)) {
+    for (const ally of ctx.teamTargetsOf(self)) {
       const aura = ctx.status(ally, 'rm:aura');
       if (state.strings > 0) {
         const stats: Stats = { DMG_P: boost, BREAK_EFF: sv(char, 'skill', sl, 1) };
@@ -2388,6 +2388,7 @@ export function ruanmeiKit(char: CharacterData): Kit {
           ctx.removeStatus(i, 'rm:field');
         }
       }
+      if (event.type === 'memospriteSummon' && (state.strings > 0 || state.field > 0)) refresh(ctx, self);
       // Talent: whenever any ally breaks an enemy's weakness, Ruan Mei deals Ice break damage.
       if (event.type === 'break' && ctx.isEnemy(event.target) && ctx.def(event.source).side === 'ally') {
         const l = lv(ctx, self, 'talent');
@@ -2480,7 +2481,7 @@ export function robinKit(char: CharacterData): Kit {
       state.skillLeft = sv(char, 'skill', l, 1);
       const stats: Stats = { DMG_P: sv(char, 'skill', l, 0) };
       // 持續 3 回合，知更鳥每回合開始時持續回合數減1：由知更鳥自己的回合管理，UI 顯示剩餘回合。
-      for (const ally of ctx.alliesOf(self)) {
+      for (const ally of ctx.teamTargetsOf(self)) {
         ctx.apply(ally, { id: 'robin:skill', name: '翎之詠嘆調', kind: 'buff', stats, turns: state.skillLeft, manualTurns: true }, self);
       }
       // 行跡·模進樂段: 5 extra Energy when the skill is used.
@@ -2505,7 +2506,7 @@ export function robinKit(char: CharacterData): Kit {
       const e1 = eid(ctx, self) >= 1;
       const e2 = eid(ctx, self) >= 2;
       const e4 = eid(ctx, self) >= 4;
-      for (const ally of ctx.alliesOf(self)) {
+      for (const ally of ctx.teamTargetsOf(self)) {
         const stats: Stats = { ATK_C: atkBuff, ...(e1 ? { RES_PEN: 0.24 } : {}), ...(e2 ? { SPD_P: 0.16 } : {}) };
         ctx.apply(ally, { id: 'robin:concertoAtk', name: '協奏·激昂', kind: 'buff', stats, durationLabel: '協奏期間' }, self);
         if (e4) {
@@ -2515,7 +2516,7 @@ export function robinKit(char: CharacterData): Kit {
         }
       }
       // Every ally except Robin takes their turn immediately.
-      for (const ally of ctx.alliesOf(self)) if (ally !== self) ctx.advance(ally, 1);
+      for (const ally of ctx.teamTargetsOf(self)) if (ally !== self) ctx.advance(ally, 1);
       // Robin leaves the action order and cannot take turns / extra turns until the countdown ends.
       ctx.unit(self).av = Number.POSITIVE_INFINITY;
       ctx.unit(self).extraNext = false;
@@ -2577,6 +2578,24 @@ export function robinKit(char: CharacterData): Kit {
             if (state.skillLeft <= 0) ctx.removeStatus(i, 'robin:skill');
             else setManualRemaining(ctx, i, 'robin:skill', state.skillLeft);
           }
+        }
+      }
+      if (event.type === 'memospriteSummon' && ctx.alive(self)) {
+        // Memosprites summoned after the buff was applied inherit active team-wide effects.
+        if (state.skillLeft > 0) {
+          const l = lv(ctx, self, 'skill');
+          ctx.apply(event.unit, { id: 'robin:skill', name: '翎之詠嘆調', kind: 'buff', stats: { DMG_P: sv(char, 'skill', l, 0) }, turns: state.skillLeft, manualTurns: true }, self);
+        }
+        if (state.concerto) {
+          const l = lv(ctx, self, 'ult');
+          const robinAtk = ctx.stats(self).ATK ?? 0;
+          const atkBuff = robinAtk * sv(char, 'ult', l, 0) + sv(char, 'ult', l, 2);
+          const e1 = eid(ctx, self) >= 1;
+          const e2 = eid(ctx, self) >= 2;
+          const e4 = eid(ctx, self) >= 4;
+          const stats: Stats = { ATK_C: atkBuff, ...(e1 ? { RES_PEN: 0.24 } : {}), ...(e2 ? { SPD_P: 0.16 } : {}) };
+          ctx.apply(event.unit, { id: 'robin:concertoAtk', name: '協奏·激昂', kind: 'buff', stats, durationLabel: '協奏期間' }, self);
+          if (e4) ctx.apply(event.unit, { id: 'robin:concertoRes', name: '協奏·效果抵抗', kind: 'buff', stats: { RES: 0.5 }, durationLabel: '協奏期間' }, self);
         }
       }
       if (event.type === 'unitDown' && event.unit === self) {

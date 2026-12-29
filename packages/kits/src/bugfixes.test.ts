@@ -292,6 +292,52 @@ describe('character and equipment regressions', () => {
     expect(dBonus - dBase).toBeCloseTo(0.09, 6);
   });
 
+  it('memosprite HP_P/SPD_P scale derived panels and team buffs include memosprites but not non-memosprite summons', () => {
+    // Tribbie's 神啟 and 知更鳥's skill buff cover a summoned memosprite (Ruan Mei skill with 衣匠).
+    const b = createSimulation(
+      {
+        team: [
+          { characterId: '1303', technique: false },
+          { characterId: '1402', technique: false },
+          { characterId: '1102', technique: false },
+        ],
+        enemies: [enemyDef()],
+      },
+      { log: false, startEnergyRatio: 0 },
+    );
+    // Ruan Mei's skill applies 弦外音 to allies including any active memosprite; manually summon Aglaea's 衣匠.
+    const rm = b.defs.findIndex((d) => d.kit.id === 'char:1303');
+    const garment = b.defs.findIndex((d) => d.memosprite && d.kit.id.includes('garment'));
+    const seele = b.defs.findIndex((d) => d.kit.id === 'char:1102');
+    b.defs[rm].kit.abilities.skill!.use(b.ctx, rm, []);
+    expect(b.ctx.status(seele, 'rm:aura')).toBeTruthy();
+    // 衣匠 is not yet on field at battle start: the mask/skill is applied after summon through memospriteSummon.
+    b.ctx.summonMemosprite(garment);
+    expect(b.ctx.status(garment, 'rm:aura')).toBeTruthy();
+    // 衣匠's SPD_P buffs must scale its derived SPD (base.SPD = 0).
+    const memoState = b.st.units[garment].mods[0] as { baseSpd: number };
+    memoState.baseSpd = 100;
+    b.ctx.touch(garment);
+    const baseSpd = b.ctx.stats(garment).SPD ?? 0;
+    expect(baseSpd).toBeGreaterThan(0);
+    b.ctx.apply(garment, { id: 'test:spd', name: '測試速度', kind: 'buff', stats: { SPD_P: 0.5 } }, garment);
+    expect((b.ctx.stats(garment).SPD ?? 0) - baseSpd).toBeCloseTo(memoState.baseSpd * 0.5, 3);
+    // Non-memosprite summon (Jing Yuan's Lightning-Lord) must not receive Huohuo E1's team SPD aura.
+    const jy = createSimulation(
+      { team: [{ characterId: '1217', technique: false, eidolon: 1 }, { characterId: '1204', technique: false }], enemies: [enemyDef()] },
+      { log: false, startEnergyRatio: 0 },
+    );
+    const lord = jy.defs.findIndex((d) => d.summon && !d.memosprite && d.side === 'ally');
+    const huo = jy.defs.findIndex((d) => d.kit.id === 'char:1217');
+    expect(jy.ctx.status(huo, 'huo:renling')).toBeTruthy();
+    const jyNoE1 = createSimulation(
+      { team: [{ characterId: '1217', technique: false }, { characterId: '1204', technique: false }], enemies: [enemyDef()] },
+      { log: false, startEnergyRatio: 0 },
+    );
+    const lordNoE1 = jyNoE1.defs.findIndex((d) => d.summon && !d.memosprite && d.side === 'ally');
+    expect(jy.ctx.stats(lord).SPD).toBeCloseTo(jyNoE1.ctx.stats(lordNoE1).SPD ?? 0, 6);
+  });
+
   it('301 threshold applies dynamically when SPD crosses 120 during battle', () => {
     const b = createSimulation(
       {

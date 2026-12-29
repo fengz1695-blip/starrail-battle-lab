@@ -547,7 +547,8 @@ export function shajinTeamAura(): Module {
         out.ELATION = A2_PARAMS[4] + (self === s ? A2_PARAMS[0] : 0);
       }
       const tier = getAhaAscension(ctx);
-      if (tier > 0 && others.length === 1 && ctx.def(others[0]).kit.id === 'char:1511') {
+      const selfDef = ctx.def(self);
+      if (tier > 0 && others.length === 1 && ctx.def(others[0]).kit.id === 'char:1511' && (!selfDef.summon || selfDef.memosprite)) {
         out.SPD_P = (out.SPD_P ?? 0) + ASCEND[tier - 1][1];
       }
       return Object.keys(out).length ? out : undefined;

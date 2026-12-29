@@ -161,6 +161,11 @@ describe('Robin • Summeretto (1512) and the 晴空樂手 memosprites', () => {
     const atmo0 = st(b).atmo;
     act(b, h, { ability: 'basic', targets: [f] });
     expect(st(b).atmo - atmo0).toBe(3); // 1 + 2 extra from 特邀嘉賓
+    expect(b.ctx.status(h, 'robinSummer:guest')?.remaining).toBe(1); // decremented at the holder's turn start, not turn end
+    const atmo1 = st(b).atmo;
+    act(b, h, { ability: 'basic', targets: [f] });
+    expect(b.ctx.status(h, 'robinSummer:guest')).toBeUndefined(); // second turn start: 1 → 0, removed
+    expect(st(b).atmo - atmo1).toBe(1); // no more 特邀嘉賓 bonus
     // Only other allies can be chosen.
     const opts = b.defs[0].kit.ultOptions?.(b.ctx, 0) ?? [];
     expect(opts.every((o) => o.targets[0] !== 0)).toBe(true);
