@@ -54,6 +54,9 @@ const MYSTERY_VULN = 'evernight:mysteryVuln';
 const MYSTERY_DMG = 'evernight:mysteryDmg';
 const SKILL_CD = 'evernight:skillCd';
 const EXIT_SPD = 'evernight:exitSpd';
+/** 昔漣 獻予「歲月」之詩 status (whole battle). */
+export const EVERNIGHT_POEM = 'evernight:poem';
+const EVERNIGHT_POEM_MOTES = 1;
 
 // ---------------------------------------------------------------------------------------------
 // Raw tables (level-major; row n = level n)
@@ -117,10 +120,26 @@ interface EvernightState {
   skillTurns: number;
   /** Technique 願有冷雨落下 pending at battle start. */
   tech: boolean;
+  /** 獻予「歲月」之詩: 德謬歌's memosprite-skill level when cast (0 = inactive). */
+  poemLv: number;
 }
 
 function stateOf(ctx: Ctx, self: number): EvernightState {
   return modState<EvernightState>(ctx, self, EVERNIGHT_KIT_ID);
+}
+
+const poemNum = (l: number): number => Math.min(10, Math.max(1, l));
+/** 1141524 獻予「歲月」之詩: 迷夢 damage bonus / Skill CRIT DMG share per level. */
+const poemDreamDmg = (l: number): number => 0.09 + 0.018 * (poemNum(l) - 1);
+const poemSkillCdShare = (l: number): number => 0.06 + 0.012 * (poemNum(l) - 1);
+
+/** 昔漣 獻予「歲月」之詩: 迷夢 damage +, Skill/Ultimate extra 憶質, Skill CRIT DMG share for the battle. */
+export function evernightApplyPoem(ctx: Ctx, target: number, poemLv: number, source = -1): void {
+  if (!ctx.alive(target)) return;
+  const st = stateOf(ctx, target);
+  st.poemLv = poemNum(Math.round(poemLv));
+  ctx.apply(target, { id: EVERNIGHT_POEM, name: '獻予「歲月」之詩', kind: 'buff', manualTurns: true, durationLabel: '整場生效' }, source);
+  ctx.touch(target);
 }
 
 function nightOf(ctx: Ctx, master: number): number {
@@ -253,7 +272,9 @@ function applySkillBuff(ctx: Ctx, self: number, char: CharacterData): void {
   for (const a of ctx.alliesOf(self)) {
     if (a !== self && getCharacter(ctx.def(a).key.split(':')[0])?.path === 'Remembrance') remembrancers += 1;
   }
-  const value = (ctx.stats(self).CD ?? 0) * sv(char, 'skill', l, 0) + A6_PARAMS[Math.min(A6_PARAMS.length - 1, remembrancers - 1)];
+  const st = stateOf(ctx, self);
+  const cdShare = sv(char, 'skill', l, 0) + (st.poemLv > 0 ? poemSkillCdShare(st.poemLv) : 0);
+  const value = (ctx.stats(self).CD ?? 0) * cdShare + A6_PARAMS[Math.min(A6_PARAMS.length - 1, remembrancers - 1)];
   for (const m of alliedMemosprites(ctx, self)) {
     ctx.apply(m, { id: SKILL_CD, name: '白晝悄然離去', kind: 'buff', stats: { CD: value }, manualTurns: true, durationLabel: '長夜月回合開始時遞減' }, self);
   }
@@ -374,10 +395,11 @@ function castDream(ctx: Ctx, master: number, night: number): void {
   const spent = st.motes;
   // 主目標: the enemy 長夜月 attacked last (else the first enemy).
   const mainTarget = st.lastTarget >= 0 && foes.includes(st.lastTarget) ? st.lastTarget : foes[0];
+  const poemDmg = st.poemLv > 0 ? poemDreamDmg(st.poemLv) : 0;
   for (const t of foes) {
     if (!ctx.alive(t)) continue;
     const main = t === mainTarget;
-    ctx.attack(night, t, { element: 'Ice', kind: 'fua', scaling: { HP: (main ? row[0] : row[1]) * spent }, toughness: DREAM_TOUGHNESS / Math.max(1, foes.length), name: main ? `${name}·主目標` : `${name}·其他` }, 'fua', name);
+    ctx.attack(night, t, { element: 'Ice', kind: 'fua', scaling: { HP: (main ? row[0] : row[1]) * spent }, toughness: DREAM_TOUGHNESS / Math.max(1, foes.length), ...(poemDmg > 0 ? { dmgBoost: poemDmg } : {}), name: main ? `${name}·主目標` : `${name}·其他` }, 'fua', name);
   }
   st.lastSpent = spent;
   // 施放後，消耗全部【憶質】 (motes gained by the cast itself, e.g. A4, are kept; E6 returns 30% of the spent ones).
@@ -517,6 +539,8 @@ export function evernightKit(char: CharacterData): Kit {
       // 施放時，獲得 2 點【憶質】，若處於【至暗之謎】狀態，額外獲得 12 點.
       gainMotes(ctx, self, char, Math.round(sv(char, 'skill', l, 1)) + (st.charges > 0 ? Math.round(sv(char, 'skill', l, 4)) : 0));
       a2OnSkill(ctx, self);
+      // 獻予「歲月」之詩: 施放戰技後額外獲得 1 點【憶質】.
+      if (st.poemLv > 0) gainMotes(ctx, self, char, EVERNIGHT_POEM_MOTES);
     },
   };
 
@@ -536,6 +560,8 @@ export function evernightKit(char: CharacterData): Kit {
       }
       enterMystery(ctx, self, char);
       a2OnSkill(ctx, self);
+      // 獻予「歲月」之詩: 施放終結技後額外獲得 1 點【憶質】.
+      if (stateOf(ctx, self).poemLv > 0) gainMotes(ctx, self, char, EVERNIGHT_POEM_MOTES);
     },
   };
 
@@ -552,7 +578,7 @@ export function evernightKit(char: CharacterData): Kit {
   return {
     id,
     name: char.name,
-    createState: (): EvernightState => ({ motes: 0, charges: 0, triggered: false, lastTarget: -1, lossMark: {}, attackSeq: 0, lastSpent: 0, skillTurns: 0, tech: false }),
+    createState: (): EvernightState => ({ motes: 0, charges: 0, triggered: false, lastTarget: -1, lossMark: {}, attackSeq: 0, lastSpent: 0, skillTurns: 0, tech: false, poemLv: 0 }),
     abilities: { basic, skill, ult, technique },
     options: (ctx, self): ActionCommand[] => {
       const out: ActionCommand[] = ctx.enemiesOf(self).map((t) => ({ ability: 'basic', targets: [t] }));

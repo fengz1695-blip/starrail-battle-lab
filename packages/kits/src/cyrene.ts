@@ -3,6 +3,11 @@ import { addStats } from '../../engine/src/index.ts';
 import { getCharacter, type CharacterData } from '../../data/src/index.ts';
 import { detonateDots, eid, modState, skLevel, sv, type SkillKind } from './helpers.ts';
 import { aglaeaRaiseStacks } from './aglaea.ts';
+import { mydeiApplyPoem } from './mydei.ts';
+import { castoriceApplyPoem } from './castorice.ts';
+import { phainonApplyPoem } from './phainon.ts';
+import { evernightApplyPoem } from './evernight.ts';
+import { danhengApplyPoem } from './danhengPermansor.ts';
 
 /**
  * 昔漣 Cyrene (1415, Remembrance, Ice) and her memosprite (憖靈) 德謬歌 (Demiurge).
@@ -30,9 +35,9 @@ import { aglaeaRaiseStacks } from './aglaea.ts';
  *   - 真我之詩: 德謬歌's 花與箭的舞曲 also bounces once per distinct teammate who gave 昔漣 追憶 (E1: +12
  *     bounces and +6 追憶 when it triggers). 故事 reaches 3 (Ultimates and summons) → 德謬歌 acts at once.
  *
- * 黃金裔 special effects modelled: 阿格萊雅 1402 (【浪漫】), 緹寶 1403, 那刻夏 1405, 賽飛兒 1406, 風堇 1409,
- * 海瑟音 1410, 刻律德菈 1412, 開拓者•記憶 8007/8008, and 昔漣 herself. NOT modelled (no effect is applied, listed as
- * gaps): 萬敵 1404, 遐蝶 1407, 白厄 1408, 長夜月 1413, 丹恆•騰荒 1414.
+ * 黃金裔 special effects modelled: 阿格萊雅 1402 (【浪漫】), 緹寶 1403, 萬敵 1404, 那刻夏 1405, 賽飛兒 1406,
+ * 遐蝶 1407, 白厄 1408, 風堇 1409, 海瑟音 1410, 刻律德菈 1412, 長夜月 1413, 丹恆•騰荒 1414, 開拓者•記憶
+ * 8007/8008, and 昔漣 herself.
  *
  * Engine integration this kit needs:
  *   1. `registry.ts`: `KIT_BUILDERS['1415'] = cyreneKit` and
@@ -136,8 +141,6 @@ const DANCE_TOUGHNESS = 10;
 const MEMO_BASE_LEVEL = 6;
 /** 黃金裔 (Amphoreus) character ids + criteria for the poem's special effects. */
 const GOLDEN_HEIRS = new Set(['1402', '1403', '1404', '1405', '1406', '1407', '1408', '1409', '1410', '1412', '1413', '1414', '1415', '8007', '8008']);
-/** 黃金裔 whose poem special effect is not modelled yet: the auto policy skips them so 德謬歌 does not waste turns on a no-op. */
-const UNMODELLED_POEM_HEIRS = new Set(['1404', '1407', '1408', '1413', '1414']);
 
 // ---------------------------------------------------------------------------------------------
 // State and shared helpers
@@ -354,6 +357,11 @@ function applyPoem(ctx: Ctx, self: number, target: number, memo: number): void {
       ctx.apply(target, { id: POEM, name: '獻予「門徑」之詩', kind: 'buff', stats: { DEF_PEN: lvScale(l, 0.06, 0.012) }, manualTurns: true, durationLabel: '整場生效' }, self);
       break;
     }
+    case '1404': {
+      // 萬敵: cleanse control debuffs; in 【血仇】 a free 弒神登神 with +100–280% CRIT DMG; otherwise advance 100%.
+      mydeiApplyPoem(ctx, target, lvScale(l, 1, 0.2));
+      break;
+    }
     case '1405': {
       // 那刻夏: +1 SP, immediate action; 【真知】 on the next Basic / Skill (ATK% for Erudition allies).
       ctx.changeSp(1, self);
@@ -376,6 +384,16 @@ function applyPoem(ctx: Ctx, self: number, target: number, memo: number): void {
         const isPatron = ctx.status(foe, 'cipher:patron') !== undefined;
         ctx.apply(foe, { id: isPatron ? PATRON_SHARE : OTHER_SHARE, name: '獻予「詭計」之詩', kind: 'debuff', stats: { DEF_P: isPatron ? -pat : -oth }, manualTurns: true, durationLabel: '整場生效' }, self);
       }
+      break;
+    }
+    case '1407': {
+      // 遐蝶: 新蕊 may overflow to 200% (whole battle); the overflow is spent on summoning 死龍 to boost 晦翼.
+      castoriceApplyPoem(ctx, target, l, self);
+      break;
+    }
+    case '1408': {
+      // 白厄: +6 火種; on transforming 【永續的燃燒】 with CR/CD, refreshed extra turns and extra Fire hits.
+      phainonApplyPoem(ctx, target, l, self);
       break;
     }
     case '1409': {
@@ -401,13 +419,20 @@ function applyPoem(ctx: Ctx, self: number, target: number, memo: number): void {
       }
       break;
     }
+    case '1413': {
+      // 長夜月: 迷夢 +9–25.2% DMG; Skill/Ultimate +1 憶質; Skill's memosprite CRIT DMG share +6–16.8% of her CD.
+      evernightApplyPoem(ctx, target, l, self);
+      break;
+    }
+    case '1414': {
+      // 丹恆•騰荒: advance 龍靈 100%; its next action gets the Ultimate enhancement (150% shield, free).
+      danhengApplyPoem(ctx, target, l, self);
+      break;
+    }
     default: {
       if (cid === '1415') {
         // 昔漣 herself: nothing special beyond the generic poem (真我之詩 is handled on 花與箭的舞曲).
         ctx.apply(target, { id: POEM_DMG, name: '獻予「真我」之詩', kind: 'buff', stats: { DMG_P: POEM_DMG_ROWS[l - 1][1] }, turns: Math.round(POEM_DMG_ROWS[l - 1][2]) }, self);
-      } else if (GOLDEN_HEIRS.has(cid)) {
-        // 萬敵 / 遐蝶 / 白厄 / 長夜月 / 丹恆•騰荒: special effects are not modelled yet (see the header comment).
-        ctx.note(`獻予${ctx.def(target).name}的專屬詩篇效果尚未建模`);
       } else {
         // Non-黃金裔: DMG +20–56% for 2 turns (the target's memosprite gets it too).
         const spec: StatusSpec = { id: POEM_DMG, name: '此詩，獻予一切生命', kind: 'buff', stats: { DMG_P: POEM_DMG_ROWS[l - 1][1] }, turns: Math.round(POEM_DMG_ROWS[l - 1][2]) };
@@ -634,8 +659,7 @@ function pickPoemTarget(ctx: Ctx, master: number): number | undefined {
   const st = stateOf(ctx, master);
   const pool = ctx.alliesOf(master).filter((a) => {
     if (a === master || !ctx.alive(a) || st.poemGiven[String(a)]) return false;
-    // Skip 黃金裔 whose poem is still unimplemented (no-op) so the auto turn is not wasted.
-    return !UNMODELLED_POEM_HEIRS.has(ctx.def(a).key.split(':')[0]);
+    return true;
   });
   if (!pool.length) return undefined;
   return [...pool].sort((a, b) => (ctx.stats(b).ATK ?? 0) - (ctx.stats(a).ATK ?? 0))[0];

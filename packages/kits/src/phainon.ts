@@ -185,6 +185,9 @@ const E1 = 'phainon:e1';
 const SOULSCORCH = 'phainon:soulscorch';
 const FINAL_LOCK = 'phainon:finalLock';
 const END_SPD = 'phainon:endSpd';
+const PHAINON_KIT_ID = 'char:1408';
+const PHAINON_POEM = 'phainon:poem';
+const PHAINON_BURN = 'phainon:burn';
 
 const NAME_BASIC = '逐火救世，行則將至';
 const NAME_KHASLANA_BASIC = '創生•血棘渡亡';
@@ -225,6 +228,81 @@ export interface PhainonState {
   internalGain: boolean;
   /** Enemies whose Physical weakness the domain implanted. */
   implanted: number[];
+  /** 獻予「負世」之詩: 德謬歌's memosprite-skill level when cast (0 = inactive). */
+  poemLv: number;
+  /** 【永續的燃燒】 active for the current Khaslana transformation. */
+  everlastingBurn: boolean;
+  /** CRIT DMG from 火種 above 12 at transformation (獻予「負世」之詩). */
+  poemTransformCd: number;
+}
+
+/** 1141521 獻予「負世」之詩 constants / level curves (德謬歌 memosprite-skill level 1–10). */
+const POEM_KINDLING = 6;
+const POEM_RUIN = 4;
+const POEM_HP_COST = 0.15;
+const POEM_HITS = 5;
+const poemCr = (l: number): number => 0.08 + 0.016 * (Math.min(10, Math.max(1, l)) - 1);
+const poemHitAtk = (l: number): number => 0.05 + 0.01 * (Math.min(10, Math.max(1, l)) - 1);
+const poemCdPer = (l: number): number => 0.06 + 0.012 * (Math.min(10, Math.max(1, l)) - 1);
+const poemCdMax = (l: number): number => 0.36 + 0.072 * (Math.min(10, Math.max(1, l)) - 1);
+
+function phainonStateOf(ctx: Ctx, self: number): PhainonState {
+  return modState<PhainonState>(ctx, self, PHAINON_KIT_ID);
+}
+
+/** CRIT DMG at transformation from 火種 above 12 (per excess point, capped). */
+function phainonPoemCdBonus(overflow: number, poemLv: number): number {
+  if (poemLv <= 0) return 0;
+  return Math.min(poemCdMax(poemLv), Math.max(0, overflow) * poemCdPer(poemLv));
+}
+
+/** Add 火種 to the meter (energy pool, capped at maxEnergy) and to overflow past the cap. */
+function phainonAddKindling(ctx: Ctx, self: number, amount: number, reason: string): void {
+  if (amount <= 0 || !ctx.alive(self)) return;
+  const st = phainonStateOf(ctx, self);
+  // 火種 does not accumulate while Khaslana is on the field (interpretation).
+  if (st.transformed) {
+    ctx.note(`卡厄斯蘭那形態下【火種】不累積（${reason}）`);
+    return;
+  }
+  const max = ctx.def(self).maxEnergy;
+  const room = Math.max(0, max - ctx.unit(self).energy);
+  const toMeter = Math.min(room, amount);
+  const excess = amount - toMeter;
+  const prev = st.internalGain;
+  st.internalGain = true;
+  try {
+    if (toMeter > 0) ctx.restoreEnergy(self, toMeter, reason);
+  } finally {
+    st.internalGain = prev;
+  }
+  if (excess > 1e-9) {
+    const cap = eid(ctx, self) >= 6 ? E6_OVERFLOW_LIMIT : OVERFLOW_CAP;
+    const before = st.overflow;
+    st.overflow = Math.min(cap, st.overflow + excess);
+    if (st.overflow > before) {
+      ctx.note(`【火種】溢出 +${(st.overflow - before).toFixed(1)}（${st.overflow}/${cap === E6_OVERFLOW_LIMIT ? '無上限' : cap}）`);
+    }
+    ctx.touch(self);
+  }
+}
+
+/** 昔漣 獻予「負世」之詩: grant 6 火種; Khaslana gains 【永續的燃燒】 on transforming. */
+export function phainonApplyPoem(ctx: Ctx, target: number, poemLv: number, source = -1): void {
+  if (!ctx.alive(target)) return;
+  const st = phainonStateOf(ctx, target);
+  st.poemLv = Math.min(10, Math.max(1, Math.round(poemLv)));
+  ctx.apply(target, { id: PHAINON_POEM, name: '獻予「負世」之詩', kind: 'buff', manualTurns: true, durationLabel: '整場生效' }, source);
+  ctx.touch(target);
+  phainonAddKindling(ctx, target, POEM_KINDLING, '獻予「負世」之詩');
+  if (st.transformed) {
+    st.everlastingBurn = true;
+    st.poemTransformCd = Math.max(st.poemTransformCd, phainonPoemCdBonus(st.overflow, st.poemLv));
+    if (!ctx.status(target, PHAINON_BURN)) {
+      ctx.apply(target, { id: PHAINON_BURN, name: '永續的燃燒', kind: 'buff', manualTurns: true, durationLabel: '變身期間' }, source);
+    }
+    ctx.touch(target);
+  }
 }
 
 export function phainonKit(char: CharacterData): Kit {
@@ -240,41 +318,12 @@ export function phainonKit(char: CharacterData): Kit {
     if (kind === 'ult') return Math.min(15, base + (e >= 3 ? 2 : 0));
     return Math.min(15, base + (e >= 5 ? 2 : 0));
   };
-  const stateOf = (ctx: Ctx, self: number): PhainonState => modState<PhainonState>(ctx, self, id);
+  const stateOf = (ctx: Ctx, self: number): PhainonState => phainonStateOf(ctx, self);
 
   // ---------------------------------------------------------------------------------------------
   // 火種 / 毀傷 / 弒魂之熾 helpers
   // ---------------------------------------------------------------------------------------------
-  /** Add 火種 to the meter (energy pool, capped at maxEnergy) and to overflow past the cap. */
-  const addKindling = (ctx: Ctx, self: number, amount: number, reason: string): void => {
-    if (amount <= 0 || !ctx.alive(self)) return;
-    const st = stateOf(ctx, self);
-    // 火種 does not accumulate while Khaslana is on the field (interpretation).
-    if (st.transformed) {
-      ctx.note(`卡厄斯蘭那形態下【火種】不累積（${reason}）`);
-      return;
-    }
-    const max = ctx.def(self).maxEnergy;
-    const room = Math.max(0, max - ctx.unit(self).energy);
-    const toMeter = Math.min(room, amount);
-    const excess = amount - toMeter;
-    const prev = st.internalGain;
-    st.internalGain = true;
-    try {
-      if (toMeter > 0) ctx.restoreEnergy(self, toMeter, reason);
-    } finally {
-      st.internalGain = prev;
-    }
-    if (excess > 1e-9) {
-      const cap = eid(ctx, self) >= 6 ? E6_OVERFLOW_LIMIT : OVERFLOW_CAP;
-      const before = st.overflow;
-      st.overflow = Math.min(cap, st.overflow + excess);
-      if (st.overflow > before) {
-        ctx.note(`【火種】溢出 +${(st.overflow - before).toFixed(1)}（${st.overflow}/${cap === E6_OVERFLOW_LIMIT ? '無上限' : cap}）`);
-      }
-      ctx.touch(self);
-    }
-  };
+  const addKindling = (ctx: Ctx, self: number, amount: number, reason: string): void => phainonAddKindling(ctx, self, amount, reason);
 
   /** Gain 毀傷 (cap 7, retained outside the transformation). */
   const addRuin = (ctx: Ctx, self: number, amount: number): void => {
@@ -377,8 +426,11 @@ export function phainonKit(char: CharacterData): Kit {
     st.awaitingCounter = false;
     st.forcedPending = [];
     st.soulscorch = 0;
+    st.everlastingBurn = false;
+    st.poemTransformCd = 0;
     ctx.removeStatus(self, DOMAIN);
     ctx.removeStatus(self, SOULSCORCH);
+    ctx.removeStatus(self, PHAINON_BURN);
     // Remove the Physical weaknesses the domain implanted.
     for (const t of st.implanted) {
       if (t < 0 || t >= ctx.count()) continue;
@@ -445,6 +497,13 @@ export function phainonKit(char: CharacterData): Kit {
     for (const t of ctx.enemiesOf(self)) domainImplant(ctx, self, t);
     // Khaslana's Talent: gains params[0] (4) 毀傷 on transforming.
     addRuin(ctx, self, Math.round(svp(KHASLANA_TALENT_TABLE, tl, 0)));
+    // 獻予「負世」之詩: 【永續的燃燒】 on transforming; excess 火種 above 12 raises Khaslana's CRIT DMG.
+    st.everlastingBurn = st.poemLv > 0;
+    st.poemTransformCd = st.poemLv > 0 ? phainonPoemCdBonus(st.overflow, st.poemLv) : 0;
+    if (st.everlastingBurn) {
+      ctx.apply(self, { id: PHAINON_BURN, name: '永續的燃燒', kind: 'buff', manualTurns: true, durationLabel: '變身期間' }, self);
+      ctx.note(`獻予「負世」之詩：獲得【永續的燃燒】，暴擊率 +${(poemCr(st.poemLv) * 100).toFixed(1)}%，暴擊傷害 +${(st.poemTransformCd * 100).toFixed(1)}%`);
+    }
     // E1: CRIT DMG +50% for 3 turns when casting the Ultimate.
     if (eid(ctx, self) >= 1) {
       ctx.apply(self, { id: E1, name: '火與光，善惡的化身', kind: 'buff', stats: { CD: E1_CD }, turns: E1_CD_TURNS }, self);
@@ -520,17 +579,28 @@ export function phainonKit(char: CharacterData): Kit {
   /** Start of a Khaslana extra turn: final strike on the last one, otherwise counter if holding 弒魂之熾. */
   const handleKhaslanaTurnStart = (ctx: Ctx, self: number): void => {
     const st = stateOf(ctx, self);
+    // 獻予「負世」之詩: at the start of every extra turn Khaslana consumes 15% of current HP.
+    if (st.everlastingBurn && ctx.alive(self)) ctx.consumeHp(self, ctx.unit(self).hp * POEM_HP_COST, self);
     st.extraTurnsLeft = Math.max(0, st.extraTurnsLeft - 1);
     ctx.touch(self);
     if (st.extraTurnsLeft === 0) {
-      // Last extra turn: the final strike happens immediately and the transformation ends.
-      ctx.note('最後的卡厄斯蘭那額外回合：立即發動最後一擊並結束變身');
-      performFinalStrike(ctx, self, 0);
-      endTransform(ctx, self);
-      // The final strike replaces this turn's action: lock the turn with a turn-long control
-      // status so the driver is not asked for an action (engine workaround).
-      ctx.apply(self, { id: FINAL_LOCK, name: '最後一擊', kind: 'control', control: 'stun', turns: 'turnEnd' }, self);
-      return;
+      if (st.everlastingBurn && ctx.alive(self)) {
+        // 【永續的燃燒】: extra turns exhausted → do not end the transformation; reset all extra turns and gain 4 毀傷.
+        const ul = lv(ctx, self, 'ult');
+        st.extraTurnsLeft = Math.max(1, Math.round(sv(char, 'ult', ul, 3)));
+        addRuin(ctx, self, POEM_RUIN);
+        ctx.touch(self);
+        ctx.note(`永續的燃燒：額外回合耗盡 → 不結束變身，重置 ${st.extraTurnsLeft} 個額外回合並獲得 ${POEM_RUIN} 點【毀傷】`);
+      } else {
+        // Last extra turn: the final strike happens immediately and the transformation ends.
+        ctx.note('最後的卡厄斯蘭那額外回合：立即發動最後一擊並結束變身');
+        performFinalStrike(ctx, self, 0);
+        endTransform(ctx, self);
+        // The final strike replaces this turn's action: lock the turn with a turn-long control
+        // status so the driver is not asked for an action (engine workaround).
+        ctx.apply(self, { id: FINAL_LOCK, name: '最後一擊', kind: 'control', control: 'stun', turns: 'turnEnd' }, self);
+        return;
+      }
     }
     // "If Khaslana still holds 弒魂之熾 at the start of his extra turn, counter immediately."
     if (st.soulscorch > 0) performCalamityCounter(ctx, self);
@@ -866,6 +936,9 @@ export function phainonKit(char: CharacterData): Kit {
       a4Turn: -1,
       internalGain: false,
       implanted: [],
+      poemLv: 0,
+      everlastingBurn: false,
+      poemTransformCd: 0,
     }),
     meterLabel: '火種',
     // 火種 is not ordinary Energy: nothing regenerates through abilities, being hit or kills.
@@ -889,6 +962,9 @@ export function phainonKit(char: CharacterData): Kit {
       };
       // E2: Khaslana's Physical RES PEN +20%.
       if (eid(ctx, self) >= 2) out.Physical_RES_PEN = E2_RES_PEN;
+      // 獻予「負世」之詩: 【永續的燃燒】 raises CRIT Rate; excess 火種 at transformation raises CRIT DMG.
+      if (st.everlastingBurn) out.CR = poemCr(st.poemLv);
+      if (st.poemTransformCd > 0) out.CD = st.poemTransformCd;
       return out;
     },
     statsFrom: (ctx, self, pool): Stats | undefined => {
@@ -1043,6 +1119,17 @@ export function phainonKit(char: CharacterData): Kit {
         case 'skill':
         case 'ult': {
           if (event.unit !== self && event.targets.includes(self)) markTargeted(st);
+          return;
+        }
+        case 'afterAttack': {
+          if (event.unit !== self || !st.transformed || !st.everlastingBurn || !ctx.alive(self)) return;
+          // 獻予「負世」之詩: after attacking, 5 additional Fire hits of #4% ATK each to random enemies.
+          const hitMult = poemHitAtk(st.poemLv);
+          for (let n = 0; n < POEM_HITS; n++) {
+            const t = randomFoe(ctx, self);
+            if (t < 0) break;
+            ctx.hit(self, t, { element: 'Fire', kind: 'additional', scaling: { ATK: hitMult }, name: '永續的燃燒' });
+          }
           return;
         }
         case 'abilityEnd': {

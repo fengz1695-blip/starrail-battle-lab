@@ -12,7 +12,7 @@ const make = (team: SimConfig['team'] = [cyrene(), xueyi], n = 1, opts: Record<s
 /** Unit order from `buildTeamDefs`: 昔漣, the other characters, 德謬歌, then the enemies. */
 const demiurge = (b: Battle): number => b.defs.findIndex((d) => d.kit.id === DEMIURGE_KIT_ID);
 const foe = (b: Battle): number => b.defs.findIndex((d) => d.side === 'enemy');
-type CyreneState = { ripples: boolean; fieldTurns: number; stories: number; forceDance: boolean; tellers: Record<string, boolean>; e4Stacks: number };
+type CyreneState = { ripples: boolean; fieldTurns: number; stories: number; forceDance: boolean; tellers: Record<string, boolean>; e4Stacks: number; poemGiven: Record<string, boolean> };
 const st = (b: Battle): CyreneState => b.st.units[0].mods[0] as CyreneState;
 const maxHp = (b: Battle): number => b.st.units[0].maxHp;
 
@@ -170,7 +170,7 @@ describe('Cyrene (1415) and the memosprite 德謬歌', () => {
     expect(cf.ctx.status(1, 'cyrene:poem')?.stats?.DMG_P).toBeCloseTo(0.36, 9);
   });
 
-  it('talent DMG aura defaults to skill level 10 (20%); E6 advances and 德謬歌 cleanses allied memosprites; auto 此詩 skips unmodelled 黃金裔', () => {
+  it('talent DMG aura defaults to skill level 10 (20%); E6 advances and 德謬歌 cleanses allied memosprites; auto 此詩 picks the highest-ATK 黃金裔 too', () => {
     // 天賦 Lv10: +20% DMG for every ally target (was 10% when skillLevels.talent was undefined).
     const b = make();
     const dm = demiurge(b);
@@ -186,15 +186,214 @@ describe('Cyrene (1415) and the memosprite 德謬歌', () => {
     castUlt(e);
     expect(e.ctx.status(garment, 'test:frozen')).toBeUndefined();
     expect(e.st.units[garment].av).toBeCloseTo(0, 6);
-    // Auto 此詩: 萬敵 (1404, poem unmodelled) is skipped even with the highest ATK → the poem lands on 1102.
+    // Auto 此詩: 萬敵 (1404) is modelled now and is picked when it has the highest ATK.
     const p = make([cyrene(), { characterId: '1404', technique: false }, xueyi]);
     p.defs[1].trace = { ...p.defs[1].trace, ATK_F: 5000 };
     p.ctx.touch(1);
     expect(p.ctx.stats(1).ATK!).toBeGreaterThan(p.ctx.stats(2).ATK ?? 0);
     castUlt(p);
-    expect(p.ctx.status(2, 'cyrene:poemDmg')?.stats?.DMG_P).toBeCloseTo(0.4, 9);
-    expect(p.ctx.status(1, 'cyrene:poem')).toBeUndefined();
+    expect(st(p).poemGiven['1']).toBe(true);
+    expect(st(p).poemGiven['2']).toBeUndefined();
+    expect(p.ctx.status(2, 'cyrene:poemDmg')).toBeUndefined();
     expect(dm).toBeGreaterThanOrEqual(0);
+  });
+
+  it('獻予「紛爭」之詩 (1404 萬敵): cleanses control, advances 100% outside 【血仇】, or grants a free 弒神登神 with +200% CRIT DMG in 【血仇】', () => {
+    // Outside 【血仇】: control debuff cleansed and action advanced 100%.
+    const b = make([cyrene(), { characterId: '1404', technique: false }]);
+    const m = 1;
+    const f = foe(b);
+    b.defs[m].trace = { ...b.defs[m].trace, ATK_F: 5000 };
+    b.ctx.touch(m);
+    b.ctx.apply(m, { id: 'test:stun', name: '眩暈', kind: 'control', control: 'stun', turns: 1 }, f);
+    b.st.units[m].av = 10000;
+    const spd = b.ctx.stats(m).SPD ?? 1;
+    castUlt(b);
+    expect(b.ctx.status(m, 'test:stun')).toBeUndefined();
+    expect(b.st.units[m].av).toBeCloseTo(10000 - b.rules.cycleAv / spd, 5);
+
+    // In 【血仇】: a free 弒神登神 (no Charge consumed) with +200% CRIT DMG during the attack (憶靈技 Lv6).
+    const v = make([cyrene(), { characterId: '1404', technique: false }]);
+    const vm = 1;
+    const vf = foe(v);
+    v.defs[vm].trace = { ...v.defs[vm].trace, ATK_F: 5000 };
+    v.ctx.touch(vm);
+    const mst = v.st.units[vm].mods[0] as unknown as { vendetta: boolean; charge: number; pendingGodslayer: boolean };
+    mst.vendetta = true;
+    mst.charge = 50;
+    mst.pendingGodslayer = false;
+    v.ctx.touch(vm);
+    v.ctx.apply(vm, { id: 'test:stun', name: '眩暈', kind: 'control', control: 'stun', turns: 1 }, vf);
+    const cdBase = v.ctx.stats(vm).CD ?? 0;
+    const mark = v.st.log.length;
+    castUlt(v);
+    expect(v.ctx.status(vm, 'test:stun')).toBeUndefined();
+    const hits = v.st.log.slice(mark).filter((l) => l.kind === 'hit' && (l.data as { name?: string } | undefined)?.name === '弒神登神');
+    expect(hits).toHaveLength(1);
+    expect((hits[0].data as { critDmg: number }).critDmg).toBeCloseTo(cdBase + 2, 9);
+    expect(mst.charge).toBe(50);
+    expect(v.ctx.status(vm, 'mydei:poemCd')).toBeUndefined();
+    expect(v.ctx.status(vm, 'test:stun')).toBeUndefined();
+  });
+
+  it('獻予「生死」之詩 (1407 遐蝶): 新蕊 may overflow to 200%, and the overflow is spent on summoning 死龍 to boost 晦翼', () => {
+    const b = make([cyrene(), { characterId: '1407', technique: false }]);
+    const c = 1;
+    const dm = b.defs.findIndex((d) => d.kit.id === 'castorice-netherwing');
+    b.defs[c].trace = { ...b.defs[c].trace, ATK_F: 5000 };
+    b.ctx.touch(c);
+    castUlt(b);
+    expect(b.ctx.status(c, 'castorice:poem')).toBeDefined();
+    // 新蕊 cap is now 68000: energy at 67900 + 1000 HP loss clamps to 68000, not 34000.
+    b.st.units[c].energy = 67900;
+    b.ctx.consumeHp(c, 1000);
+    expect(b.st.units[c].energy).toBe(68000);
+    // Ultimate at 56000 consumes 34000 as its cost and spends the 22000 overflow on the summon.
+    b.st.units[c].energy = 56000;
+    advance(b, { ults: () => [{ unit: c, ability: 'ult', targets: [] }], action: () => { throw new Error('no turn expected'); } });
+    expect(b.st.units[c].energy).toBe(0);
+    expect(b.st.units[dm].deployed).toBe(true);
+    // 晦翼 multiplier: Lv6 per 1% overflow = 0.24%, extra 0.48% with ≤2 enemies.
+    const mark = b.st.log.length;
+    act(b, dm, { ability: 'onslaught', targets: [] });
+    const wing = hitsSince(b, mark, '灼掠幽墟的晦翼');
+    expect(wing.length).toBeGreaterThan(0);
+    const overflowPct = (22000 / 34000) * 100;
+    const expected = 0.4 * (1 + overflowPct * (0.0024 + 0.0048));
+    const cHp = b.ctx.stats(c).HP ?? 1;
+    expect((wing[0].data.base ?? 0) / cHp).toBeCloseTo(expected, 5);
+  });
+
+  it('獻予「負世」之詩 (1408 白厄): +6 火種, 【永續的燃燒】 CR/CD, 15% HP cost, 5 Fire additional hits and refreshed extra turns', () => {
+    const b = make([cyrene(), { characterId: '1408', technique: false }]);
+    const p = 1;
+    const f = foe(b);
+    b.defs[p].trace = { ...b.defs[p].trace, ATK_F: 5000 };
+    b.ctx.touch(p);
+    // Cyrene's Ultimate skips custom meters (meterLabel), so seed the 火種 meter at its 12 cap first.
+    b.st.units[p].energy = 12;
+    castUlt(b);
+    expect(b.ctx.status(p, 'phainon:poem')).toBeDefined();
+    const pst = b.st.units[p].mods[0] as unknown as { overflow: number; poemLv: number; transformed: boolean; everlastingBurn: boolean; poemTransformCd: number; extraTurnsLeft: number; ruin: number };
+    expect(pst.poemLv).toBe(6);
+    expect(b.st.units[p].energy).toBe(12);
+    expect(pst.overflow).toBe(3); // +6 火種 overflows (cap 3 without E6)
+    advance(b, { ults: () => [{ unit: p, ability: 'ult', targets: [f] }], action: () => { throw new Error('no turn expected'); } });
+    expect(pst.transformed).toBe(true);
+    expect(pst.everlastingBurn).toBe(true);
+    expect(pst.poemTransformCd).toBeCloseTo(3 * 0.12, 9); // 3 excess × 12% (Lv6)
+    expect(b.ctx.status(p, 'phainon:burn')).toBeDefined();
+    // CR +16% (Lv6 poem) and CD +36% (excess 火種) on top of Phainon's traces (CR 5%+12%, CD 50%+37.3%).
+    expect(b.ctx.stats(p).CR).toBeCloseTo(0.05 + 0.12 + 0.16, 6);
+    expect(b.ctx.stats(p).CD).toBeCloseTo(0.5 + 0.373 + 0.36, 6);
+
+    // First Khaslana extra turn: 15% of current HP consumed at turn start; attack triggers 5 Fire additional hits.
+    const hpStart = b.st.units[p].hp;
+    let hpInAction = -1;
+    const mark = b.st.log.length;
+    advance(b, {
+      ults: () => [],
+      action: (bb, i) => {
+        if (i === p) {
+          hpInAction = bb.st.units[p].hp;
+          return { ability: 'khaslanaBasic', targets: [f] };
+        }
+        return { ability: 'basic', targets: [f] };
+      },
+    });
+    expect(hpInAction).toBeCloseTo(hpStart * 0.85, 3);
+    const burnHits = b.st.log.slice(mark).filter((l) => l.kind === 'hit' && (l.data as { name?: string } | undefined)?.name === '永續的燃燒');
+    expect(burnHits).toHaveLength(5);
+    expect((burnHits[0].data as { element?: string }).element).toBe('Fire');
+    expect((burnHits[0].data as { base: number }).base).toBeCloseTo(0.1 * (b.ctx.stats(p).ATK ?? 0), 3);
+
+    // Exhausting the extra turns while holding 【永續的燃燒】: no final strike / transformation end; resets to 8 and +4 毀傷.
+    pst.extraTurnsLeft = 1;
+    pst.ruin = 0;
+    for (let k = 0; k < b.st.units.length; k++) if (k !== p) b.st.units[k].av = 1e9;
+    b.st.units[p].av = 0;
+    b.st.units[p].scheduledExtraAv = 0;
+    const mark2 = b.st.log.length;
+    advance(b, { ults: () => [], action: (_bb, i) => (i === p ? { ability: 'khaslanaBasic', targets: [f] } : { ability: 'basic', targets: [f] }) });
+    expect(pst.transformed).toBe(true);
+    expect(pst.extraTurnsLeft).toBeGreaterThanOrEqual(7); // reset to 8, then the next action (if any) hasn't started
+    expect(pst.ruin).toBeGreaterThanOrEqual(4);
+    expect(hitsSince(b, mark2, '最後一擊')).toHaveLength(0);
+  });
+
+  it('獻予「歲月」之詩 (1413 長夜月): 迷夢 +18% DMG, Skill/Ultimate +1 憶質 and Skill CD share +12%', () => {
+    const b = make([cyrene(), { characterId: '1413', technique: false }]);
+    const e = 1;
+    const f = foe(b);
+    const nightIdx = b.defs.findIndex((d) => d.kit.id === 'evernight-night');
+    b.defs[e].trace = { ...b.defs[e].trace, ATK_F: 5000 };
+    b.ctx.touch(e);
+    castUlt(b);
+    expect(b.ctx.status(e, 'evernight:poem')).toBeDefined();
+    const est = b.st.units[e].mods[0] as unknown as { motes: number; poemLv: number };
+    expect(est.poemLv).toBe(6);
+    // Skill: +1 extra mote (A4 1 + talent 2 + Skill 2 + poem 1 = 6) and CD share 24% + 12% = 36%
+    // with 2 Remembrance characters (長夜月 + 昔漣) → A6 share 0.15.
+    const cdBefore = b.ctx.stats(e).CD ?? 0;
+    const m0 = est.motes;
+    act(b, e, { ability: 'skill', targets: [] });
+    expect(est.motes).toBe(m0 + 6);
+    expect(b.ctx.status(nightIdx, 'evernight:skillCd')?.stats?.CD).toBeCloseTo((cdBefore + 0.6) * (0.24 + 0.12) + 0.15, 6);
+    // 迷夢 damage +18% (Lv6), on top of 長夜's talent 50% and 昔漣's 20% team aura.
+    est.motes = 16;
+    b.ctx.touch(e);
+    const mark = b.st.log.length;
+    act(b, nightIdx, { ability: 'dream', targets: [] });
+    const dream = hitsSince(b, mark, '迷夢，流失，如露·主目標');
+    expect(dream.length).toBeGreaterThan(0);
+    expect(dream[0].data.dmgBoost).toBeCloseTo(0.5 + 0.18 + 0.2, 9);
+    // Ultimate adds the extra 1 mote as well (A4 1 + talent 2 + poem 1 = 4).
+    b.st.units[e].energy = b.defs[e].maxEnergy;
+    const mBeforeUlt = est.motes;
+    advance(b, { ults: () => [{ unit: e, ability: 'ult', targets: [] }], action: () => { throw new Error('no turn expected'); } });
+    expect(est.motes).toBe(mBeforeUlt + 4);
+    void f;
+  });
+
+  it('獻予「大地」之詩 (1414 丹恆•騰荒): advances 龍靈 100%, next action is enhanced with 150% shield (no charge spent), +24% 同袍 DMG, and 3 shield-based attack add-ons', () => {
+    const b = make([cyrene(), { characterId: '1414', technique: false }]);
+    const d = 1;
+    const f = foe(b);
+    const spirit = b.defs.findIndex((x) => x.kit.id === 'dhp:spirit');
+    b.defs[d].trace = { ...b.defs[d].trace, ATK_F: 50000 };
+    b.ctx.touch(d);
+    act(b, d, { ability: 'skill', targets: [d] }); // designate 丹恆 himself as 同袍
+    const dst = b.st.units[d].mods[0] as unknown as { companion: number; poemLv: number; poemCharges: number; poemNextEnh: boolean; spiritEnh: number };
+    b.st.units[spirit].av = 10000;
+    const spdS = b.ctx.stats(spirit).SPD ?? 1;
+    castUlt(b);
+    expect(b.ctx.status(d, 'dhp:poem')).toBeDefined();
+    expect(b.ctx.status(d, 'dhp:poemDmg')?.stats?.DMG_P).toBeCloseTo(0.12 + 0.024 * 5, 9); // Lv6: +24%
+    expect(dst.poemLv).toBe(6);
+    expect(dst.poemCharges).toBe(3);
+    expect(dst.poemNextEnh).toBe(true);
+    expect(b.st.units[spirit].av).toBeCloseTo(10000 - b.rules.cycleAv / spdS, 5);
+    // 龍靈's next action: enhanced even with spiritEnh = 0, does not consume an ultimate charge,
+    // provides 150% shield and deals the shield-based additional damage (80% at Lv6 ×3 attacks).
+    const mark = b.st.log.length;
+    act(b, spirit, { ability: 'attack', targets: [] });
+    expect(dst.poemNextEnh).toBe(false);
+    expect(dst.spiritEnh).toBe(0);
+    expect(dst.poemCharges).toBe(2);
+    const log = b.st.log.slice(mark);
+    const named = (name: string) => log.filter((l) => l.kind === 'hit' && (l.data as { name?: string } | undefined)?.name === name);
+    expect(named('龍靈·強化擺尾')).toHaveLength(1);
+    expect(named('龍靈·同袍屬性附加')).toHaveLength(1);
+    const poemHits = named('獻予「大地」之詩');
+    expect(poemHits).toHaveLength(1);
+    const shieldOnCompanion = b.ctx.unit(d).statuses.reduce((sum, s) => sum + (s.shield ?? 0), 0);
+    expect((poemHits[0].data as { base: number }).base).toBeCloseTo(shieldOnCompanion * 0.8, 3);
+    // 德謬歌's 花與箭的舞曲 also refreshes 同袍's poem and resets 龍靈's next 3 attacks.
+    dst.poemCharges = 0;
+    b.st.units[0].energy = 12;
+    advance(b, { ults: () => [{ unit: 0, ability: 'ultReunion', targets: [] }], action: () => { throw new Error('no turn expected'); } });
+    expect(dst.poemCharges).toBe(3);
+    void f;
   });
 
   it('runs a full auto battle without errors', () => {
