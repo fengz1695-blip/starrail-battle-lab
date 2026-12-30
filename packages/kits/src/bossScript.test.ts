@@ -628,6 +628,52 @@ describe('boss behaviour scripts', () => {
     expect(lotuses.every(({ index }) => !b.ctx.alive(index) && !b.st.units[index]!.deployed)).toBe(true);
   });
 
+  it('set G — Boss Skill03/04/12 queue the matching living Lotus cooperation ability', () => {
+    const b = battleWith('801502204');
+    const boss = enemyOf(b, '801502204');
+    castRecording(b, boss, 'Skill08');
+    const summons = b.defs.map((def, index) => ({ def, index }))
+      .filter(({ def }) => def.enemySummonOwnerKey === b.defs[boss]!.key && def.key.includes(':lotus:'));
+    const abundance = summons.find(({ def }) => def.key.endsWith(':lotus:8012204'))!.index;
+    const destruction = summons.find(({ def }) => def.key.endsWith(':lotus:8012214'))!.index;
+    const queued: { unit: number; ability: string }[] = [];
+    const original = b.ctx.queueFua;
+    b.ctx.queueFua = (unit, ability) => { queued.push({ unit, ability }); };
+    try {
+      castRecording(b, boss, 'Skill03');
+      expect(queued).toEqual([{ unit: abundance, ability: 'lotus-cooperate' }]);
+      queued.length = 0;
+      castRecording(b, boss, 'Skill04');
+      expect(queued).toEqual([{ unit: destruction, ability: 'lotus-cooperate' }]);
+      queued.length = 0;
+      castRecording(b, boss, 'Skill12');
+      expect(queued).toEqual([
+        { unit: abundance, ability: 'lotus-cooperate' },
+        { unit: destruction, ability: 'lotus-cooperate' },
+      ]);
+    } finally {
+      b.ctx.queueFua = original;
+    }
+  });
+
+  it('Abundance Lotus cooperation uses the source-defined five-point ordinary Energy drain', () => {
+    const b = battleWith('801502204');
+    const boss = enemyOf(b, '801502204');
+    castRecording(b, boss, 'Skill08');
+    const lotus = b.defs.findIndex((def) => def.key.endsWith(':lotus:8012204'));
+    const drained: { target: number; amount: number }[] = [];
+    const original = b.ctx.drainEnergy;
+    b.ctx.drainEnergy = (target, amount) => { drained.push({ target, amount }); return amount; };
+    try {
+      b.defs[lotus]!.kit.abilities['lotus-cooperate']!.use(b.ctx, lotus, []);
+    } finally {
+      b.ctx.drainEnergy = original;
+    }
+    expect(drained).toHaveLength(1);
+    expect(drained[0]!.amount).toBe(5);
+    expect(b.ctx.def(drained[0]!.target).side).toBe('ally');
+  });
+
   it('set F — the endgame minions are scripted with their own records (王下一桶, 器元士, 银鬃炮手, 灯昼龙鱼, 魔仙棒, 永冬灾影, 气泡锂犬, 阅读物, 基层员工, 我心支离破碎)', () => {
     for (const id of ['300205006', '1002030', '2012010', '2022060', '4032050', '5012010', '4032030', '3002030', '1022010', '3012020', '8032020', '5012030', '302401204', '100402014', '100401012', '1003010']) {
       expect(buildEnemyUnit({ enemyId: id }, 4).kit.id, id).toBe('enemy-script');
