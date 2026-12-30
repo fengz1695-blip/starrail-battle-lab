@@ -48,7 +48,9 @@
 | AI Skill Link | none | 56 |
 | 可用 aiSkillCycles | — | 0 |
 
-全體 2,791 個敵人原型的 AI Profile 分布為 matched 572、mismatch 211、generic 2,006、missing 2。整份生成資料有 24 個敵人原型含 aiSkillCycles，共 62 個階段循環；但這 24 個原型沒有落在目前 151 個 bossScripts ID 中。這些循環資料不能直接拿來替既有腳本標註 `rotationSource: 'aiCycle'`，必須先核對原型 ID、技能鍵與階段對應。
+全體 2,791 個敵人原型的 AI Profile 分布為 matched 572、mismatch 211、generic 2,006、missing 2。151 個腳本 ID 合計包含 723 個原始 decision axes；目前只讀輸出 axis 欄位，不把它們解讀為可執行條件。整份生成資料有 24 個敵人原型含 aiSkillCycles，共 62 個階段循環；但這 24 個原型沒有落在目前 151 個 bossScripts ID 中。這些循環資料不能直接拿來替既有 rotation 標註 `rotationSource: 'aiCycle'`，必須先核對原型 ID、技能鍵與階段對應。
+
+14 個 mismatch 腳本 ID 的警告目前集中於上游 AI 檔案路徑與內部 AIName 不一致，主要是 W3 Sam → W4 Boss（6 個）、W5 Ranger → W4 Boss（3 個）、W4 Unicorn → W4 SunGriffin（4 個）、W3 TV → W4 Boss（1 個）。其中部分 ID 的 SkillName → SkillTriggerKey 連結仍標記 complete，故 mismatch 是來源身份警告，不可直接等同技能連結錯誤；仍須逐一核對。
 
 目前 `auditBossScriptAI()` 是唯讀稽核，不會改變戰鬥行為。除 AI Profile／技能連結狀態、決策技能名稱映射、sequenceSkillIds 與循環一致性外，已擴充輸出原始 decision axes（保留 decision weight、axis type、skillName、CD 與 score 欄位），並檢查 rotation 技能及 charge follow-up 是否符合原始 PhaseList。它仍未把 decision axis 轉成可執行 predicate；AI 決策權重不得當作機率。
 
