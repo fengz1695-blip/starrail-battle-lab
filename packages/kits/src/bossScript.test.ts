@@ -530,22 +530,23 @@ describe('boss behaviour scripts', () => {
 
     const b = battleWith(id);
     const foe = enemyOf(b, id);
+    const beforeFirst = b.st.units.map((unit) => unit.av);
     const first = castRecording(b, foe, 'Skill03');
     expect(first[0].specs[0]).toMatchObject({ atk: 3, toughness: 0 });
     const target = first[0].targets[0];
-    expect(b.st.units[target].av).toBeGreaterThan(0);
+    expect(b.st.units[target].av).toBeGreaterThan(beforeFirst[target]!);
 
     // Phase two opens its own rotation; the first action is the blast skill, not a phase-one key.
     b.ctx.unit(foe).phase = 1;
     expect(b.defs[foe].kit.decide!(b.ctx, foe).ability).toBe('s_Skill09');
+    const beforePhaseTwo = b.st.units.map((unit) => unit.av);
     const phaseTwo = castRecording(b, foe, 'Skill12');
     expect(phaseTwo[0].targets).toHaveLength(4);
     expect(phaseTwo[0].specs.every((spec) => spec.atk === 2.5 && spec.toughness === 0)).toBe(true);
 
-    const before = b.st.units.map((unit) => unit.av);
     const delayed = phaseTwo[0].targets;
     for (const unit of delayed) {
-      expect(b.st.units[unit].av).toBeGreaterThan(before[unit]!);
+      expect(b.st.units[unit].av).toBeGreaterThan(beforePhaseTwo[unit]!);
     }
 
     const summonLog = b.st.log.length;
