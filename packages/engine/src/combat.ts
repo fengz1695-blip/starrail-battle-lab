@@ -288,7 +288,9 @@ export function heal(b: Battle, src: number, target: number, scaling: Scaling, f
   const targetStats = stats(b, target);
   const before = u.hp;
   const healableHpCapRatio = u.statuses.reduce((cap, status) =>
-    status.healableHpCapRatio === undefined ? cap : Math.min(cap, Math.max(0, Math.min(1, status.healableHpCapRatio))),
+    status.healableHpCapRatio === undefined || !Number.isFinite(status.healableHpCapRatio)
+      ? cap
+      : Math.min(cap, Math.max(0, Math.min(1, status.healableHpCapRatio))),
     1,
   );
   // Applying a cap never removes HP already above it; it only limits subsequent healing.
