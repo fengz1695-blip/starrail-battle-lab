@@ -991,6 +991,32 @@ describe('boss behaviour scripts', () => {
     expect(b.ctx.unit(boss).mods[1]).toBe('destruction');
   });
 
+  it('Apocalyptic Shadow difficulty-four Lotus max HP bonus activates in phase two and applies to re-summons', () => {
+    const b = createSimulation({
+      team,
+      enemies: [{ enemyId: '801502204', level: 80 }],
+      scenario: { mode: 'doom', stageId: 30034 },
+    }, { ...IDLE, seed: 1, maxAv: 400 });
+    const boss = enemyOf(b, '801502204');
+    castRecording(b, boss, 'Skill08');
+    const lotus = b.defs.findIndex((def) => def.key.endsWith(':lotus:8012204'));
+    expect(b.ctx.alive(lotus)).toBe(true);
+    const phaseOneMaxHp = b.ctx.unit(lotus).maxHp;
+    expect(b.ctx.stats(lotus).HP).toBeCloseTo(phaseOneMaxHp);
+
+    // A real HP-bar transition activates the stage-specific 20% Max HP increase.
+    b.ctx.environmentHit(boss, b.ctx.unit(boss).hp + 1, { name: '測試觸發本體換階段' });
+    expect(b.ctx.unit(boss).phase).toBe(1);
+    expect(b.ctx.stats(lotus).HP).toBeCloseTo(phaseOneMaxHp * 1.2);
+    expect(b.ctx.unit(lotus).maxHp).toBeCloseTo(phaseOneMaxHp * 1.2);
+
+    // A Lotus summoned after the phase transition receives the same Max HP modifier.
+    b.ctx.environmentHit(lotus, b.ctx.unit(lotus).hp + 1, { name: '測試移除玄蓮' });
+    castRecording(b, boss, 'Skill11');
+    expect(b.ctx.alive(lotus)).toBe(true);
+    expect(b.ctx.stats(lotus).HP).toBeCloseTo(phaseOneMaxHp * 1.2);
+  });
+
   it('Destruction Lotus guard reduces damage before break, delays on break, and increases damage taken after break', () => {
     const b = battleWith('801502204');
     const boss = enemyOf(b, '801502204');
