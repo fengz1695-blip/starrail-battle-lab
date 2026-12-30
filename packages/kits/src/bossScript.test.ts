@@ -202,6 +202,24 @@ describe('boss behaviour scripts', () => {
     expect(buildEnemyUnit({ enemyId: '1002011' }, 4).kit.id).not.toBe('enemy-script');
   });
 
+  it('Lotus generic fallback does not invent a heavy attack while its dedicated AI is unmodelled', () => {
+    for (const id of ['8012204', '8012214']) {
+      const b = battleWith(id);
+      const lotus = enemyOf(b, id);
+      const attacks: unknown[] = [];
+      const ctx = b.ctx as { attack: typeof b.ctx.attack };
+      const original = ctx.attack;
+      ctx.attack = (...args) => { attacks.push(args); return original(...args); };
+      try {
+        b.defs[lotus].kit.abilities.skill.use(b.ctx, lotus, []);
+      } finally {
+        ctx.attack = original;
+      }
+      expect(attacks, id).toEqual([]);
+      expect(b.st.log.some((entry) => entry.kind === 'note' && String((entry.data as { text?: string } | undefined)?.text ?? '').includes('專屬行動 AI 尚未建模'))).toBe(true);
+    }
+  });
+
   it('摇滚狂徒: sweeps three allies from each edge, charges, then lands 摇滚时刻 on everyone', () => {
     const b = battleWith('5013010');
     const enemy = enemyOf(b, '5013010');
