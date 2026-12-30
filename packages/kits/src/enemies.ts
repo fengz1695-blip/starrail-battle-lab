@@ -56,6 +56,10 @@ function isCombatSkill(skill: SkillLite): boolean {
 }
 
 function skillsForPhase(enemy: EnemyData, wiki: EnemyWikiData | undefined, phaseIndex: number): RuntimeEnemySkill[] {
+  // Lotus are encounter objects with utility / conditional skills. Their wiki tags do not
+  // describe a generic damage rotation, and the raw snapshot is incomplete for their AI.
+  // Keep them out of the generic skill fallback until their dedicated kits are modelled.
+  if (enemy.id === '8012204' || enemy.id === '8012214') return [];
   const wikiSkills = skillsAtPhase(wiki, phaseIndex).filter(isCombatSkill);
   const skillSet = getEnemySkillSet(enemy.id);
   const rawSkills = skillSet?.skills ?? [];
@@ -731,6 +735,10 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
 
       const phaseSkills = skillsForPhase(enemy, wiki, ctx.unit(self).phase);
       const turns = Math.max(1, ctx.unit(self).turns);
+      if (enemy.id === '8012204' || enemy.id === '8012214') {
+        ctx.note(`${ctx.def(self).name} 的專屬行動 AI 尚未建模；不以通用強力攻擊代替玄蓮技能。`);
+        return;
+      }
       if ((skillSet?.aiProfileStatus === 'mismatch' || skillSet?.aiSkillLinkStatus === 'partial') && turns === 1) {
         ctx.note(`AI 配置存在待核对项：${skillSet.aiProfileWarnings?.join('；') || `技能触发键关联状态为 ${skillSet.aiSkillLinkStatus}`}；技能过滤仅采用已验证的 SkillName/SkillTriggerKey 关联。`);
       }
