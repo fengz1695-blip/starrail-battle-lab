@@ -600,6 +600,14 @@ describe('boss behaviour scripts', () => {
     castRecording(b, foe, 'Skill13');
     castRecording(b, foe, 'Skill14');
     expect(b.st.log.slice(lockLog).filter((entry) => entry.text.includes('未建模')).length).toBe(2);
+
+    // The current source snapshot has no direct status/modifier links for either skill.
+    // Keep both mechanics explicitly unmodelled until the lock lifecycle and target-count formula are sourced.
+    const lockSkills = getEnemySkillSet(id)!.skills.filter((skill) => skill.triggerKey === 'Skill13' || skill.triggerKey === 'Skill14');
+    expect(lockSkills).toHaveLength(2);
+    expect(lockSkills.every((skill) => skill.extraEffectIds.length === 0 && skill.modifierList.length === 0)).toBe(true);
+    expect(bossScriptFor(id).skills.Skill13).toMatchObject({ kind: 'skip' });
+    expect(bossScriptFor(id).skills.Skill14).toMatchObject({ kind: 'skip' });
   });
 
   it('set G — Skill08 and Skill11 deploy the source-defined Abundance and Destruction Lotuses as owned enemy summons', () => {
