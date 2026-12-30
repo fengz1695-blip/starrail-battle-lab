@@ -353,6 +353,15 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
     const abundance = enemy.id === '8012204';
     const skill = skillSet?.skills.find((entry) => entry.triggerKey === (abundance ? 'Skill01' : 'Skill03'));
     const guardParams = skillSet?.skills.find((entry) => entry.triggerKey === 'PassiveSkill03')?.paramList ?? [];
+    const blessingSkill = getEnemySkillSet('801502204')?.skills.find((entry) => entry.triggerKey === (abundance ? 'PassiveSkill03' : 'PassiveSkill02'));
+    const blessingParams = blessingSkill?.paramList ?? [];
+    const blessingAmount = blessingParams[0];
+    const blessingTurns = blessingParams[1];
+    const blessingId = abundance ? 'enemy:lotus:abundance-blessing' : 'enemy:lotus:destruction-blessing';
+    const blessingName = abundance ? '豐饒增益' : '毀滅增益';
+    const chosenPathId = abundance ? 'enemy:lotus:chosen-abundance' : 'enemy:lotus:chosen-destruction';
+    const opposingPathId = abundance ? 'enemy:lotus:chosen-destruction' : 'enemy:lotus:chosen-abundance';
+    const blessingStat = abundance ? 'DMG_P' as const : 'BE' as const;
     const cooperate: Ability = {
       id: 'lotus-cooperate',
       name: abundance ? '不生' : '玄氣噬身',
@@ -415,8 +424,7 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
         }
       },
       on: (event, ctx, self) => {
-        if (enemy.id !== '8012214') return;
-        if (event.type === 'break' && event.target === self && !event.again) {
+        if (enemy.id === '8012214' && event.type === 'break' && event.target === self && !event.again) {
           const delay = guardParams[1];
           if (typeof delay === 'number' && Number.isFinite(delay) && delay >= 0 && delay <= 2) {
             ctx.delay(self, delay);
@@ -424,15 +432,49 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
           }
         }
         if (event.type !== 'unitDown' || event.unit !== self) return;
-        let cleansed = 0;
-        for (let target = 0; target < ctx.count(); target++) {
-          if (ctx.def(target).side !== 'ally' || !ctx.unit(target).alive) continue;
-          for (let n = 0; n < 32; n++) {
-            if (ctx.cleanse(target, 1) <= 0) break;
-            cleansed++;
+
+        if (!abundance) {
+          let cleansed = 0;
+          for (const target of ctx.enemiesOf(self)) {
+            for (let n = 0; n < 32; n++) {
+              if (ctx.cleanse(target, 1) <= 0) break;
+              cleansed++;
+            }
           }
+          ctx.note(`破滅玄蓮「玄氣歸身」觸發：驅散我方全隊可解除的負面效果（${cleansed} 個）。全隊治療與對本體固定傷害的參數映射仍未確認。`);
         }
-        ctx.note(`破滅玄蓮「玄氣歸身」觸發：驅散我方全隊可解除的負面效果（${cleansed} 個）。全隊治療、對本體固定傷害及毀滅增益提升的參數映射仍未確認。`);
+
+        const ownerKey = ctx.def(self).enemySummonOwnerKey;
+        const owner = ownerKey
+          ? Array.from({ length: ctx.count() }, (_unused, index) => index).find((index) => ctx.def(index).key === ownerKey) ?? -1
+          : -1;
+        if (owner < 0) return;
+        if (ctx.status(owner, opposingPathId)) {
+          ctx.note(`${enemy.name}倒下，但本場已選擇另一種玄蓮增益；兩類增益不能並存。`);
+          return;
+        }
+        if (!ctx.status(owner, chosenPathId)) {
+          ctx.apply(owner, { id: chosenPathId, name: `${blessingName}路線已選定`, kind: 'buff', uncleanseable: true }, self);
+        }
+        if (typeof blessingAmount !== 'number' || !Number.isFinite(blessingAmount) || blessingAmount < 0
+          || typeof blessingTurns !== 'number' || !Number.isFinite(blessingTurns) || blessingTurns <= 0) {
+          ctx.note(`${enemy.name}死亡：${blessingName}參數缺失，未套用增益。`);
+          return;
+        }
+        const statValue = { [blessingStat]: blessingAmount };
+        let affected = 0;
+        for (const target of ctx.enemiesOf(self)) {
+          ctx.apply(target, {
+            id: blessingId,
+            name: blessingName,
+            kind: 'buff',
+            stats: statValue,
+            turns: blessingTurns,
+            maxStacks: 99,
+          }, self);
+          affected++;
+        }
+        ctx.note(`${enemy.name}死亡：我方獲得一層${blessingName}（${blessingStat} +${Math.round(blessingAmount * 100)}%，持續 ${blessingTurns} 回合；影響 ${affected} 名角色）。`);
       },
   }
   const isFullAventurineDice = isAventurineDice && (skillSet?.skills ?? []).some((skill) => /生命值最低为1/.test(skill.desc));
