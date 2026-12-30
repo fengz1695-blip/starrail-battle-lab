@@ -1382,6 +1382,11 @@ function BattleView({
               <div className="stage-av-chip right"><span>回合</span><b>{frame.cycle}</b><small>SP {frame.sp}</small></div>
             </div>
             <div className="stage-arena">
+              <div className="arena-side enemies-side">
+                {enemies.map((u) => (
+                  <BattleUnitCard key={u.index} unit={u} active={frame.actor === u.index} targeted={frame.targets?.includes(u.index) ?? false} onDetail={() => setDetailUnit(u.index)} />
+                ))}
+              </div>
               <div className="arena-side allies-side">
                 {allies.map((u) => (
                   <BattleUnitCard key={u.index} unit={u} active={frame.actor === u.index} onDetail={() => setDetailUnit(u.index)} />
@@ -1395,11 +1400,6 @@ function BattleView({
                     ))}
                   </div>
                 )}
-              </div>
-              <div className="arena-side enemies-side">
-                {enemies.map((u) => (
-                  <BattleUnitCard key={u.index} unit={u} active={frame.actor === u.index} targeted={frame.targets?.includes(u.index) ?? false} onDetail={() => setDetailUnit(u.index)} />
-                ))}
               </div>
             </div>
             <div className="stage-bottom-bar">
