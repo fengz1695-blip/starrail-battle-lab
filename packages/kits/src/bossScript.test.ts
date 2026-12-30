@@ -202,20 +202,25 @@ describe('boss behaviour scripts', () => {
     expect(buildEnemyUnit({ enemyId: '1002011' }, 4).kit.id).not.toBe('enemy-script');
   });
 
-  it('Lotus generic fallback does not invent a heavy attack while its dedicated AI is unmodelled', () => {
+  it('Lotus generic fallback blocks invented special attacks but keeps the ordinary basic attack', () => {
     for (const id of ['8012204', '8012214']) {
       const b = battleWith(id);
       const lotus = enemyOf(b, id);
-      const attacks: unknown[] = [];
+      const attacks: { kind: string }[] = [];
       const ctx = b.ctx as { attack: typeof b.ctx.attack };
       const original = ctx.attack;
-      ctx.attack = (...args) => { attacks.push(args); return original(...args); };
+      ctx.attack = (src, targets, specs, kind, name) => {
+        attacks.push({ kind });
+        return original(src, targets, specs, kind, name);
+      };
       try {
         b.defs[lotus].kit.abilities.skill.use(b.ctx, lotus, []);
+        expect(attacks, `${id} special fallback`).toEqual([]);
+        b.defs[lotus].kit.abilities.basic.use(b.ctx, lotus, []);
       } finally {
         ctx.attack = original;
       }
-      expect(attacks, id).toEqual([]);
+      expect(attacks, `${id} basic attack`).toEqual([{ kind: 'basic' }]);
     }
   });
 
