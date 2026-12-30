@@ -538,6 +538,7 @@ describe('boss behaviour scripts', () => {
 
     // Phase two opens its own rotation; the first action is the blast skill, not a phase-one key.
     b.ctx.unit(foe).phase = 1;
+    scriptState(b, foe).step = 0;
     expect(b.defs[foe].kit.decide!(b.ctx, foe).ability).toBe('s_Skill09');
     const beforePhaseTwo = b.st.units.map((unit) => unit.av);
     const phaseTwo = castRecording(b, foe, 'Skill12');
