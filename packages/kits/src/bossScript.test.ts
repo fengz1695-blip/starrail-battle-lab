@@ -694,6 +694,23 @@ describe('boss behaviour scripts', () => {
       && (entry.data as { via?: string } | undefined)?.via === 'fua')).toBe(false);
   });
 
+  it('set G — a dismissed Lotus cannot receive a cooperation FUA', () => {
+    const b = battleWith('801502204');
+    const boss = enemyOf(b, '801502204');
+    castRecording(b, boss, 'Skill08');
+    const abundance = b.defs.findIndex((def) => def.key.endsWith(':lotus:8012204'));
+    expect(abundance).toBeGreaterThanOrEqual(0);
+    expect(b.ctx.alive(abundance)).toBe(true);
+
+    b.ctx.dismissEnemySummonUnit(abundance);
+    expect(b.ctx.alive(abundance)).toBe(false);
+    castRecording(b, boss, 'Skill03');
+
+    expect(b.st.fuaQueue).toHaveLength(0);
+    expect(b.st.log.some((entry) => entry.kind === 'action' && entry.unit === abundance
+      && (entry.data as { via?: string } | undefined)?.via === 'fua')).toBe(false);
+  });
+
   it('Abundance Lotus cooperation uses the source-defined five-point ordinary Energy drain', () => {
     const b = battleWith('801502204');
     const boss = enemyOf(b, '801502204');
