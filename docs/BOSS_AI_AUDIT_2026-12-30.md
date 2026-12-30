@@ -291,3 +291,15 @@
 本輪完成來源描述交叉核對與文件更新，未修改戰鬥行為。下一輪應先建立玄蓮的指定技能命令狀態，再接通本體 Skill03／04／12 的協同額外行動；噬命則待 8012214 的效果命中與狀態持續資料取得可靠映射後再實作。未執行 Vitest、typecheck 或 build。
 
 參考：乘間抵隙的煽動者技能條目（https://wiki.biligame.com/sr/乘间抵隙的煽动者）；破滅玄蓮技能條目（https://wiki.biligame.com/sr/破灭玄莲）。
+
+
+## 十八、煽動者玄蓮協同行動接線（M3 第十五輪）
+
+本輪把 Boss 技能與已部署玄蓮的協同行動入口接通：
+
+- ScriptSkill 的攻擊技能新增可選 cooperate 命令清單；Boss 攻擊與行動延後照常結算後，會對場上存活且 owner key 相符的玄蓮呼叫 queueFua，執行其專屬 lotus-cooperate ability。只對已部署的召喚物發出命令，不會對 dormant／倒下單位排入行動。
+- Skill03 已連接豐饒玄蓮 8012204；其「不生」讀取原始 Skill01 ParamList [5]，透過 hasEnergyGauge 排除特殊計量，並以 drainEnergy 扣除 5 點普通能量。
+- Skill04 已連接破滅玄蓮 8012214；Skill12 已連接兩種玄蓮。破滅玄蓮目前只接通指定技能執行入口，因噬命命中率／持續時間／重施加規則未確認，執行時會明確記錄未建模，不會虛構生命上限效果。
+- 玄蓮自然行動仍選擇等待命令；獨立 AI、玄蓮死亡被動、形態效果及 Skill13 鎖定／萬劫不復仍未建模。
+- 豐饒玄蓮目標目前沿用 pickAlly 的既有仇恨選敵規則，與來源 AI target selector 不完全等同，保留近似註記。
+- 新增測試覆蓋 Skill03／04／12 對應召喚物與指定 ability 的排程，以及豐饒玄蓮扣除 5 點普通能量。測試僅新增，尚未執行；Vitest、typecheck、build 均未宣稱通過。
