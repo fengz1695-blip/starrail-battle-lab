@@ -352,6 +352,7 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
   if (enemy.id === '8012204' || enemy.id === '8012214') {
     const abundance = enemy.id === '8012204';
     const skill = skillSet?.skills.find((entry) => entry.triggerKey === (abundance ? 'Skill01' : 'Skill03'));
+    const guardParams = skillSet?.skills.find((entry) => entry.triggerKey === 'PassiveSkill03')?.paramList ?? [];
     const cooperate: Ability = {
       id: 'lotus-cooperate',
       name: abundance ? '不生' : '玄氣噬身',
@@ -400,10 +401,29 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
       abilities: { 'lotus-cooperate': cooperate, 'lotus-wait': wait },
       decide: () => ({ ability: 'lotus-wait', targets: [] }),
       options: () => [{ ability: 'lotus-wait', targets: [] }],
+      modifyIncoming: (_ctx, _self, mods) => {
+        if (enemy.id !== '8012214' || _ctx.unit(_self).broken) {
+          if (enemy.id === '8012214') {
+            const vulnerability = guardParams[2];
+            if (typeof vulnerability === 'number' && Number.isFinite(vulnerability) && vulnerability >= 0 && vulnerability <= 1) mods.vuln += vulnerability;
+          }
+          return;
+        }
+        const reduction = guardParams[0];
+        if (typeof reduction === 'number' && Number.isFinite(reduction) && reduction >= 0 && reduction <= 1) {
+          mods.dmgReduction = Math.max(mods.dmgReduction ?? 0, reduction);
+        }
+      },
       on: (event, ctx, self) => {
-        // The current 8012214 PassiveSkill01 explicitly says its lethal defeat cleanses
-        // the whole player team. Healing and boss-damage parameter mappings remain unresolved.
-        if (enemy.id !== '8012214' || event.type !== 'unitDown' || event.unit !== self) return;
+        if (enemy.id !== '8012214') return;
+        if (event.type === 'break' && event.target === self && !event.again) {
+          const delay = guardParams[1];
+          if (typeof delay === 'number' && Number.isFinite(delay) && delay >= 0 && delay <= 2) {
+            ctx.delay(self, delay);
+            ctx.note(`破滅玄蓮「守備」被擊破：額外行動延後 ${Math.round(delay * 100)}%，並進入易傷狀態。`);
+          }
+        }
+        if (event.type !== 'unitDown' || event.unit !== self) return;
         let cleansed = 0;
         for (let target = 0; target < ctx.count(); target++) {
           if (ctx.def(target).side !== 'ally' || !ctx.unit(target).alive) continue;
@@ -414,7 +434,6 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
         }
         ctx.note(`破滅玄蓮「玄氣歸身」觸發：驅散我方全隊可解除的負面效果（${cleansed} 個）。全隊治療、對本體固定傷害及毀滅增益提升的參數映射仍未確認。`);
       },
-    };
   }
   const isFullAventurineDice = isAventurineDice && (skillSet?.skills ?? []).some((skill) => /生命值最低为1/.test(skill.desc));
   const isCocoliaSpear = /无尽寒冬之槊|无尽寒冬之矛/.test(enemy.name);
