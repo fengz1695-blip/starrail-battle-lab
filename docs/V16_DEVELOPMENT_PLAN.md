@@ -341,3 +341,11 @@
 - 補查 `statusMeta.json` 後發現「噬命」存在多個不同 modifier／來源表記錄，8012214 Skill03 的 `extraEffectIds`、`modifierList` 皆未提供唯一狀態連結；`spHitBase: 10` 亦不足以單獨推導最終命中率。故本輪不把任一同名狀態直接套用至破滅玄蓮。
 - 本輪只新增測試與文件，沒有改動引擎 FUA 行為。測試尚未執行，Vitest／typecheck／build 尚未驗證。
 - 破滅玄蓮噬命、死亡被動、形態效果與 Skill13 鎖定仍待可靠來源映射；不得把未知 ParamList 欄位直接解讀成命中率或持續時間。
+
+
+### M3 第十七輪：玄蓮離場 FUA 邊界與死亡被動資料稽核
+
+- 新增測試：已召喚的豐饒玄蓮被 dismissEnemySummonUnit() 移出場後，Boss Skill03 不得再將其排入 FUA。
+- 協同入口已按存活狀態、召喚 owner 與玄蓮 ID 篩選；本輪只補離場測試，尚未直接覆蓋玄蓮遭致命傷害後的完整事件鏈。
+- 重新核對死亡被動：豐饒玄蓮 PassiveSkill01 ParamList [0.04,165,10]；破滅玄蓮 PassiveSkill01 ParamList [0.04,165,0.25]。原始描述分別明確提及全隊能量恢復／全隊生命恢復、固定傷害與提升對應增益，但現有資料未證實每個參數的欄位映射。故本輪不將 0.04 或末項擅自解讀成恢復量／增益層數，也暫不接入死亡被動。
+- 新增測試尚未執行；Vitest／typecheck／build 尚未驗證。
