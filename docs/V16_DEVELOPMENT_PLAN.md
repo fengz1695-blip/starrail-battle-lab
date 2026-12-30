@@ -408,3 +408,9 @@
 - 在 buildTeamDefs 為上述三個末日幻影難度四場景的玄蓮加上場景 Module：只有 Boss 真正進入第二階段後才提供 HP_P +20%；phaseChange 事件會觸碰玄蓮使 stats cache 重算。二階段之後才召喚的玄蓮亦會自動套用。
 - 沒有把效果套用至非 doom 模式、其他 stageId 或第一階段。新增測試覆蓋第一階段無加成、真實換階段後既有玄蓮 +20%，以及二階段重召玄蓮同樣 +20%。
 - 難度三「枯木逢春」的 25% 形態切換治療屬 801502203／stageId 30033、30063、30133，尚未接線；移花接木的額外削韌值也仍待精確來源。測試尚未執行，Vitest／typecheck／build 未驗證。
+
+### 本機驗證回報後修正（2026-12-30）
+- 使用者回報 Vitest 96 個測試檔中 95 個通過、1 個失敗；1,043 項中 1,039 通過、4 失敗。失敗集中於玄蓮 kit 測試錯用不存在的 `skill`／`basic` ability key、煽動者測試未先部署玄蓮，以及噬命測試把 `dispelable: true` 當成 StatusInstance 的實際儲存值（引擎以未鎖定狀態表示可驅散）。
+- 已將玄蓮測試改用 `lotus-cooperate`／`lotus-wait` 專屬能力、修正召喚測試前置部署，並以 `uncleanseable` 未鎖定及實際 cleanse 成功驗證可驅散性。
+- TypeScript 回報兩個 `bossScriptFor()` 可能為 undefined 的錯誤，已在已確認腳本存在的測試位置加上非空斷言；`team.ts` 空花陽焰 stats hook 移除未使用的 `self` 參數。
+- 使用者回報 `npm run build` 成功。以上修正尚未重新執行 Vitest／typecheck；不得視為已通過。
