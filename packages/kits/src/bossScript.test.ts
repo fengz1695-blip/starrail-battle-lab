@@ -656,6 +656,43 @@ describe('boss behaviour scripts', () => {
     }
   });
 
+  it('set G — a real Boss turn resolves Lotus cooperation through the engine FUA queue', () => {
+    const b = battleWith('801502204');
+    const boss = enemyOf(b, '801502204');
+    castRecording(b, boss, 'Skill08');
+    const abundance = b.defs.findIndex((def) => def.key.endsWith(':lotus:8012204'));
+    expect(abundance).toBeGreaterThanOrEqual(0);
+
+    // Make the Boss the next actor, then let advance() run the real scripted turn.
+    for (let i = 0; i < b.st.units.length; i++) if (i !== boss) b.st.units[i]!.av = 1e6;
+    b.st.units[boss]!.av = 0;
+    scriptState(b, boss).step = bossScriptFor('801502204')!.rotation[1].indexOf('Skill03');
+
+    const driver = autoDriver();
+    let result: ReturnType<typeof advance> | undefined;
+    for (let n = 0; n < 5; n++) {
+      result = advance(b, driver);
+      if (b.st.log.some((entry) => entry.kind === 'action' && entry.unit === abundance && (entry.data as { via?: string; ability?: string } | undefined)?.via === 'fua')) break;
+    }
+
+    const fua = b.st.log.find((entry) => entry.kind === 'action' && entry.unit === abundance
+      && (entry.data as { via?: string; ability?: string } | undefined)?.via === 'fua');
+    expect(result?.kind).toBe('action');
+    expect(fua?.data).toMatchObject({ via: 'fua', ability: 'lotus-cooperate' });
+    expect(b.st.log.some((entry) => entry.text.includes('豐饒玄蓮「不生」'))).toBe(true);
+    // A FUA is an ability, not a natural turn: it must not emit turn lifecycle events.
+    expect(b.st.log.some((entry) => entry.kind === 'action' && entry.unit === abundance
+      && (entry.data as { via?: string } | undefined)?.via === 'turn')).toBe(false);
+  });
+
+  it('set G — a dormant Lotus cannot be queued for cooperation before it is summoned', () => {
+    const b = battleWith('801502204');
+    const boss = enemyOf(b, '801502204');
+    castRecording(b, boss, 'Skill03');
+    expect(b.st.log.some((entry) => entry.kind === 'action'
+      && (entry.data as { via?: string } | undefined)?.via === 'fua')).toBe(false);
+  });
+
   it('Abundance Lotus cooperation uses the source-defined five-point ordinary Energy drain', () => {
     const b = battleWith('801502204');
     const boss = enemyOf(b, '801502204');
