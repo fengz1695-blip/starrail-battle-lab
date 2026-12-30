@@ -396,3 +396,22 @@
 - 本輪只完成來源稽核與文件更新，沒有改變戰鬥行為。Vitest／typecheck／build 未執行。
 
 參考來源：BWiki 末日幻影場景規則（https://wiki.biligame.com/sr/幻影一览）；17173 煽動螟蝗攻略（https://news.17173.com/content/01222025/014508437.shtml）；Firefly_Srtools 場景設定（https://git.kain.id.vn/Firefly-Shelter/Firefly_Srtools/src/commit/487c29def1d5d5ccce15e3f36ef8250a5d152ad6/data/as.cn.json）；generated `enemySkills.json` 的 801502219–801502221。
+## 二十五、末日幻影難度四「空花陽焰」接線（M3 第二十五輪）
+
+### 場景 ID 與敵人原型綁定
+
+- generated `endgame.json` 的末日幻影 stage rows 顯示：煽動博弈難度四 `30034`、煽動螟蝗難度四 `30064`、螟蝗煽動難度四 `30134` 均使用 Boss `801502204`；相應難度三 `30033`、`30063`、`30133` 使用 `801502203`。
+- `ScenarioContext.stageId` 已能由 endgame 場景設定傳入，故可將難度四效果限定在三個已核對的 stageId，而不是依 Boss 名稱對所有戰鬥無條件生效。
+
+### 實作
+
+- 在 `buildTeamDefs()` 建立 801502204 的預先配置玄蓮時，若 `scenario.mode === 'doom'` 且 stageId 為 30034／30064／30134，附加「空花陽焰」場景 Module。
+- Module 只在擁有者 Boss `phase >= 1` 時提供 `HP_P: 0.2`；監聽擁有者 `phaseChange` 並觸碰玄蓮，令引擎 stats cache 重算。已在第二階段後才重新召喚的玄蓮，也會因同一 stats hook 得到 +20% Max HP。
+- 其他模式、其他 stageId、第一階段均不會啟用此效果。沒有把 20% 加成提前套到第一階段。
+- 新增測試覆蓋第一階段基準生命上限、真實階段轉換後既有玄蓮 Max HP +20%，以及第二階段重召玄蓮仍取得 +20%。
+
+### 尚未完成的相鄰機制
+
+- 難度三「枯木逢春」對應 Boss `801502203`／stageId 30033、30063、30133，一階段切換形態時玄蓮回復 25% HP；目前尚未接線，因本輪先完成已註冊 801502204 的難度四場景效果。
+- 「移花接木」的韌性保護可用現有 `Kit.toughnessImmune` 原語表達，但保護解除後額外削韌值仍未由 generated `801502219` 提供；尚未接線，避免猜數值。
+- 新增測試尚未執行；Vitest／typecheck／build 未驗證。
