@@ -939,15 +939,20 @@ describe('boss behaviour scripts', () => {
     }
     expect(b.ctx.unit(boss).mods[1]).toBe('abundance');
 
-    // The path choice is encounter state, not a phase-local status.
-    b.ctx.unit(boss).phase = 1;
+    // Cross a real multi-phase HP-bar transition: this clears statuses and emits phaseChange,
+    // so the encounter-level path lock must survive without relying on a manually edited phase index.
+    expect(b.defs[boss]!.enemy!.phases!.length).toBeGreaterThan(1);
+    b.ctx.environmentHit(boss, b.ctx.unit(boss).hp + 1, { name: '測試觸發本體換階段' });
+    expect(b.ctx.alive(boss)).toBe(true);
+    expect(b.ctx.unit(boss).phase).toBe(1);
+    expect(b.ctx.unit(boss).mods[1]).toBe('abundance');
+
     // The opposing Lotus may still die, but this encounter only allows one blessing path.
     const destruction = b.defs.findIndex((def) => def.key.endsWith(':lotus:8012214'));
     b.ctx.environmentHit(destruction, b.ctx.unit(destruction).hp + 1, { name: '測試致命傷害' });
     for (const target of allies) expect(b.ctx.status(target, 'enemy:lotus:destruction-blessing')).toBeUndefined();
 
-    // Re-summoning and defeating the same Lotus raises the already-selected blessing by one stack.
-    b.ctx.unit(boss).phase = 1;
+    // Re-summoning and defeating the same Lotus after the real phase transition raises the selected blessing.
     castRecording(b, boss, 'Skill11');
     expect(b.ctx.alive(lotus)).toBe(true);
     b.ctx.environmentHit(lotus, b.ctx.unit(lotus).hp + 1, { name: '再次測試致命傷害' });
