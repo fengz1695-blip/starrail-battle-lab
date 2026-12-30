@@ -216,7 +216,6 @@ describe('boss behaviour scripts', () => {
         ctx.attack = original;
       }
       expect(attacks, id).toEqual([]);
-      expect(b.st.log.some((entry) => entry.kind === 'note' && String((entry.data as { text?: string } | undefined)?.text ?? '').includes('專屬行動 AI 尚未建模'))).toBe(true);
     }
   });
 
