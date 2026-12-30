@@ -934,7 +934,7 @@ describe('boss behaviour scripts', () => {
     const boss = enemyOf(b, '801502204');
     castRecording(b, boss, 'Skill08');
     const lotus = b.defs.findIndex((def) => def.key.endsWith(':lotus:8012214'));
-    const attacker = b.defs.findIndex((def) => def.side === 'ally' && b.ctx.alive(def.index ?? b.defs.indexOf(def)));
+    const attacker = b.defs.findIndex((def, index) => def.side === 'ally' && b.ctx.alive(index));
     expect(lotus).toBeGreaterThanOrEqual(0);
     expect(attacker).toBeGreaterThanOrEqual(0);
     const element = b.defs[lotus]!.enemy!.weaknesses[0]!;
