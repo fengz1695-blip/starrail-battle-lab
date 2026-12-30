@@ -732,8 +732,14 @@ describe('boss behaviour scripts', () => {
       healableHpCapRatio: 0.6,
       dispelable: true,
     });
+    b.ctx.unit(target).hp = 1000;
+    b.ctx.heal(lotus, target, { HP: 1 });
+    expect(b.ctx.unit(target).hp).toBeCloseTo(b.ctx.unit(target).maxHp * 0.6, 5);
+
     expect(b.ctx.cleanse(target, 1)).toBe(1);
     expect(b.ctx.status(target, 'enemy:lotus:life-curse')).toBeUndefined();
+    b.ctx.heal(lotus, target, { HP: 1 });
+    expect(b.ctx.unit(target).hp).toBeCloseTo(b.ctx.unit(target).maxHp, 5);
   });
 
   it('Abundance Lotus cooperation uses the source-defined five-point ordinary Energy drain', () => {
