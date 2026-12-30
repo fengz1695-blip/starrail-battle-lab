@@ -276,7 +276,7 @@ function teamAuraModules(team: AllyBuildConfig[]): Module[] {
     out.push({
       id: 'aura:1303',
       name: '阮•梅·分型的螺旋',
-      stats: (ctx, self) => {
+      stats: (ctx) => {
         const rm = findRm(ctx);
         if (rm < 0) return undefined;
         const res: Stats = { BE: 0.2 };
