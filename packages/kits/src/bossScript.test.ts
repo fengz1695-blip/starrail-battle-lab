@@ -523,6 +523,40 @@ describe('boss behaviour scripts', () => {
     expect(bind[0].specs[0]).toMatchObject({ atk: 5, toughness: 15 });
   });
 
+  it('set G — 乘間抵隙的煽動者 uses phase-eligible attacks and explicit delay while keeping lotus and lock mechanics unmodelled', () => {
+    const id = '801502204';
+    expect(bossScriptStatus(id).state).toBe('scripted');
+    expect(buildEnemyUnit({ enemyId: id }, 4).kit.id).toBe('enemy-script');
+
+    const b = battleWith(id);
+    const foe = enemyOf(b, id);
+    const first = castRecording(b, foe, 'Skill03');
+    expect(first[0].specs[0]).toMatchObject({ atk: 3, toughness: 0 });
+    const target = first[0].targets[0];
+    expect(b.st.units[target].av).toBeGreaterThan(0);
+
+    // Phase two opens its own rotation; the first action is the blast skill, not a phase-one key.
+    b.ctx.unit(foe).phase = 1;
+    expect(b.defs[foe].kit.decide!(b.ctx, foe).ability).toBe('s_Skill09');
+    const phaseTwo = castRecording(b, foe, 'Skill12');
+    expect(phaseTwo[0].targets).toHaveLength(4);
+    expect(phaseTwo[0].specs.every((spec) => spec.atk === 2.5 && spec.toughness === 0)).toBe(true);
+
+    const before = b.st.units.map((unit) => unit.av);
+    const delayed = phaseTwo[0].targets;
+    for (const unit of delayed) {
+      expect(b.st.units[unit].av).toBeGreaterThan(before[unit]!);
+    }
+
+    const summonLog = b.st.log.length;
+    castRecording(b, foe, 'Skill11');
+    expect(b.st.log.slice(summonLog).some((entry) => entry.text.includes('未建模'))).toBe(true);
+    const lockLog = b.st.log.length;
+    castRecording(b, foe, 'Skill13');
+    castRecording(b, foe, 'Skill14');
+    expect(b.st.log.slice(lockLog).filter((entry) => entry.text.includes('未建模')).length).toBe(2);
+  });
+
   it('set F — the endgame minions are scripted with their own records (王下一桶, 器元士, 银鬃炮手, 灯昼龙鱼, 魔仙棒, 永冬灾影, 气泡锂犬, 阅读物, 基层员工, 我心支离破碎)', () => {
     for (const id of ['300205006', '1002030', '2012010', '2022060', '4032050', '5012010', '4032030', '3002030', '1022010', '3012020', '8032020', '5012030', '302401204', '100402014', '100401012', '1003010']) {
       expect(buildEnemyUnit({ enemyId: id }, 4).kit.id, id).toBe('enemy-script');
