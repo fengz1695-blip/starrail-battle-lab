@@ -5,8 +5,9 @@ import type { BossScript } from '../bossScript.ts';
  *
  * The source AI profile and skill links are matched/complete, but its decisions are predicate-based
  * and do not expose an executable ordered cycle. The rotation therefore remains explicitly inferred.
- * Lotus summons use the exact source summon IDs; lotus-specific passives, coordinated attacks, form bonuses,
- * and the phase-2 lock/variable finisher remain separate follow-up work.
+ * Lotus summons use the exact source summon IDs; their cooperation abilities, Destruction Lotus guard / life-curse,
+ * and mutually exclusive death blessings are modelled. Independent Lotus AI, death resource / boss-damage effects,
+ * form-transition passives, and the phase-2 lock / variable finisher remain follow-up work.
  */
 export const SET_G: readonly BossScript[] = [
   {
