@@ -1098,15 +1098,15 @@ function Breakdown({ data }: { data: Record<string, unknown> }) {
   );
 }
 
-function BattleUnitCard({ unit, active, onDetail }: { unit: UnitSnap; active: boolean; onDetail: () => void }) {
+function BattleUnitCard({ unit, active, targeted = false, onDetail }: { unit: UnitSnap; active: boolean; targeted?: boolean; onDetail: () => void }) {
   const hpPct = Math.max(0, Math.min(100, (unit.hp / Math.max(1, unit.maxHp)) * 100));
   const enPct = unit.maxEnergy > 0 ? Math.max(0, Math.min(100, (unit.energy / unit.maxEnergy) * 100)) : 0;
   const toughPct = unit.maxToughness > 0 ? Math.max(0, Math.min(100, (unit.toughness / unit.maxToughness) * 100)) : 0;
   return (
-    <div className={`battle-unit ${unit.side} ${unit.alive ? '' : 'dead'} ${active ? 'acting' : ''} ${unit.broken ? 'broken' : ''} ${unit.summon ? 'summon' : ''}`}>
+    <div className={`battle-unit scene-unit ${unit.side} ${unit.alive ? '' : 'dead'} ${active ? 'acting' : ''} ${targeted ? 'targeted' : ''} ${unit.broken ? 'broken' : ''} ${unit.summon ? 'summon' : ''}`}>
       <div className="bu-top">
         <div className="bu-avatar-wrap">
-          <UnitPortrait unit={unit} size={64} />
+          <UnitPortrait unit={unit} size={88} />
           {unit.side === 'ally' && unit.maxEnergy > 0 && (
             <div className="energy-orb" style={{ background: `conic-gradient(#ffd36e ${enPct}%, rgba(10,18,32,.9) 0)` }} title={`${unit.meterLabel ?? '能量'} ${unit.energy.toFixed(1)}/${unit.maxEnergy}`}>
               <span>{Math.round(unit.energy)}</span>
@@ -1396,13 +1396,9 @@ function BattleView({
                   </div>
                 )}
               </div>
-              <div className="arena-center">
-                <div className="vs-orb">VS</div>
-                <div className="arena-caption">T {frame.t}・輪次 {frame.cycle}</div>
-              </div>
               <div className="arena-side enemies-side">
                 {enemies.map((u) => (
-                  <BattleUnitCard key={u.index} unit={u} active={frame.actor === u.index} onDetail={() => setDetailUnit(u.index)} />
+                  <BattleUnitCard key={u.index} unit={u} active={frame.actor === u.index} targeted={frame.targets?.includes(u.index) ?? false} onDetail={() => setDetailUnit(u.index)} />
                 ))}
               </div>
             </div>
