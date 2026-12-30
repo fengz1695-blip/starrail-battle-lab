@@ -375,6 +375,24 @@ export interface BossAiCycleAudit {
   loop: boolean;
 }
 
+export interface BossAiDecisionAxisAudit {
+  decisionName: string;
+  weight: number | null;
+  type: string;
+  skillName: string;
+  initialCd: number | null;
+  cd: number | null;
+  checkScore: number | null;
+  successScore: number | null;
+}
+
+export interface BossAiPhaseMismatch {
+  phase: number;
+  skillKey: string;
+  role: 'rotation' | 'charge-follow-up';
+  rawPhases: number[];
+}
+
 export interface BossAiAudit {
   id: string;
   name: string;
@@ -384,10 +402,12 @@ export interface BossAiAudit {
   decisionCount: number;
   decisionSkillNames: string[];
   unmatchedDecisionSkillNames: string[];
+  decisionAxes: BossAiDecisionAxisAudit[];
   sequenceSkillIds: string[];
   sequenceSkills: string[];
   sequenceBasedDecisionCount: number;
   cycles: BossAiCycleAudit[];
+  phaseMismatches: BossAiPhaseMismatch[];
   warnings: string[];
 }
 
@@ -411,10 +431,12 @@ export function auditBossScriptAI(script: BossScript, skillSet: EnemySkillSetDat
       decisionCount: 0,
       decisionSkillNames: [],
       unmatchedDecisionSkillNames: [],
+      decisionAxes: [],
       sequenceSkillIds: [],
       sequenceSkills: [],
       sequenceBasedDecisionCount: 0,
       cycles: [],
+      phaseMismatches: [],
       warnings,
     };
   }
@@ -422,6 +444,36 @@ export function auditBossScriptAI(script: BossScript, skillSet: EnemySkillSetDat
   const rawSkillNames = new Set(skillSet.skills.flatMap((skill) => [skill.name, skill.triggerKey]).filter(Boolean));
   const decisionSkillNames = [...new Set(skillSet.aiDecisions.flatMap((decision) => decision.skillNames).filter(Boolean))];
   const unmatchedDecisionSkillNames = decisionSkillNames.filter((name) => !rawSkillNames.has(name));
+  const decisionAxes: BossAiDecisionAxisAudit[] = skillSet.aiDecisions.flatMap((decision) =>
+    decision.axes.map((axis) => ({
+      decisionName: decision.decisionName,
+      weight: decision.weight,
+      type: axis.type,
+      skillName: axis.skillName,
+      initialCd: axis.initialCd,
+      cd: axis.cd,
+      checkScore: axis.checkScore,
+      successScore: axis.successScore,
+    })),
+  );
+  const phaseMismatches: BossAiPhaseMismatch[] = Object.entries(script.rotation).flatMap(([phaseText, keys]) => {
+    const phase = Number(phaseText);
+    return keys.flatMap((key) => {
+      const scriptedSkill = script.skills[key];
+      const raw = rawOf(key);
+      const mismatches: BossAiPhaseMismatch[] = [];
+      if (raw?.phaseList.length && !raw.phaseList.includes(phase)) {
+        mismatches.push({ phase, skillKey: key, role: 'rotation', rawPhases: [...raw.phaseList] });
+      }
+      if (scriptedSkill?.kind === 'charge') {
+        const followUp = rawOf(scriptedSkill.next);
+        if (followUp?.phaseList.length && !followUp.phaseList.includes(phase)) {
+          mismatches.push({ phase, skillKey: scriptedSkill.next, role: 'charge-follow-up', rawPhases: [...followUp.phaseList] });
+        }
+      }
+      return mismatches;
+    });
+  });
   const sequenceSkillIds = [...skillSet.sequenceSkillIds];
   const sequenceSkills = sequenceSkillIds.map((id) => skillSet.skills.find((skill) => skill.id === id)?.triggerKey ?? id);
   const sequenceBasedDecisionCount = skillSet.aiDecisions.filter((decision) => decision.sequenceBased).length;
@@ -444,6 +496,11 @@ export function auditBossScriptAI(script: BossScript, skillSet: EnemySkillSetDat
   if (skillSet.aiSkillLinkStatus !== 'complete') warnings.push(`AI 技能連結狀態為 ${skillSet.aiSkillLinkStatus ?? '未標記'}`);
   if (decisionSkillNames.length === 0) warnings.push('沒有可稽核的 AI 決策技能名稱');
   if (unmatchedDecisionSkillNames.length > 0) warnings.push(`有 ${unmatchedDecisionSkillNames.length} 個決策技能名稱無法對應技能記錄`);
+  if (phaseMismatches.length > 0) {
+    warnings.push(...phaseMismatches.map((item) =>
+      `階段 ${item.phase} 的${item.role === 'rotation' ? 'rotation 技能' : '蓄力後續技能'} ${item.skillKey} 不適用於原始 PhaseList [${item.rawPhases.join(', ')}]`,
+    ));
+  }
   if (script.rotationSource === 'aiCycle' && cycles.length === 0) warnings.push('腳本標記為 aiCycle，但原始資料沒有可用循環');
   for (const cycle of cycles) {
     if (!cycle.matchesScript) warnings.push(`階段 ${cycle.phase} 的原始 AI 循環與腳本 rotation 不一致`);
@@ -458,10 +515,12 @@ export function auditBossScriptAI(script: BossScript, skillSet: EnemySkillSetDat
     decisionCount: skillSet.aiDecisions.length,
     decisionSkillNames,
     unmatchedDecisionSkillNames,
+    decisionAxes,
     sequenceSkillIds,
     sequenceSkills,
     sequenceBasedDecisionCount,
     cycles,
+    phaseMismatches,
     warnings,
   };
 }
