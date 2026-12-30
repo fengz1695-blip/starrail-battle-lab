@@ -354,17 +354,32 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
     const skill = skillSet?.skills.find((entry) => entry.triggerKey === (abundance ? 'Skill01' : 'Skill03'));
     const cooperate: Ability = {
       id: 'lotus-cooperate',
-      name: abundance ? '不生' : '玄氣噬身（未建模）',
+      name: abundance ? '不生' : '玄氣噬身',
       kind: 'skill',
       energy: 0,
       sp: 0,
       use: (ctx, self) => {
-        if (!abundance) {
-          ctx.note('破滅玄蓮「玄氣噬身」已接通協同行動入口；噬命的命中率與持續時間尚未確認，本次不虛構效果。');
-          return;
-        }
         const target = pickAlly(ctx, self);
         if (target < 0) return;
+        if (!abundance) {
+          // The linked Huanlong status is a dispellable debuff that lowers healable max HP by 40%.
+          // The first raw parameter is used as the base-chance candidate; its exact field mapping
+          // and the status duration are not exposed by the current generated skill record.
+          const baseChance = skill?.paramList[0];
+          if (typeof baseChance !== 'number' || !Number.isFinite(baseChance) || baseChance < 0 || baseChance > 1) {
+            ctx.note('破滅玄蓮「玄氣噬身」缺少可用的基礎命中參數；未施加噬命。');
+            return;
+          }
+          const landed = tryDebuff(ctx, self, target, {
+            id: 'enemy:lotus:life-curse',
+            name: '噬命',
+            kind: 'debuff',
+            dispelable: true,
+            healableHpCapRatio: 0.6,
+          }, baseChance);
+          if (landed) ctx.note(`破滅玄蓮「玄氣噬身」使${ctx.def(target).name}陷入噬命：可回復生命上限降低 40%。`);
+          return;
+        }
         const amount = skill?.paramList[0];
         if (typeof amount !== 'number' || !Number.isFinite(amount) || amount < 0) {
           ctx.note('豐饒玄蓮「不生」缺少可用的能量扣除參數。');
