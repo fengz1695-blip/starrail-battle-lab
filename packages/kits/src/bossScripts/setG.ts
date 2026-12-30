@@ -22,7 +22,7 @@ export const SET_G: readonly BossScript[] = [
       Skill01: { kind: 'attack', key: 'Skill01', params: [3], shape: 'single', main: 3 },
       Skill02: { kind: 'attack', key: 'Skill02', params: [1.5], shape: 'aoe', main: 1.5, inferred: '單一參數按全體風傷倍率解讀。' },
       Skill03: { kind: 'attack', key: 'Skill03', params: [3, 0.1, 5], shape: 'single', main: 3, delay: 0.1, cooperate: [{ summonId: '8012204', ability: 'lotus-cooperate' }], inferred: '第 1 個參數 3 為單體風傷倍率；第 2 個 0.1 為受擊目標行動延後 10%；第 3 個 5 未映射。已接通豐饒玄蓮「不生」協同入口。' },
-      Skill04: { kind: 'attack', key: 'Skill04', params: [3, 0.1, 0.25, 2, 1.5], shape: 'single', main: 3, delay: 0.1, cooperate: [{ summonId: '8012214', ability: 'lotus-cooperate' }], inferred: '第 1 個參數 3 為單體雷傷倍率；第 2 個 0.1 為受擊目標行動延後 10%；其餘參數未映射。已接通破滅玄蓮協同入口，但噬命效果本身仍未建模。' },
+      Skill04: { kind: 'attack', key: 'Skill04', params: [3, 0.1, 0.25, 2, 1.5], shape: 'single', main: 3, delay: 0.1, cooperate: [{ summonId: '8012214', ability: 'lotus-cooperate' }], inferred: '第 1 個參數 3 為單體雷傷倍率；第 2 個 0.1 為受擊目標行動延後 10%；其餘參數未映射。已接通破滅玄蓮協同入口；噬命生命上限效果已建模，持續時間與命中參數映射仍待確認。' },
       Skill05: { kind: 'attack', key: 'Skill05', params: [3], shape: 'single', main: 3 },
       Skill06: { kind: 'attack', key: 'Skill06', params: [3.5], shape: 'aoe', main: 3.5, inferred: '單一參數按全體風傷倍率解讀；切換豐饒形態的狀態與被動效果未建模。' },
       Skill07: { kind: 'attack', key: 'Skill07', params: [4], shape: 'aoe', main: 4, inferred: '單一參數按全體雷傷倍率解讀；切換毀滅形態的狀態與被動效果未建模。' },
