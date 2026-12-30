@@ -380,3 +380,19 @@
 - 本輪改為對多階段 Boss 本體施加致命環境傷害，實際觸發 resolveZeroHp() 的階段轉換；斷言 Boss 仍存活、phase 進入第二階段，且 mods[1] 保留首次玄蓮死亡所選路線。
 - 在真實轉階後再擊倒相反類型玄蓮，確認不會套用另一類增益；再召喚並擊倒原類型玄蓮，確認同路線仍能疊層。
 - 本輪只強化回歸測試，不改變戰鬥行為。測試尚未執行，Vitest／typecheck／build 尚未驗證。
+## 二十四、煽動者終局場景被動效果來源稽核（M3 第二十四輪）
+
+本輪找到三項先前仍列為未建模的場景被動，並將「敵人原型資料」與「末日幻影場景規則」分開處理：
+
+- **移花接木**：場景規則明確描述每次召喚新的玄蓮時，Boss 進入韌性保護（韌性值不能被削減）；任一召喚物被消滅後解除保護，並對 Boss 額外削減韌性。generated `801502219`（SkillEX02）沒有 ParamList，未提供額外削韌數值。外部日文攻略另記錄 55 點，但不是目前 generated 原型資料中的欄位，暫不硬編該數值。
+- **枯木逢春**：場景規則明確描述一階段切換形態時，召喚物回復 25% HP。generated `801502220`（SkillEX03）ParamList 為 [0.2,0.25]；Firefly_Srtools 的場景 TagList 以 `ParamFix` [0.2,0.25] 對應 #1／#2，並按難度 3 啟用枯木逢春。場景文字指出 #2 為 25% HP 回復。
+- **空花陽焰**：場景規則明確描述二階段召喚物生命上限提高 20%。generated `801502221`（SkillEX04）ParamList 為 [0]，不能把這個 0 當作 20%；Firefly_Srtools 的場景 TagList 將此效果列為難度 4 規則，20% 數值由場景 ParamFix／描述提供。
+
+## 建模邊界
+
+- 以上是末日幻影特定難度的場景效果，不是所有 801502204 遭遇都必然套用。場景資料有 DifficultyList [1,1,3,4]，枯木逢春與空花陽焰分別在難度 3／4 啟用；不能無條件寫進 Boss 原型。
+- `ScenarioContext` 雖有 seasonId／stageId，但目前尚未證明專案的場景載入路徑能可靠把該 DifficultyList 對應至目前煽動者遭遇；須先核對 stage config 與 scenario assembly，再接入條件式被動。
+- 移花接木的韌性保護可由現有 `Kit.toughnessImmune` 原語表達；但額外削韌值尚未從本專案 generated skill data 確認。應先查明場景資料是否提供精確數值，再接線。
+- 本輪只完成來源稽核與文件更新，沒有改變戰鬥行為。Vitest／typecheck／build 未執行。
+
+參考來源：BWiki 末日幻影場景規則（https://wiki.biligame.com/sr/幻影一览）；17173 煽動螟蝗攻略（https://news.17173.com/content/01222025/014508437.shtml）；Firefly_Srtools 場景設定（https://git.kain.id.vn/Firefly-Shelter/Firefly_Srtools/src/commit/487c29def1d5d5ccce15e3f36ef8250a5d152ad6/data/as.cn.json）；generated `enemySkills.json` 的 801502219–801502221。
