@@ -474,7 +474,7 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
           }, self);
           affected++;
         }
-        ctx.note(`${enemy.name}死亡：我方獲得一層${blessingName}（${blessingStat} +${Math.round(blessingAmount * 100)}%，持續 ${blessingTurns} 回合；影響 ${affected} 名角色）。`);
+        ctx.note(`${enemy.name}死亡：我方獲得一層${blessingName}（${blessingStat} +${Math.round(blessingAmount * 100)}%，持續 ${blessingTurns} 回合；影響 ${affected} 名角色）。全隊能量／生命恢復量及對本體固定傷害仍未按未證實參數接入。`);
       },
   }
   const isFullAventurineDice = isAventurineDice && (skillSet?.skills ?? []).some((skill) => /生命值最低为1/.test(skill.desc));
