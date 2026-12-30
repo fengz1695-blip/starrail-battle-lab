@@ -135,3 +135,33 @@
 - 因此，11 個 BigBoss「0/11 bossScripts」是正確的腳本統計，但不能直接宣稱 11 個都沒有原生行為。本輪已確認上述四組原生 Boss 的專屬入口；其餘 BigBoss 仍需逐一核對。
 
 本輪為程式與測試靜態核對，沒有執行 Vitest、typecheck 或 build；此表列出的是程式碼路由與既有測試覆蓋，不代表本次重新執行測試通過。
+## 七、14 個既有腳本 AI Profile mismatch 逐 ID 核對（M3 第四輪）
+
+本輪直接比對生成資料中的 aiProfileWarnings、aiSkillLinkStatus、aiDecisions 與 skills[].triggerKey，只針對 151 個既有腳本 ID 中的 14 個 mismatch，不擴大到全體 211 個來源警告。
+
+| 上游模板來源 | 敵人 ID | 名稱 | Skill Link | 核對結果 |
+|---|---|---|---|---|
+| W3 Sam → W4 Boss | 3024030 | 示死禍源：深魘蝗災 | none | 無可用決策技能名稱；保留身份警告 |
+| W3 Sam → W4 Boss | 3024031 | 示死禍源：深魇蝗灾 | complete | 決策技能名稱可對應本敵人 triggerKey |
+| W3 Sam → W4 Boss | 3024032 | 示死禍源：深魇蝗灾 | complete | 決策技能名稱可對應本敵人 triggerKey |
+| W3 Sam → W4 Boss | 3024033 | 示死禍源：深魇蝗灾（完整） | complete | 決策技能名稱可對應本敵人 triggerKey |
+| W3 Sam → W4 Boss | 3024034 | 示死禍源：深魇蝗灾 | none | 無可用決策技能名稱；保留身份警告 |
+| W3 Sam → W4 Boss | 302403001 | 示死禍源：深魇蝗灾 | none | 無可用決策技能名稱；保留身份警告 |
+| W4 Unicorn → W4 SunGriffin | 4023020 | 月夜天馬 | complete | 決策技能名稱可對應本敵人 triggerKey |
+| W4 Unicorn → W4 SunGriffin | 4053020 | 飓風大母 | none | 無可用決策技能名稱；保留身份警告 |
+| W4 Unicorn → W4 SunGriffin | 402302001 | 月夜天馬 | complete | 決策技能名稱可對應本敵人 triggerKey |
+| W4 Unicorn → W4 SunGriffin | 402302002 | 月夜天馬 | complete | 決策技能名稱可對應本敵人 triggerKey |
+| W3 TV → W4 Boss | 5012010 | 全自動魔仙棒 | none | 無可用決策技能名稱；保留身份警告 |
+| W5 Ranger → W4 Boss | 5013040 | 破曉戰隊・蒼翼 | none | 無可用決策技能名稱；保留身份警告 |
+| W5 Ranger → W4 Boss | 5013050 | 破曉戰隊・赤焰 | none | 無可用決策技能名稱；保留身份警告 |
+| W5 Ranger → W4 Boss | 5013060 | 破曉戰隊・曙光 | none | 無可用決策技能名稱；保留身份警告 |
+
+### 核對結論
+
+- 14 個 ID 的 mismatch 全部是 AI 檔案路徑所指向的敵人模板，與檔案內部 AIName 不一致；不是 14 個彼此獨立的技能參數錯誤。
+- 其中 6 個 ID 的 AI Skill Link 為 complete（Sam 3、Unicorn 3）：決策中的 SkillName 可映射到該原型自己的 SkillTriggerKey。這支持「上游共用／錯置身份標籤」的判斷，但不證明其所有條件軸與行動權重都等同遊戲內實際決策。
+- 另外 8 個 ID 的 AI Skill Link 為 none：資料沒有可用的決策技能名稱映射。這些原型應繼續使用已驗證的原生技能資料與現有 inferred／專屬行為，不得從錯置的 AIName 推測條件。
+- 本輪沒有改寫 AI Profile 狀態、AI 檔案路徑、技能連結或戰鬥 rotation；也沒有把 mismatch 靜默降級為 matched。保留來源警告可避免把尚未驗證的模板身份誤標為正確。
+- 後續若要解除警告，應修正資料生成器的身份判定依據，並以原始 AI JSON 的 AIName、技能名稱映射及模板共用證據建立可重現規則；不應直接刪除 warning 字串。
+
+本輪是生成資料快照與腳本 ID 的靜態逐項核對，未執行 Vitest、typecheck 或 build。
