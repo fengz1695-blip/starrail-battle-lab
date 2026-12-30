@@ -331,5 +331,5 @@
 - 公開破滅玄蓮技能資料明確記載「噬命」使可回復生命上限降低 40%；狀態可驅散。專案 generated statusMeta 中 `280150201` 對應 `Monster_W2_Huanlong_00_BlackBlood`，名稱「噬命」、類型 Debuff、CanDispel=true。參考：https://wiki.biligame.com/sr/破灭玄莲
 - 將已新增的 `healableHpCapRatio` 引擎原語接入破滅玄蓮 `lotus-cooperate`：施加 `enemy:lotus:life-curse`，`healableHpCapRatio: 0.6`、`kind: 'debuff'`、`dispelable: true`。正常治療及 HoT 共用 heal()，因此此狀態沿用引擎既有的可回復生命上限限制；解除狀態後上限恢復。
 - 當前 8012214 Skill03 ParamList `[0.25,2,1.5]` 的欄位語意仍未完全確認。本輪暫將首參數 0.25 作為 `tryDebuff` 的基礎命中率候選；這不是已證實的最終命中率，實際結果仍經效果命中與效果抵抗公式。未將第二參數 2 擅自映射為持續回合，故狀態目前持續至可驅散／清除；此持續時間仍是待確認限制。
-- 新增測試：固定隨機值確保命中，驗證噬命狀態的 60% 可回復生命上限、Debuff 類型及可驅散性，並確認 cleanse 可移除狀態。測試尚未執行。
+- 新增測試：固定隨機值確保命中，驗證噬命狀態的 60% 可回復生命上限、實際治療被限制在 60%、清除狀態後可恢復至完整生命，以及 Debuff 可驅散性。測試尚未執行。
 - 本輪沒有實作破滅玄蓮死亡被動、守備／綻放狀態或本體形態增益；亦未宣稱 Vitest、typecheck、build 通過。
