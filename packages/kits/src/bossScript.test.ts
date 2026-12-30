@@ -595,7 +595,8 @@ describe('boss behaviour scripts', () => {
 
     const summonLog = b.st.log.length;
     castRecording(b, foe, 'Skill11');
-    expect(b.st.log.slice(summonLog).some((entry) => entry.text.includes('未建模'))).toBe(true);
+    expect(b.st.log.slice(summonLog).some((entry) => entry.text.includes('召喚玄蓮'))).toBe(true);
+    expect(b.defs.some((def, index) => def.key.startsWith('enemy:801502204:lotus:') && b.ctx.alive(index))).toBe(true);
     const lockLog = b.st.log.length;
     castRecording(b, foe, 'Skill13');
     castRecording(b, foe, 'Skill14');
