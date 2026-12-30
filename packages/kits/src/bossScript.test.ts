@@ -202,6 +202,17 @@ describe('boss behaviour scripts', () => {
     expect(buildEnemyUnit({ enemyId: '1002011' }, 4).kit.id).not.toBe('enemy-script');
   });
 
+
+  it('Fengrao Lotus Skill01 drains the source-defined five ordinary Energy from its selected target', () => {
+    const b = battleWithTeam('8012204', ['1102']);
+    const lotus = enemyOf(b, '8012204');
+    const ally = b.defs.findIndex((def) => def.side === 'ally');
+    expect(ally).toBeGreaterThanOrEqual(0);
+    b.st.units[ally]!.energy = 50;
+    b.defs[lotus].kit.abilities.skill.use(b.ctx, lotus, []);
+    expect(b.st.units[ally]!.energy).toBe(45);
+  });
+
   it('Lotus generic fallback blocks invented special attacks but keeps the ordinary basic attack', () => {
     for (const id of ['8012204', '8012214']) {
       const b = battleWith(id);
