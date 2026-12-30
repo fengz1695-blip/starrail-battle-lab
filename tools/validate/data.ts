@@ -71,6 +71,7 @@ for (let i = 0; i < (characterMeta.shardCount ?? 0); i++) {
     character.eidolons = details.eidolons;
     character.extraEidolon = details.extraEidolon;
     character.enhanced = details.enhanced;
+    character.servant = details.servant ?? null;
   }
 }
 const lightCones = readJson(path.join(gen, 'lightCones.json')).lightCones as Record<string, any>;
@@ -98,6 +99,12 @@ report.coverage = {
   enemies: Object.keys(enemies).length,
   enemyWikiTitles: Object.keys(enemyWiki).length,
   enemiesWithWikiEntry: Object.values(enemies).filter((e) => enemyWiki[e.name]).length,
+  servants: existsSync(path.join(gen, 'servants.json')) ? Object.keys(readJson(path.join(gen, 'servants.json')).servants ?? {}).length : 0,
+  charactersWithServant: chars.filter((c) => c.servant !== null && c.servant !== undefined).length,
+  elationLevels: existsSync(path.join(gen, 'elation.json')) ? Object.keys(readJson(path.join(gen, 'elation.json')).levelBaseDamage ?? {}).length : 0,
+  characterPromotionCurves: existsSync(path.join(gen, 'promotionCurves.json')) ? Object.keys(readJson(path.join(gen, 'promotionCurves.json')).characters ?? {}).length : 0,
+  lightConePromotionCurves: existsSync(path.join(gen, 'promotionCurves.json')) ? Object.keys(readJson(path.join(gen, 'promotionCurves.json')).lightCones ?? {}).length : 0,
+  statusMetaEntries: existsSync(path.join(gen, 'statusMeta.json')) ? Object.keys(readJson(path.join(gen, 'statusMeta.json')).statuses ?? {}).length : 0,
 };
 
 // 3. cross-check: skill multipliers Lv1 — official miyoushe table vs StarRailRes params
