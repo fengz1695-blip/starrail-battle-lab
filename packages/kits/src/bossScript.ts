@@ -135,6 +135,13 @@ export function verifyBossScript(script: BossScript, skillSet: ReturnType<typeof
       continue;
     }
     if (!sameNumbers(skill.params, raw.paramList ?? [])) problems.push(`${skill.key}：腳本參數 [${skill.params.join(', ')}] 與資料 ParamList [${(raw.paramList ?? []).join(', ')}] 不符`);
+    if (skill.kind === 'summon') {
+      const sourceIds = [...(skillSet?.summonIds ?? [])].sort();
+      const scriptIds = [...skill.summonIds].sort();
+      if (sourceIds.length !== scriptIds.length || sourceIds.some((id, index) => id !== scriptIds[index])) {
+        problems.push(`${skill.key}：腳本召喚 ID [${scriptIds.join(', ')}] 與原始 summonIds [${sourceIds.join(', ')}] 不符`);
+      }
+    }
   }
   for (const [phase, keys] of Object.entries(script.rotation)) {
     if (keys.length === 0) problems.push(`階段 ${phase}的行動序列是空的`);
@@ -350,6 +357,13 @@ export function scriptedEnemyKit(enemy: EnemyData, _type: 'normal' | 'elite' | '
           state.charged = undefined;
           ctx.removeStatus(self, CHARGE_STATUS);
           ctx.note(`【${nameOf(interrupted)}】的蓄力被弱點擊破打斷`);
+        }
+      } else if (event.type === 'unitDown' && event.unit === self) {
+        // Enemy summons owned by this boss leave the field when their summoner is defeated.
+        const ownerKey = ctx.def(self).key;
+        for (let index = 0; index < ctx.count(); index++) {
+          const def = ctx.def(index);
+          if (def.enemySummonOwnerKey === ownerKey && def.key.includes(':lotus:')) ctx.dismissEnemySummonUnit(index);
         }
       } else if (event.type === 'turnEnd' && event.unit === self) {
         // Clear any unconsumed forced reaction if the extra turn was skipped while controlled.
