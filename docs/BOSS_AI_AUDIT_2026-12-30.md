@@ -313,4 +313,5 @@
 - FUA 會發出 `abilityStart`／`abilityEnd`，並以 `via: 'fua'` 記錄行動；不會走自然回合的 `beforeAction`／`afterAction`／`turnStart`／`turnEnd` 流程，也不會消耗玄蓮自己的自然行動軸回合。若 FUA ability 自身再排入 FUA，引擎會繼續 drain，並以 50 次 guard 防止無限遞迴。
 - 新增真實引擎整合測試：先部署玄蓮，再將 Boss Skill03 設為下一次腳本行動，透過 `advance()` 與 `autoDriver()` 執行完整 Boss turn，檢查豐饒玄蓮的 `lotus-cooperate` 以 `via: 'fua'` 實際出現在戰鬥日誌，且確實執行「不生」扣能效果。
 - 另新增未召喚玄蓮不會被排入 FUA 的回歸測試。這輪新增的整合測試仍未執行；Vitest、typecheck、build 尚未宣稱通過。
+- 追加核對 generated `statusMeta.json`：資料中有多個同名「噬命」狀態（例如 `30020030`、`280030601`、`280150201`、`280150306`），但 8012214 Skill03 的 `extraEffectIds` 與 `modifierList` 均為空，沒有可將技能唯一連到其中某一狀態的來源 ID。`spHitBase: 10` 也不能單獨視為最終命中率；因此本輪沒有選用任一同名狀態冒充玄蓮噬命。
 - 本輪未變更 FUA 引擎實作，只增加測試與文件。破滅玄蓮噬命仍因原始 ParamList 欄位映射未確證而保持未建模；倒下／dismissed 召喚物的排程排除仍依現有 `alive()` guard 與 BossScript 的存活／owner 篩選，後續仍可再補專項回歸。
