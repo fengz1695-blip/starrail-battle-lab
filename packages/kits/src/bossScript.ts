@@ -462,12 +462,12 @@ export function auditBossScriptAI(script: BossScript, skillSet: EnemySkillSetDat
       const scriptedSkill = script.skills[key];
       const raw = rawOf(key);
       const mismatches: BossAiPhaseMismatch[] = [];
-      if (raw?.phaseList.length && !raw.phaseList.includes(phase)) {
+      if (raw?.phaseList?.length && !raw.phaseList.includes(phase)) {
         mismatches.push({ phase, skillKey: key, role: 'rotation', rawPhases: [...raw.phaseList] });
       }
       if (scriptedSkill?.kind === 'charge') {
         const followUp = rawOf(scriptedSkill.next);
-        if (followUp?.phaseList.length && !followUp.phaseList.includes(phase)) {
+        if (followUp?.phaseList?.length && !followUp.phaseList.includes(phase)) {
           mismatches.push({ phase, skillKey: scriptedSkill.next, role: 'charge-follow-up', rawPhases: [...followUp.phaseList] });
         }
       }
