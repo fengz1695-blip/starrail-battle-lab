@@ -69,6 +69,16 @@ describe('boss behaviour scripts', () => {
     expect(verifyBossScript(drifted, getEnemySkillSet('5013010'))).toEqual(['Skill01：腳本參數 [2.9] 與資料 ParamList [2.8] 不符']);
     const broken: BossScript = { ...script, rotation: { 1: ['Skill09'] } };
     expect(verifyBossScript(broken, getEnemySkillSet('5013010'))).toEqual(['階段 1的行動序列引用了未定義的技能 Skill09']);
+    const lotusScript = bossScriptFor('801502204')!;
+    const lotusSummon = lotusScript.skills.Skill08;
+    if (lotusSummon.kind !== 'summon') throw new Error('Skill08 should be a summon command');
+    const driftedSummon: BossScript = {
+      ...lotusScript,
+      skills: { ...lotusScript.skills, Skill08: { ...lotusSummon, summonIds: ['8012204', '9999999'] } },
+    };
+    expect(verifyBossScript(driftedSummon, getEnemySkillSet('801502204'))).toContain(
+      'Skill08：腳本召喚 ID [8012204, 9999999] 與原始 summonIds [8012204, 8012214] 不符',
+    );
     expect(bossScriptStatus('1002011').state).toBe('none');
   });
 
