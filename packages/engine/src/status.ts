@@ -63,6 +63,12 @@ export interface StatusSpec {
   durationLabel?: string;
   /** Do not decrement at the end of the owner's current turn (for buffs granted during the owner's own turn). */
   skipTick?: boolean;
+  /** True for encounter/mechanic statuses that cannot be removed by ally dispel/cleanse effects (`CanDispel: false`). */
+  uncleanseable?: boolean;
+  /** Explicit dispel/cleanse permission (`false` prevents both ally cleanse and buff dispel; defaults to `true` unless `uncleanseable` is set). */
+  dispelable?: boolean;
+  /** Elemental weaknesses maintained on the holder for as long as this status remains active (reference-counted across multiple sources). */
+  implantedElements?: readonly Element[];
   control?: Control;
   /** Damage over time; ticks at the start of the owner's turn. */
   dot?: DotSpec;
@@ -101,9 +107,20 @@ export interface StatusInstance {
   seq: number;
   /** Do not decrement at the end of the turn in which it was applied (end-of-turn effects). */
   skipTick?: boolean;
+  /** True for encounter/mechanic statuses that cannot be removed by ally dispel/cleanse effects. */
+  uncleanseable?: boolean;
+  /** Explicit dispel/cleanse permission (`false` prevents removal by cleanse/dispel). */
+  dispelable?: boolean;
+  /** Elemental weaknesses maintained on the holder while this status is active. */
+  implantedElements?: Element[];
+}
+
+export function isStatusDispelable(status: Pick<StatusInstance, 'dispelable' | 'uncleanseable'>): boolean {
+  return status.dispelable !== false && !status.uncleanseable;
 }
 
 export function toInstance(spec: StatusSpec, source: number, seq: number): StatusInstance {
+  const locked = spec.uncleanseable === true || spec.dispelable === false;
   return {
     id: spec.id,
     name: spec.name ?? spec.id,
@@ -116,6 +133,9 @@ export function toInstance(spec: StatusSpec, source: number, seq: number): Statu
     manualTurns: spec.manualTurns === true ? true : undefined,
     durationLabel: spec.durationLabel,
     skipTick: spec.skipTick === true ? true : undefined,
+    uncleanseable: locked ? true : undefined,
+    dispelable: locked ? false : undefined,
+    implantedElements: spec.implantedElements?.length ? [...spec.implantedElements] : undefined,
     control: spec.control,
     dot: spec.dot ? { ...spec.dot } : undefined,
     breakDamage: spec.breakDamage,

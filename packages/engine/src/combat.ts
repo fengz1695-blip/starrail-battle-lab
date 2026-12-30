@@ -1,9 +1,9 @@
 import { computeDamage, NOT_BROKEN_MULTIPLIER } from './damage.ts';
 import { alive, cannotAct, core, emit, foes, friends, isOffField, minimumHpOf, push, stats, syncAll, syncSpeed, teamTargets, touch, type Battle } from './internal.ts';
-import type { Ctx } from './kit.ts';
+import type { Ctx, UnitDef } from './kit.ts';
 import { nextRandom } from './rng.ts';
 import { combineReduction, scaleStats } from './stats.ts';
-import { toInstance, type StatusInstance, type StatusSpec } from './status.ts';
+import { isStatusDispelable, toInstance, type StatusInstance, type StatusSpec } from './status.ts';
 import { ELEMENTAL_DMG, ELEMENTAL_RES_PEN, ELEMENTAL_VULN, isAttack, type Breakdown, type DamageKind, type Element, type HitMods, type HitResult, type HitSpec, type Scaling } from './types.ts';
 
 /** The zones of one damage instance as plain numbers, for the log and the UI. */
@@ -29,9 +29,14 @@ function breakdownLog(bd: Breakdown): BreakdownLog {
   };
 }
 
-/** The unit's current Max Energy: `def.maxEnergy`, overridable by a module's `maxEnergy` hook. */
+export function hasSpecialMeter(def: UnitDef): boolean {
+  return def.kit.specialGauge !== undefined || def.kit.meterLabel !== undefined;
+}
+
+/** The unit's current Max Energy: `specialGauge.maxCap ?? def.maxEnergy`, overridable by a module's `maxEnergy` hook. */
 export function maxEnergyOf(b: Battle, i: number): number {
-  let max = b.defs[i].maxEnergy;
+  const sg = b.defs[i].kit.specialGauge;
+  let max = sg !== undefined ? (typeof sg.maxCap === 'function' ? sg.maxCap(b.ctx, i) : sg.maxCap) : b.defs[i].maxEnergy;
   const mods = b.mods[i];
   for (let k = 0; k < mods.length; k++) {
     const v = mods[k].maxEnergy?.(b.ctx, i);
@@ -44,7 +49,7 @@ export function maxEnergyOf(b: Battle, i: number): number {
 export function gainEnergy(b: Battle, i: number, base: number, reason = ''): number {
   const u = b.st.units[i];
   const max = maxEnergyOf(b, i);
-  if (base <= 0 || max <= 0 || !u.alive) return 0;
+  if (base <= 0 || max <= 0 || !u.alive || hasSpecialMeter(b.defs[i])) return 0;
   let amount = base;
   const modules = b.mods[i];
   for (let k = 0; k < modules.length; k++) {
@@ -65,6 +70,62 @@ export function gainEnergy(b: Battle, i: number, base: number, reason = ''): num
     data: { gained, reason, energy: u.energy, max },
   });
   return gained;
+}
+
+/** Drain up to `amount` ordinary Energy from unit `i` (special-meter units are unaffected). Returns amount drained. */
+export function drainEnergy(b: Battle, i: number, amount: number, reason = ''): number {
+  const u = b.st.units[i];
+  const max = maxEnergyOf(b, i);
+  if (!u || !u.alive || amount <= 0 || max <= 0 || hasSpecialMeter(b.defs[i])) return 0;
+  const before = u.energy;
+  u.energy = Math.max(0, u.energy - amount);
+  const drained = before - u.energy;
+  if (drained <= 0) return 0;
+  touch(b, i);
+  push(b, 'energy', `${b.defs[i].name} 能量 −${drained.toFixed(1)}${reason ? `（${reason}）` : ''}→ ${u.energy.toFixed(1)}/${max}`, {
+    unit: i,
+    data: { drained, reason, energy: u.energy, max },
+  });
+  return drained;
+}
+
+/**
+ * Derive `UnitState.extraWeaknesses` as the union of manual claims and all active status-bound
+ * `implantedElements`. Keeping both sources separate lets overlapping implants expire in any
+ * order without dropping a weakness another source still maintains.
+ */
+export function syncImplantedWeaknesses(b: Battle, target: number): void {
+  const enemy = b.defs[target]?.enemy;
+  const u = b.st.units[target];
+  if (!enemy || !u) return;
+  const nextStatus: Element[] = [];
+  for (const s of u.statuses) {
+    if (!s.implantedElements?.length) continue;
+    for (const el of s.implantedElements) {
+      if (!enemy.weaknesses.includes(el) && !nextStatus.includes(el)) nextStatus.push(el);
+    }
+  }
+  const combined: Element[] = [];
+  for (const el of u.manualWeaknesses ?? []) {
+    if (!enemy.weaknesses.includes(el) && !combined.includes(el)) combined.push(el);
+  }
+  for (const el of nextStatus) {
+    if (!combined.includes(el)) combined.push(el);
+  }
+  u.statusImplantedWeaknesses = nextStatus;
+  if (combined.length !== u.extraWeaknesses.length || combined.some((e, idx) => e !== u.extraWeaknesses[idx])) {
+    u.extraWeaknesses = combined;
+    touch(b, target);
+  }
+}
+
+/** Remove a manual weakness; the weakness stays if an active status-bound implant still holds it. */
+export function removeWeaknessImplant(b: Battle, target: number, element: Element): boolean {
+  const u = b.st.units[target];
+  if (!u?.manualWeaknesses?.includes(element)) return false;
+  u.manualWeaknesses = u.manualWeaknesses.filter((el) => el !== element);
+  syncImplantedWeaknesses(b, target);
+  return true;
 }
 
 /** Current skill-point cap: the rule's base plus every live module's contribution (e.g. Sparkle's talent). */
@@ -117,6 +178,10 @@ export function applyStatus(b: Battle, target: number, spec: StatusSpec, source 
     inst.manualTurns = spec.manualTurns === true ? true : undefined;
     inst.durationLabel = spec.durationLabel;
     inst.skipTick = spec.skipTick === true ? true : undefined;
+    const locked = spec.uncleanseable === true || spec.dispelable === false;
+    inst.uncleanseable = locked ? true : undefined;
+    inst.dispelable = locked ? false : undefined;
+    if (spec.implantedElements !== undefined) inst.implantedElements = spec.implantedElements.length ? [...spec.implantedElements] : undefined;
     if (spec.stats) inst.stats = { ...spec.stats };
     if (spec.dot) inst.dot = { ...spec.dot };
     if (spec.breakDamage !== undefined) inst.breakDamage = spec.breakDamage;
@@ -126,6 +191,13 @@ export function applyStatus(b: Battle, target: number, spec: StatusSpec, source 
   }
   // Applied while turn-end ticking runs: it must not expire on the very tick it was created for.
   if (b.st.ticking && inst.remaining !== undefined && inst.remaining > 0) inst.skipTick = true;
+  if (spec.implantedElements?.length && b.defs[target]?.enemy) {
+    const beforeSet = new Set<Element>([...b.defs[target].enemy!.weaknesses, ...u.extraWeaknesses]);
+    syncImplantedWeaknesses(b, target);
+    for (const el of spec.implantedElements) {
+      if (!beforeSet.has(el)) emit(b, { type: 'weaknessImplant', target, source, element: el });
+    }
+  }
   touch(b, target);
   stats(b, target); // reconcile max HP now, so kits that read it right after see the new value
   emit(b, { type: 'statusApplied', target, source, id: spec.id, stacks: inst.stacks });
@@ -138,14 +210,74 @@ export function applyStatus(b: Battle, target: number, spec: StatusSpec, source 
   return inst;
 }
 
-export function removeStatus(b: Battle, target: number, id: string): boolean {
+export function removeStatus(
+  b: Battle,
+  target: number,
+  id: string,
+  reason: 'expire' | 'cleanse' | 'dispel' | 'clear' | 'replace' = 'clear',
+): boolean {
   const u = b.st.units[target];
-  const kept = u.statuses.filter((s) => s.id !== id);
-  if (kept.length === u.statuses.length) return false;
+  const removed: StatusInstance[] = [];
+  const kept: StatusInstance[] = [];
+  for (const s of u.statuses) {
+    if (s.id === id) removed.push(s);
+    else kept.push(s);
+  }
+  if (removed.length === 0) return false;
   u.statuses = kept;
+  syncImplantedWeaknesses(b, target);
   touch(b, target);
   stats(b, target);
+  for (const s of removed) {
+    emit(b, { type: 'statusRemoved', target, source: s.source, id: s.id, kind: s.kind, reason, prevStacks: s.stacks });
+  }
   return true;
+}
+
+/** Remove up to `count` cleanseable debuff/DoT/control statuses from `target` in LIFO order. */
+export function cleanseStatuses(b: Battle, target: number, count = 1): number {
+  const u = b.st.units[target];
+  if (!u || !u.alive || count <= 0) return 0;
+  const removed: StatusInstance[] = [];
+  for (let k = u.statuses.length - 1; k >= 0 && removed.length < count; k--) {
+    const s = u.statuses[k];
+    if ((s.kind === 'debuff' || s.kind === 'dot' || s.kind === 'control') && isStatusDispelable(s)) {
+      removed.push(s);
+      u.statuses.splice(k, 1);
+    }
+  }
+  if (removed.length === 0) return 0;
+  syncImplantedWeaknesses(b, target);
+  touch(b, target);
+  stats(b, target);
+  for (const s of removed) {
+    push(b, 'info', `驅散 ${b.defs[target].name} 的「${s.name}」`, { target, data: { id: s.id, reason: 'cleanse' } });
+    emit(b, { type: 'statusRemoved', target, source: s.source, id: s.id, kind: s.kind, reason: 'cleanse', prevStacks: s.stacks });
+  }
+  return removed.length;
+}
+
+/** Remove up to `count` dispelable buff statuses from `target` in LIFO order (e.g. Pela, Luocha, Luka, LC 21031). */
+export function dispelBuffStatuses(b: Battle, target: number, count = 1): number {
+  const u = b.st.units[target];
+  if (!u || !u.alive || count <= 0) return 0;
+  const removed: StatusInstance[] = [];
+  for (let k = u.statuses.length - 1; k >= 0 && removed.length < count; k--) {
+    const s = u.statuses[k];
+    if (s.kind === 'buff' && isStatusDispelable(s)) {
+      removed.push(s);
+      u.statuses.splice(k, 1);
+    }
+  }
+  if (removed.length === 0) return 0;
+  syncImplantedWeaknesses(b, target);
+  touch(b, target);
+  stats(b, target);
+  for (const s of removed) {
+    push(b, 'info', `解除 ${b.defs[target].name} 的增益「${s.name}」`, { target, data: { id: s.id, reason: 'dispel' } });
+    emit(b, { type: 'statusRemoved', target, source: s.source, id: s.id, kind: s.kind, reason: 'dispel', prevStacks: s.stacks });
+  }
+  return removed.length;
 }
 
 /** Healing = (Σ scaling × source stats + flat) × (1 + Outgoing Healing Boost + bonus + target's HEAL_RECEIVED), capped at max HP. */
@@ -230,7 +362,7 @@ export function grantExtraTurn(b: Battle, i: number): void {
   if (!u.alive || cannotAct(b, i) || isOffField(b, i)) return;
   if (i !== b.st.current) {
     // Preserve the natural action bar; the immediate extra turn must not erase accumulated progress.
-    if (!u.extraNext && u.resumeAv === undefined) u.resumeAv = u.av;
+    if (!u.extraNext && u.resumeAv === undefined && Number.isFinite(u.av)) u.resumeAv = u.av;
     u.av = 0;
   }
   u.extraNext = true;
@@ -244,6 +376,7 @@ export function scheduleExtraTurn(b: Battle, i: number, av: number): void {
   const clamped = Math.max(0, av);
   u.extraNext = true;
   u.scheduledExtraAv = clamped;
+  u.resumeAv = undefined;
   if (i !== b.st.current) u.av = clamped;
 }
 
@@ -419,6 +552,86 @@ export function dismissEnemySummonUnit(b: Battle, unitIdx: number): boolean {
   return true;
 }
 
+/**
+ * Dynamically spawn a new enemy unit mid-battle without requiring predeclared slot allocation.
+ * Clone-safe: `cloneBattle` shares `b.defs` / `b.mods`, so they are replaced copy-on-write here.
+ */
+export function spawnDynamicEnemy(
+  b: Battle,
+  rawDef: UnitDef,
+  opts?: { source?: number; actionDelayAv?: number; ignoreFieldCap?: boolean },
+): number {
+  if (rawDef.side !== 'enemy') return -1;
+  const cap = b.rules.maxEnemiesOnField ?? 5;
+  let onField = 0;
+  let maxOrder = 0;
+  for (let i = 0; i < b.defs.length; i++) {
+    if (b.defs[i].order > maxOrder) maxOrder = b.defs[i].order;
+    if (b.defs[i].side === 'enemy' && !b.defs[i].countdown && alive(b, i)) onField++;
+  }
+  if (!opts?.ignoreFieldCap && onField >= cap) return -1;
+
+  for (let i = 0; i < b.defs.length; i++) {
+    if (b.defs[i].side === 'enemy' && b.st.units[i].spawned && !b.st.units[i].alive) {
+      b.st.units[i].deployed = false;
+    }
+  }
+
+  const idx = b.defs.length;
+  const def: UnitDef = {
+    ...rawDef,
+    order: rawDef.order > 0 ? rawDef.order : maxOrder + 1,
+    wave: b.st.wave,
+  };
+  const mods = def.modules ? [def.kit, ...def.modules] : [def.kit];
+  b.defs = [...b.defs, def];
+  b.mods = [...b.mods, mods];
+  b.st.units.push({
+    hp: def.base.HP,
+    maxHp: def.base.HP,
+    energy: 0,
+    av: 0,
+    spd: 0,
+    toughness: def.enemy?.maxToughness ?? 0,
+    broken: false,
+    extraWeaknesses: [],
+    phase: 0,
+    alive: true,
+    deployed: true,
+    spawned: true,
+    summonedOnce: false,
+    thawing: false,
+    statuses: [],
+    mods: mods.map((m) => (m.createState ? m.createState() : null)),
+    version: 0,
+    cache: undefined,
+    extraNext: false,
+    master: def.master,
+    nextAdvance: 0,
+    turns: 0,
+    damageDealt: 0,
+    nonTrueDamageDealt: 0,
+  });
+  touch(b, idx);
+  const panel = stats(b, idx);
+  const u = b.st.units[idx];
+  u.maxHp = Math.max(1, panel.HP ?? 1);
+  u.hp = u.maxHp;
+  u.spd = Math.max(0, panel.SPD ?? 0);
+  u.toughness = def.enemy?.maxToughness ?? 0;
+  const naturalAv = u.spd > 0 ? b.rules.cycleAv / u.spd : Number.POSITIVE_INFINITY;
+  u.av = Math.max(0, opts?.actionDelayAv ?? naturalAv);
+  const source = opts?.source;
+  push(b, 'info', `${def.name} 動態登場（HP ${Math.round(u.hp)}，SPD ${u.spd.toFixed(1)}）`, {
+    unit: source !== undefined && source >= 0 ? source : undefined,
+    target: idx,
+  });
+  if (source !== undefined && source >= 0) emit(b, { type: 'enemySummon', unit: idx, source });
+  emit(b, { type: 'enemyEnter', unit: idx });
+  syncAll(b);
+  return idx;
+}
+
 export function consumeHp(b: Battle, target: number, amount: number, source = -1): number {
   const u = b.st.units[target];
   if (!u || !u.alive || amount <= 0) return 0;
@@ -469,21 +682,37 @@ function resolveZeroHp(b: Battle, target: number, source: number): boolean {
   const phases = enemy?.phases;
   if (phases && phases.length > 1 && u.phase < phases.length - 1) {
     // Phase transition: new HP bar, debuffs cleared, toughness refilled, and the boss acts immediately.
+    const cleared = u.statuses;
     u.phase += 1;
     u.hp = phases[u.phase];
     u.maxHp = phases[u.phase];
     u.statuses = [];
+    syncImplantedWeaknesses(b, target);
     u.broken = false;
     u.toughness = enemy!.maxToughness;
     u.extraToughness = u.extraToughnessMax ?? 0;
     touch(b, target);
+    for (const s of cleared) {
+      emit(b, { type: 'statusRemoved', target, source: s.source, id: s.id, kind: s.kind, reason: 'clear', prevStacks: s.stacks });
+    }
     emit(b, { type: 'phaseChange', unit: target, phase: u.phase });
     push(b, 'info', `${b.defs[target].name} 進入第 ${u.phase + 1} 階段（共 ${phases.length} 階段）：清除狀態、重置韌性、立即行動`, {
       unit: source >= 0 ? source : undefined,
       target,
       data: { phase: u.phase + 1, phases: phases.length, hp: phases[u.phase] },
     });
-    grantExtraTurn(b, target);
+    // Phase transition grants an immediate normal turn (100% action advance), not an extra turn
+    // that would preserve pre-transition `resumeAv` and cause a back-to-back double action.
+    u.thawing = false;
+    u.extraNext = false;
+    u.resumeAv = undefined;
+    u.scheduledExtraAv = undefined;
+    u.nextAdvance = 0;
+    if (target !== b.st.current && !cannotAct(b, target) && !isOffField(b, target)) {
+      u.av = 0;
+    } else if (target === b.st.current && b.trace.inTurnAction) {
+      u.nextAdvance = 1;
+    }
     return false;
   }
   if (b.defs[target].memosprite) {
@@ -831,9 +1060,20 @@ export function hit(b: Battle, src: number, target: number, spec: HitSpec): HitR
       mods.vuln += targetStats.DOT_VULN ?? 0;
     }
     if (spec.kind === 'basic') mods.vuln += targetStats.BASIC_VULN ?? 0;
+    if (spec.kind === 'skill' || spec.tags?.includes('skill')) mods.vuln += targetStats.SKILL_VULN ?? 0;
     if (isElation) mods.vuln += targetStats.ELATION_VULN ?? 0;
     // Follow-up attack vulnerability (e.g. Topaz's 負債證明, Moze's 獵物) belongs to the Vulnerability zone.
     if (spec.kind === 'fua' || spec.tags?.includes('fua')) mods.vuln += targetStats.FUA_VULN ?? 0;
+    // Memosprite Skill DMG boost & target Memosprite vulnerability.
+    if (spec.tags?.includes('memosprite') || (b.defs[src].memosprite && isAttack(spec.kind))) {
+      if (boost !== 'none') mods.dmgBoost += sourceStats.MEMOSPRITE_DMG_P ?? 0;
+      mods.vuln += targetStats.MEMOSPRITE_VULN ?? 0;
+    }
+    // Counterattack DMG boost & target Counter vulnerability.
+    if (spec.tags?.includes('counter')) {
+      if (boost !== 'none') mods.dmgBoost += sourceStats.COUNTER_DMG_P ?? 0;
+      mods.vuln += targetStats.COUNTER_VULN ?? 0;
+    }
     if (canCrit) {
       if (spec.critOverride) {
         mods.critRate = spec.critRate ?? 0;
@@ -881,8 +1121,8 @@ export function hit(b: Battle, src: number, target: number, spec: HitSpec): HitR
     if (spec.baseOverride !== undefined) {
       base = spec.baseOverride;
     } else if (isElation && spec.elationScaling !== undefined) {
-      // Official 4.x Elation DMG: 2 × breakBase(level) × elationScaling × (1 + Elation) × (1 + Merrymake) × (1 + 5P / (P + 240)).
-      const elationBase = 2 * b.rules.breakBase(b.defs[src].level);
+      // Official 4.x Elation DMG: elationBase(level) × elationScaling × (1 + Elation) × (1 + Merrymake) × (1 + 5P / (P + 240)).
+      const elationBase = b.rules.elationBase ? b.rules.elationBase(b.defs[src].level) : 2 * b.rules.breakBase(b.defs[src].level);
       const elationVal = Math.max(sourceStats.ELATION ?? 0, spec.minElation ?? 0);
       const merrymakeVal = sourceStats.MERRYMAKE ?? 0;
       const pl = Math.max(0, spec.punchlines ?? 0);
@@ -1044,15 +1284,23 @@ export function createContext(b: Battle): Ctx {
     st: b.st,
     rules: b.rules,
     critMode: b.options.critMode,
+    assistMode: b.options.assistMode,
     get sp(): number {
       return b.st.sp;
     },
     unit: (i) => b.st.units[i],
     count: () => b.defs.length,
-    restoreEnergy: (i, amount, reason = '') => {
+    restoreEnergy: (i, amount, reason = '', customMeter = false) => {
       const u = b.st.units[i];
       const max = maxEnergyOf(b, i);
       if (amount <= 0 || max <= 0 || !u.alive) return;
+      const inCombatEffect = b.trace.actor >= 0 || b.trace.effectOwner >= 0 || b.trace.inEmit;
+      if (hasSpecialMeter(b.defs[i]) && !customMeter && inCombatEffect) {
+        // Non-Energy meters ignore ordinary in-battle Energy restoration, while still emitting
+        // `energyRestore` (`gained: 0`) so listeners like Phainon's A4 (+1 火種) can react.
+        emit(b, { type: 'energyRestore', unit: i, attempted: amount, gained: 0, reason });
+        return;
+      }
       const before = u.energy;
       u.energy = Math.min(max, u.energy + amount);
       touch(b, i);
@@ -1097,6 +1345,7 @@ export function createContext(b: Battle): Ctx {
     dismissMemosprite: (unitIdx) => dismissMemosprite(b, unitIdx),
     summonEnemyUnit: (unitIdx, source, opts) => summonEnemyUnit(b, unitIdx, source, opts),
     dismissEnemySummonUnit: (unitIdx) => dismissEnemySummonUnit(b, unitIdx),
+    spawnDynamicEnemy: (def, opts) => spawnDynamicEnemy(b, def, opts),
     consumeHp: (target, amount, source = -1) => consumeHp(b, target, amount, source),
     implantWeakness: (target, element, source = -1) => {
       const u = b.st.units[target];
@@ -1104,13 +1353,18 @@ export function createContext(b: Battle): Ctx {
       if (!u || !enemy || !u.alive) return false;
       const alreadyNative = enemy.weaknesses.includes(element);
       const alreadyExtra = u.extraWeaknesses.includes(element);
-      if (!alreadyNative && !alreadyExtra) {
-        u.extraWeaknesses.push(element);
-        touch(b, target);
+      if (!alreadyNative) {
+        u.manualWeaknesses ??= [];
+        if (!u.manualWeaknesses.includes(element)) u.manualWeaknesses.push(element);
+        if (!alreadyExtra) {
+          u.extraWeaknesses.push(element);
+          touch(b, target);
+        }
       }
       emit(b, { type: 'weaknessImplant', target, source, element });
       return !alreadyNative && !alreadyExtra;
     },
+    removeWeaknessImplant: (target, element) => removeWeaknessImplant(b, target, element),
     addPunchlines: (amount, source = -1) => {
       const added = Math.max(0, Math.floor(amount));
       if (added <= 0) return 0;
@@ -1130,7 +1384,10 @@ export function createContext(b: Battle): Ctx {
     hit: (src, target, spec) => hit(b, src, target, spec),
     attack: (src, targets, specs, kind, name) => attack(b, src, targets, specs, kind, name),
     apply: (target, spec, source = -1) => applyStatus(b, target, spec, source),
-    removeStatus: (target, id) => removeStatus(b, target, id),
+    removeStatus: (target, id, reason) => removeStatus(b, target, id, reason),
+    cleanse: (target, count) => cleanseStatuses(b, target, count),
+    dispelBuff: (target, count) => dispelBuffStatuses(b, target, count),
+    drainEnergy: (i, amount, reason) => drainEnergy(b, i, amount, reason),
     status: (target, id) => b.st.units[target].statuses.find((s) => s.id === id),
     stacks: (target, id) => b.st.units[target].statuses.filter((s) => s.id === id).reduce((sum, s) => sum + s.stacks, 0),
     advance: (i, fraction) => advanceUnit(b, i, fraction),

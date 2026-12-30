@@ -114,6 +114,16 @@ export type StatKey =
   | 'BREAK_DMG_BOOST'
   /** Target takes increased Basic ATK DMG (e.g. Ellen's 咬痕). */
   | 'BASIC_VULN'
+  /** Target takes increased Skill DMG (e.g. Apocalyptic Shadow Skill vulnerability). */
+  | 'SKILL_VULN'
+  /** Increases Memosprite Skill DMG dealt. */
+  | 'MEMOSPRITE_DMG_P'
+  /** Target takes increased Memosprite Skill DMG (e.g. Apocalyptic Shadow Memosprite vulnerability). */
+  | 'MEMOSPRITE_VULN'
+  /** Increases Counterattack DMG dealt. */
+  | 'COUNTER_DMG_P'
+  /** Target takes increased Counterattack DMG (e.g. Apocalyptic Shadow Counter vulnerability). */
+  | 'COUNTER_VULN'
   /** Elation stat (歡愉度) scaling Elation DMG: × (1 + ELATION). */
   | 'ELATION'
   /** Target takes increased Elation DMG (受到的歡愉傷害提高). */

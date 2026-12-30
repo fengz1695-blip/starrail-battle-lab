@@ -9,6 +9,8 @@ export interface ResolvedOptions {
   seed: number;
   /** `roll`: each damage instance rolls its crit. `expectation`: crit rate is averaged in. */
   critMode: 'roll' | 'expectation';
+  /** `auto`: Assist Skills may fire via kit auto-rules. `manual`: Assist Skills are controlled exclusively via `Driver.assists`. */
+  assistMode: 'auto' | 'manual';
   /** Record the battle log. Off for bulk search. */
   log: boolean;
   /** Stop after this many decisions, whatever the state. Safety net against infinite loops. */
@@ -65,6 +67,10 @@ export interface Battle {
     } | null;
     /** Effective toughness reductions recorded since the current attack began (see `takeToughness`). */
     toughLog: { src: number; target: number; amount: number }[];
+    /** True while a unit's own turn action (`perform(..., 'turn')`) is actively executing. */
+    inTurnAction: boolean;
+    /** Per-unit recursion depth counter for `stats()`, guarding cross-unit / self-probing aura cycles. */
+    statsDepth: number[];
   };
   /** Spawns reserve enemies of the active wave up to `rules.maxEnemiesOnField` when a slot opens. */
   refillWave?: () => void;
@@ -93,8 +99,8 @@ export function blocked(b: Battle, i: number): boolean {
   const def = b.defs[i];
   const master = b.st.units[i]?.master !== undefined ? b.st.units[i].master : def.master;
   // Non-memosprite summons (Lightning-Lord, Numby) cannot act while their master is down or controlled;
-  // Memosprites (憶靈) have their own independent control statuses and disappear separately when master falls.
-  if (master !== undefined && master >= 0 && !def.memosprite && !def.countdown && (!alive(b, master) || blocked(b, master))) return true;
+  // Memosprites (憶靈) and independent cleanse summons (龍靈, 浮元) are not blocked by master CC.
+  if (master !== undefined && master >= 0 && !def.memosprite && !def.countdown && (!alive(b, master) || (!def.independentControl && blocked(b, master)))) return true;
   const statuses = b.st.units[i].statuses;
   for (let k = 0; k < statuses.length; k++) if (statuses[k].control === 'frozen' || statuses[k].control === 'stun') return true;
   return false;
@@ -179,35 +185,46 @@ export function stats(b: Battle, i: number): Stats {
   const u = b.st.units[i];
   if (u.cache && u.cache.version === u.version && u.cache.epoch === b.st.statsEpoch) return u.cache.stats;
   const def = b.defs[i];
-  const acc: Stats = {};
-  addStats(acc, def.trace);
-  addStats(acc, def.equipment);
-  for (const s of u.statuses) statusStats(acc, s);
-  const mods = b.mods[i];
-  for (let k = 0; k < mods.length; k++) {
-    const extra = mods[k].stats?.(b.ctx, i);
-    if (extra) addStats(acc, extra);
+  const prevDepth = b.trace.statsDepth[i] ?? 0;
+  if (prevDepth >= 2) {
+    return u.cache?.stats ?? finalize({ ...def.trace, ...def.equipment }, def.base);
   }
-  // Conversions read the finished additive pool (e.g. "CRIT Rate +10% of Break Effect").
-  const pool: Readonly<Stats> = acc;
-  for (let k = 0; k < mods.length; k++) {
-    const conv = mods[k].statsFrom?.(b.ctx, i, pool);
-    if (conv) addStats(acc, conv);
+  b.trace.statsDepth[i] = prevDepth + 1;
+  try {
+    const acc: Stats = {};
+    addStats(acc, def.trace);
+    addStats(acc, def.equipment);
+    for (const s of u.statuses) statusStats(acc, s);
+    const mods = b.mods[i];
+    for (let k = 0; k < mods.length; k++) {
+      const extra = mods[k].stats?.(b.ctx, i);
+      if (extra) addStats(acc, extra);
+    }
+    // Conversions read the finished additive pool (e.g. "CRIT Rate +10% of Break Effect").
+    const pool: Readonly<Stats> = acc;
+    for (let k = 0; k < mods.length; k++) {
+      const conv = mods[k].statsFrom?.(b.ctx, i, pool);
+      if (conv) addStats(acc, conv);
+    }
+    const out = finalize(acc, def.base);
+    // Multi-phase enemies: max HP is the current phase's bar (base.HP is the first phase).
+    if (def.enemy?.phases) out.HP = def.enemy.phases[Math.min(u.phase, def.enemy.phases.length - 1)];
+    if (prevDepth === 0) {
+      // Max HP changed under the unit: current HP follows by the same amount, never below 1 while alive.
+      const maxHp = out.HP ?? 0;
+      if (maxHp !== u.maxHp) {
+        u.hp = u.alive ? Math.max(1, u.hp + (maxHp - u.maxHp)) : 0;
+        u.maxHp = maxHp;
+        // Reconciliation changes HP, which may itself be read by another unit's conditional aura.
+        // Invalidate every other cached panel before publishing this cache entry.
+        b.st.statsEpoch++;
+      }
+      u.cache = { version: u.version, epoch: b.st.statsEpoch, stats: out };
+    }
+    return out;
+  } finally {
+    b.trace.statsDepth[i] = prevDepth;
   }
-  const out = finalize(acc, def.base);
-  // Multi-phase enemies: max HP is the current phase's bar (base.HP is the first phase).
-  if (def.enemy?.phases) out.HP = def.enemy.phases[Math.min(u.phase, def.enemy.phases.length - 1)];
-  // Max HP changed under the unit: current HP follows by the same amount, never below 1 while alive.
-  const maxHp = out.HP ?? 0;
-  if (maxHp !== u.maxHp) {
-    u.hp = u.alive ? Math.max(1, u.hp + (maxHp - u.maxHp)) : 0;
-    u.maxHp = maxHp;
-    // Reconciliation changes HP, which may itself be read by another unit's conditional aura.
-    // Invalidate every other cached panel before publishing this cache entry.
-    b.st.statsEpoch++;
-  }
-  u.cache = { version: u.version, epoch: b.st.statsEpoch, stats: out };
-  return out;
 }
 
 /**

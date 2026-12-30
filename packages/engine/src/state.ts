@@ -37,6 +37,10 @@ export interface UnitState {
   extraToughnessMax?: number;
   /** Weaknesses added during battle (e.g. Silver Wolf's Skill); combined with `EnemyDef.weaknesses`. */
   extraWeaknesses: import('./types.ts').Element[];
+  /** Weaknesses explicitly added via `Ctx.implantWeakness` (independent of timed status implants). */
+  manualWeaknesses?: import('./types.ts').Element[];
+  /** Weaknesses currently derived from active `StatusInstance.implantedElements` on this unit. */
+  statusImplantedWeaknesses?: import('./types.ts').Element[];
   /** Current phase index of a multi-phase enemy (0-based). */
   phase: number;
   alive: boolean;

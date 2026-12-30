@@ -10,6 +10,22 @@ export interface ActionCommand {
   targets: number[];
 }
 
+/** An Assist Skill command invoked in a decision window (`owner` provides the Assist domain, `unit` activates it). */
+export interface AssistCommand extends ActionCommand {
+  unit: number;
+  owner: number;
+}
+
+/** Declarative specification for units whose Ultimate runs on a special meter instead of ordinary Energy. */
+export interface SpecialGaugeSpec {
+  label: string;
+  ultThreshold: number | ((ctx: Ctx, self: number) => number);
+  maxCap: number | ((ctx: Ctx, self: number) => number);
+  acceptsExternalEnergy: false;
+  /** Target meter value filled by 「激活終結技」 (defaults to `ultThreshold`). */
+  activateFillAmount?: number | ((ctx: Ctx, self: number) => number);
+}
+
 export interface Ability {
   id: string;
   name?: string;
@@ -163,12 +179,18 @@ export interface Kit extends Module {
   abilities: Record<string, Ability>;
   /** Label of the unit's ultimate meter when it is not ordinary Energy (e.g. 殘夢, 飛黃). */
   meterLabel?: string;
+  /** Unified declarative gauge contract for non-Energy Ultimate meters. */
+  specialGauge?: SpecialGaugeSpec;
   /** Picks the turn action when the driver lets the unit decide. */
   decide?: (ctx: Ctx, self: number) => ActionCommand;
   /** Lists every legal turn action; the optimizer branches over these. */
   options?: (ctx: Ctx, self: number) => ActionCommand[];
   /** Lists legal ultimate usages right now; empty when the ultimate is not ready. */
   ultOptions?: (ctx: Ctx, self: number) => ActionCommand[];
+  /** Lists legal Assist Skill commands granted by this unit right now (`assistMode: 'manual'` / window inspection). */
+  assistOptions?: (ctx: Ctx, self: number) => AssistCommand[];
+  /** Executes one Assist Skill command offered by `assistOptions`. */
+  executeAssist?: (ctx: Ctx, self: number, cmd: AssistCommand) => void;
   /** Elation Skill (歡愉技) executed during Aha Instant or single-target Elation Skill triggers. */
   elationSkill?: (
     ctx: Ctx,
@@ -246,6 +268,8 @@ export interface UnitDef {
   memosprite?: boolean;
   /** True for action-bar countdown markers (Concerto, Combustion, Aha, Supreme Stance, Fever, Wrath). */
   countdown?: boolean;
+  /** True for non-memosprite summons (e.g. 龍靈, 浮元) that continue acting and cleansing even while their master is crowd-controlled. */
+  independentControl?: boolean;
   /** Index of the unit that summoned this one; the summon cannot act while its master is controlled or down. */
   master?: number;
   /** Eidolon level 0–6 (allies). */
@@ -292,6 +316,8 @@ export interface Rules {
   techniquePointsMax: number;
   /** Base break damage at the attacker's level: (33.37 + 0.1303L + 0.0008875L² + 0.00000075L³) × 3767.5533 / 49.858… at L=80. */
   breakBase: (level: number) => number;
+  /** Optional official Elation base damage curve by attacker level (`ElationBasicLevelDamage.json`; defaults to `2 × breakBase(level)`). */
+  elationBase?: (level: number) => number;
   breakElementScaling: Record<Element, number>;
   /** Universal multiplier on the break damage instance itself (enemy not yet broken at that instant). */
   breakHitUniversal: number;
@@ -339,13 +365,19 @@ export interface Ctx {
   readonly rules: Rules;
   /** `roll`: each damage instance rolls its crit. `expectation`: crit chance is averaged in. */
   readonly critMode: 'roll' | 'expectation';
+  /** `auto`: Assist Skills may fire automatically. `manual`: Assist Skills are driven exclusively by `Driver.assists`. */
+  readonly assistMode: 'auto' | 'manual';
   /** Current skill points. */
   readonly sp: number;
   unit(i: number): UnitState;
   /** Number of units in the battle (allies, summons and enemies). */
   count(): number;
-  /** Restore a fixed amount of energy, not multiplied by Energy Regeneration Rate; capped at max. */
-  restoreEnergy(i: number, amount: number, reason?: string): void;
+  /**
+   * Restore a fixed amount of energy, not multiplied by Energy Regeneration Rate; capped at max.
+   * Units whose kit declares a non-Energy `meterLabel` ignore ordinary Energy restores unless
+   * `customMeter` is true (used by the kit's own meter gains and 「激活終結技」).
+   */
+  restoreEnergy(i: number, amount: number, reason?: string, customMeter?: boolean): void;
   /** Static definition of a unit (skill levels, eidolon, element, level...). */
   def(i: number): UnitDef;
   /** Current owner index of a summon/memosprite (`UnitState.master ?? UnitDef.master`). */
@@ -378,10 +410,14 @@ export interface Ctx {
   summonEnemyUnit(unit: number, source: number, opts?: { actionDelayAv?: number }): boolean;
   /** Remove a predeclared enemy summon (typically an action-queue marker). */
   dismissEnemySummonUnit(unit: number): boolean;
+  /** Dynamically spawn a new enemy unit mid-battle when battlefield capacity allows; returns new unit index or -1. */
+  spawnDynamicEnemy(def: UnitDef, opts?: { source?: number; actionDelayAv?: number; ignoreFieldCap?: boolean }): number;
   /** Consume up to `amount` HP from `target` without reducing below 1 HP; emits `hpLoss` and returns HP lost. */
   consumeHp(target: number, amount: number, source?: number): number;
   /** Implant an extra weakness onto an enemy target; emits `weaknessImplant` and returns true if newly added. */
   implantWeakness(target: number, element: Element, source?: number): boolean;
+  /** Remove one manual weakness claim added by `implantWeakness`; status-bound implants are unaffected. */
+  removeWeaknessImplant(target: number, element: Element): boolean;
   /**
    * Set the extra toughness pool of an enemy (e.g. Fugue's 雲火昭): it is chipped while the enemy is
    * broken and restored when the enemy recovers. 0 removes it.
@@ -398,7 +434,13 @@ export interface Ctx {
   /** An attack: emits before/after-attack events around its hits, for one or more targets. */
   attack(src: number, targets: number | number[], specs: HitSpec | HitSpec[], kind: DamageKind, name?: string): HitResult[];
   apply(target: number, spec: StatusSpec, source?: number): StatusInstance;
-  removeStatus(target: number, id: string): boolean;
+  removeStatus(target: number, id: string, reason?: 'expire' | 'cleanse' | 'dispel' | 'clear' | 'replace'): boolean;
+  /** Remove up to `count` (default 1) cleanseable debuff/DoT/control statuses from `target` in LIFO order; returns count removed. */
+  cleanse(target: number, count?: number): number;
+  /** Remove up to `count` (default 1) dispelable buff statuses from `target` in LIFO order; returns count removed. */
+  dispelBuff(target: number, count?: number): number;
+  /** Drain up to `amount` ordinary Energy from `i` (units with non-Energy special gauges are unaffected); returns amount drained. */
+  drainEnergy(i: number, amount: number, reason?: string): number;
   status(target: number, id: string): StatusInstance | undefined;
   stacks(target: number, id: string): number;
   advance(i: number, fraction: number): void;
