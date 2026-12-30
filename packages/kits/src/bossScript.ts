@@ -72,6 +72,8 @@ export type ScriptSkill =
   | { kind: 'charge'; key: string; params: readonly number[]; next: string; grant?: ScriptGrant }
   /** A self-buff with the stats the description states. */
   | { kind: 'buff'; key: string; params: readonly number[]; name: string; stats: Stats; turns?: number; maxStacks?: number; grant?: ScriptGrant }
+  /** Deploys predeclared enemy summons by their source-game IDs. */
+  | { kind: 'summon'; key: string; params: readonly number[]; summonIds: readonly string[] }
   /** A skill that only puts negative statuses on the allies. */
   | { kind: 'debuff'; key: string; params: readonly number[]; shape: 'single' | 'aoe'; effects: ScriptDebuff[]; grant?: ScriptGrant }
   /** A skill the script does not model: the turn is spent with a visible note. */
@@ -274,6 +276,20 @@ export function scriptedEnemyKit(enemy: EnemyData, _type: 'normal' | 'elite' | '
     } else if (skill.kind === 'buff') {
       ctx.apply(self, { id: `enemy:script:${skill.key}`, name: skill.name, kind: 'buff', stats: skill.stats, turns: skill.turns, maxStacks: skill.maxStacks }, self);
       ctx.note(`【${name}】獲得「${skill.name}」`);
+    } else if (skill.kind === 'summon') {
+      const ownerKey = ctx.def(self).key;
+      const summonIds = new Set(skill.summonIds);
+      const summons = Array.from({ length: ctx.count() }, (_unused, index) => index).filter((index) => {
+        const def = ctx.def(index);
+        return def.enemySummonOwnerKey === ownerKey
+          && def.enemySummonKind === 'other'
+          && [...summonIds].some((id) => def.key.endsWith(`:lotus:${id}`));
+      });
+      let deployed = 0;
+      for (const unit of summons) {
+        if (!ctx.alive(unit) && ctx.summonEnemyUnit(unit, self)) deployed += 1;
+      }
+      ctx.note(`【${name}】召喚玄蓮：本次登場 ${deployed} 個，場上存活 ${summons.filter((unit) => ctx.alive(unit)).length} 個。`);
     } else if (skill.kind === 'debuff') {
       const targets = skill.shape === 'aoe' ? ctx.enemiesOf(self) : [pickAlly(ctx, self)].filter((unit) => unit >= 0);
       ctx.note(`【${name}】施放負面效果`);
