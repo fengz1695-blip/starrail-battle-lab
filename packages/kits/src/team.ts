@@ -1092,6 +1092,29 @@ export function buildTeamDefs(config: SimConfig): UnitDef[] {
       defs.push(def);
 
       const enemySkillSet = getEnemySkillSet(enemyCfg.enemyId);
+      // The Opportunistic Provocateur's MonsterConfig lists these two exact Lotus prototypes.
+      // Keep them predeclared and dormant so the boss can deploy them without mutating battle defs.
+      if (enemyCfg.enemyId === '801502204') {
+        const lotusIds = [...new Set(enemySkillSet?.summonIds ?? [])]
+          .filter((id) => /玄莲|玄蓮/.test(getEnemy(id)?.name ?? ''));
+        for (const summonId of lotusIds) {
+          const lotus = buildEnemyUnit({
+            enemyId: summonId,
+            level: enemyCfg.level ?? 85,
+            growth: enemyCfg.growth ?? 1,
+            atkMult: enemyCfg.atkMult ?? 1,
+            dmgBoost: enemyCfg.dmgBoost ?? 0,
+            dmgReduction: enemyCfg.dmgReduction ?? 0,
+          }, defs.length);
+          lotus.key = `${def.key}:lotus:${summonId}`;
+          lotus.enemySummon = true;
+          lotus.enemySummonKind = 'other';
+          lotus.enemySummonOwnerKey = def.key;
+          lotus.initiallyDormant = true;
+          lotus.wave = -1;
+          defs.push(lotus);
+        }
+      }
       const hoolayP01 = enemySkillSet?.skills.find((skill) => skill.triggerKey === 'SkillP01');
       const hoolayP02 = enemySkillSet?.skills.find((skill) => skill.triggerKey === 'SkillP02');
       // Distinguish the classic 月狂 / 啸月之狼 Hoolay from other 203401x Lycan King encounters.
