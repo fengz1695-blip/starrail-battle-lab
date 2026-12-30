@@ -928,4 +928,25 @@ describe('boss behaviour scripts', () => {
     for (const target of allies) expect(b.ctx.status(target, `test:lotus-death:${target}`)).toBeUndefined();
     expect(b.st.log.some((entry) => entry.text.includes('玄氣歸身') && entry.text.includes('驅散我方全隊'))).toBe(true);
   });
+
+  it('Destruction Lotus guard reduces damage before break, delays on break, and increases damage taken after break', () => {
+    const b = battleWith('801502204');
+    const boss = enemyOf(b, '801502204');
+    castRecording(b, boss, 'Skill08');
+    const lotus = b.defs.findIndex((def) => def.key.endsWith(':lotus:8012214'));
+    const attacker = b.defs.findIndex((def) => def.side === 'ally' && b.ctx.alive(def.index ?? b.defs.indexOf(def)));
+    expect(lotus).toBeGreaterThanOrEqual(0);
+    expect(attacker).toBeGreaterThanOrEqual(0);
+    const element = b.defs[lotus]!.enemy!.weaknesses[0]!;
+    const beforeAv = b.st.units[lotus].av;
+    const preBreak = b.ctx.hit(attacker, lotus, { kind: 'skill', element, flat: 1000 })[0]!.damage;
+    expect(b.st.units[lotus].broken).toBe(false);
+    expect(preBreak).toBeGreaterThan(0);
+    const broken = b.ctx.toughness(attacker, lotus, 9999, element);
+    expect(broken).toBe(true);
+    expect(b.st.units[lotus].broken).toBe(true);
+    expect(b.st.units[lotus].av).toBeGreaterThan(beforeAv);
+    const postBreak = b.ctx.hit(attacker, lotus, { kind: 'skill', element, flat: 1000 })[0]!.damage;
+    expect(postBreak).toBeGreaterThan(preBreak);
+  });
 });
