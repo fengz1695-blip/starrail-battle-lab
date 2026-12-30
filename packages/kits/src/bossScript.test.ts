@@ -580,6 +580,9 @@ describe('boss behaviour scripts', () => {
     castRecording(b, foe, 'Skill11');
     expect(lotuses.filter(({ index }) => b.ctx.alive(index))).toHaveLength(2);
     expect(b.st.log.filter((entry) => entry.text.includes('召喚玄蓮')).length).toBe(2);
+
+    b.ctx.emit({ type: 'unitDown', unit: foe, source: 0 });
+    expect(lotuses.every(({ index }) => !b.ctx.alive(index) && !b.st.units[index]!.deployed)).toBe(true);
   });
 
   it('set F — the endgame minions are scripted with their own records (王下一桶, 器元士, 银鬃炮手, 灯昼龙鱼, 魔仙棒, 永冬灾影, 气泡锂犬, 阅读物, 基层员工, 我心支离破碎)', () => {
