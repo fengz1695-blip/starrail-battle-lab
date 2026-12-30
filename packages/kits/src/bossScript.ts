@@ -67,6 +67,8 @@ export type ScriptSkill =
       grant?: ScriptGrant;
       /** Why a number was read the way it was, when the description leaves room for doubt. */
       inferred?: string;
+      /** Enemy summons commanded to perform their dedicated follow-up after this attack. */
+      cooperate?: readonly { summonId: string; ability: string }[];
     }
   /** A charge-up: the unit takes no action now and casts `next` on its following turn. */
   | { kind: 'charge'; key: string; params: readonly number[]; next: string; grant?: ScriptGrant }
@@ -275,6 +277,16 @@ export function scriptedEnemyKit(enemy: EnemyData, _type: 'normal' | 'elite' | '
         // A blast's debuffs apply to both the main target and its neighbours that were hit.
         putDebuffs(ctx, self, hitTargets, skill.debuffs);
         if (skill.delay) for (const target of hitTargets) ctx.delay(target, skill.delay);
+      }
+      for (const command of skill.cooperate ?? []) {
+        const ownerKey = ctx.def(self).key;
+        const summon = Array.from({ length: ctx.count() }, (_unused, index) => index).find((index) =>
+          ctx.alive(index) && ctx.def(index).enemySummonOwnerKey === ownerKey && ctx.def(index).key.endsWith(`:lotus:${command.summonId}`),
+        );
+        if (summon !== undefined) {
+          ctx.queueFua(summon, command.ability, []);
+          ctx.note(`【${name}】命令${ctx.def(summon).name}協同攻擊`);
+        }
       }
     } else if (skill.kind === 'charge') {
       ctx.apply(self, { id: CHARGE_STATUS, name: `${name}（蓄力）`, kind: 'buff', durationLabel: '下次行動' }, self);
