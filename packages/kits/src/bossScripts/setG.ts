@@ -7,7 +7,7 @@ import type { BossScript } from '../bossScript.ts';
  * and do not expose an executable ordered cycle. The rotation therefore remains explicitly inferred.
  * Lotus summons use the exact source summon IDs; their cooperation abilities, Destruction Lotus guard / life-curse,
  * and mutually exclusive death blessings are modelled. Independent Lotus AI, death resource / boss-damage effects,
- * form-transition passives, and the phase-2 lock / variable finisher remain follow-up work.
+ * difficulty-3 form-transition healing and the phase-2 lock / variable finisher remain follow-up work; the difficulty-4 phase-2 Lotus Max HP bonus is modelled.
  */
 export const SET_G: readonly BossScript[] = [
   {
@@ -36,7 +36,7 @@ export const SET_G: readonly BossScript[] = [
       Skill14: { kind: 'skip', key: 'Skill14', params: [5.5, 5.5, 6, 6], reason: '傷害依被鎖定目標數變化；目前缺少可驗證的鎖定狀態、玄蓮下次行動命令通道及目標數倍率映射，不能將四個參數猜成固定倍率。' },
     },
     unmodelled: [
-      '豐饒／毀滅形態切換後的其他被動狀態與 SkillEX 機制；玄蓮死亡時提升的豐饒／毀滅增益已按 Boss PassiveSkill03／02 的數值接入。',
+      '難度 3「枯木逢春」的一階段形態切換治療及其他尚未映射的形態被動；難度 4「空花陽焰」已在末日幻影 stageId 30034／30064／30134 的第二階段對玄蓮套用生命上限 +20%。玄蓮死亡時提升的豐饒／毀滅增益已接入。',
       '玄蓮獨立行動 AI、破滅玄蓮噬命持續時間／命中參數映射；豐饒玄蓮死亡後的全隊能量恢復與對本體固定傷害、破滅玄蓮死亡後的全隊治療與對本體固定傷害仍待可靠參數映射。兩種死亡增益已接入且依首次擊倒類型互斥。',
       '第二階段空劫鎖定、玄蓮下次行動施放萬劫不復，以及按鎖定目標數變化的傷害；新技能沒有狀態 modifier 連結，舊版同名鎖定狀態不可直接沿用，ParamList [2] 與 [5.5,5.5,6,6] 的欄位語意仍待證實',
       'AI Decision predicate 的實際條件、冷卻與權重語意；目前 rotation 仍為推定',
