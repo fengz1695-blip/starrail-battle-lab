@@ -211,7 +211,7 @@
 - 原始 MonsterConfig／生成 enemySkills.json 已明確提供 801502204 的 summonIds：8012204（豐饒玄蓮）、8012214（破滅玄蓮）；兩者也各有獨立敵人原型與技能記錄。
 - BossScript 新增 summon 技能類型；setG 的 Skill08／Skill11 依相同的來源 summonIds 執行，不再以 skip 佔位。
 - buildTeamDefs() 會為 801502204 預先建立兩個 dormant enemy summon，保留其各自敵人數值／弱點／韌性資料，並以 enemySummonOwnerKey 關聯本體。
-- 召喚事件會把已部署的玄蓮加入敵方行動軸；重複施放時不會重複部署仍存活的同一召喚物。
+- 召喚事件會把已部署的玄蓮加入敵方行動軸；重複施放時不會重複部署仍存活的同一召喚物。腳本驗證器會比對 summonIds 與原始資料；本體倒下時會清除其所屬玄蓮。
 - 新增回歸測試覆蓋原始 summon ID、owner link、開戰時 dormant、Skill08 登場及 Skill11 不重複部署。
 - 尚未完成：玄蓮各自的行動 AI、死亡／休眠被動、隊伍增益與本體固定傷害、Skill03／04／12 的玄蓮協同攻擊、形態切換被動、Skill13 鎖定及 Skill14 目標數倍率。尤其 8012214 的噬命／綻放／破滅與 8012204 的治療／回能等行為，必須逐項對照原始數據後再實作。
 - 本輪已提交測試程式，但沒有執行 Vitest、typecheck 或 build；不能視為已通過。
