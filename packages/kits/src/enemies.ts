@@ -1,6 +1,6 @@
 import type { Ability, Ctx, Element, Kit, UnitDef, HitMods } from '../../engine/src/index.ts';
 import { computeEnemyStats, getEnemy, getEnemyWiki, getEnemySkillSet, type EnemyData, type EnemyWikiData, type EnemySkillRecordData } from '../../data/src/index.ts';
-import { atkHit, enemyDamageElement, pickAlly, tryDebuff } from './helpers.ts';
+import { atkHit, enemyDamageElement, hasEnergyGauge, pickAlly, tryDebuff } from './helpers.ts';
 import { scriptedEnemyKit } from './bossScript.ts';
 import { activateUltimate } from './scenarioEndgame.ts';
 
@@ -254,10 +254,21 @@ const AVENTURINE_TIME_COME = 'enemy:aventurine:time-come';
 const AVENTURINE_GIFT = 'enemy:aventurine:fingo-gift';
 const AVENTURINE_CURSE = 'enemy:aventurine:fingo-curse';
 
-function setAventurineStacks(ctx: Ctx, target: number, id: string, name: string, kind: 'buff' | 'debuff', stacks: number, source: number, maxStacks: number): void {
+function setAventurineStacks(
+  ctx: Ctx,
+  target: number,
+  id: string,
+  name: string,
+  kind: 'buff' | 'debuff',
+  stacks: number,
+  source: number,
+  maxStacks: number,
+  stats?: import('../../engine/src/index.ts').Stats,
+  turns = 2,
+): void {
   ctx.removeStatus(target, id);
   const count = Math.max(0, Math.min(maxStacks, Math.floor(stacks)));
-  for (let index = 0; index < count; index++) ctx.apply(target, { id, name, kind, maxStacks }, source);
+  for (let index = 0; index < count; index++) ctx.apply(target, { id, name, kind, maxStacks, stats, turns }, source);
 }
 
 interface CocoliaRuntimeState {
@@ -411,9 +422,9 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
             if (!ctx.alive(target)) continue;
             ctx.removeStatus(target, AVENTURINE_OBSERVER);
             if (participants.has(ctx.def(target).key)) {
-              ctx.apply(target, { id: AVENTURINE_GAMBLE, name: '赌局', kind: 'debuff', turns: 2 }, self);
+              ctx.apply(target, { id: AVENTURINE_GAMBLE, name: '赌局', kind: 'debuff', turns: 2, uncleanseable: true }, self);
             } else if (mode === 'single') {
-              ctx.apply(target, { id: AVENTURINE_OBSERVER, name: '观局勿语', kind: 'debuff', turns: 2 }, self);
+              ctx.apply(target, { id: AVENTURINE_OBSERVER, name: '观局勿语', kind: 'debuff', turns: 2, uncleanseable: true }, self);
             }
           }
           const dice = summonDice();
@@ -425,15 +436,15 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
         const applyOutcome = (entry: { key: string; points: number }, target: number, outcome: 'win' | 'lose' | 'draw') => {
           ctx.removeStatus(target, AVENTURINE_GAMBLE);
           if (outcome === 'lose') {
-            ctx.apply(target, { id: 'enemy:aventurine:bad-luck', name: '时运不济', kind: 'debuff', turns: 2 }, self);
-            setAventurineStacks(ctx, target, AVENTURINE_CURSE, '芬戈的诅咒', 'debuff', state.oddsMultiplier, self, state.oddsCap);
+            ctx.apply(target, { id: 'enemy:aventurine:bad-luck', name: '时运不济', kind: 'debuff', stats: { VULN: 0.2 }, turns: 2 }, self);
+            setAventurineStacks(ctx, target, AVENTURINE_CURSE, '芬戈的诅咒', 'debuff', state.oddsMultiplier, self, state.oddsCap, { VULN: 0.1 }, 2);
             ctx.note(`${ctx.def(target).name} 点数 ${entry.points} 低于砂金 ${state.bossPoints}：赌局失败，获得 ${state.oddsMultiplier} 层「芬戈的诅咒」。`);
             return true;
           }
           if (outcome === 'win') {
             activateUltimate(ctx, target);
-            ctx.apply(target, { id: 'enemy:aventurine:good-luck', name: '鸿运当头', kind: 'buff', turns: 2 }, self);
-            setAventurineStacks(ctx, target, AVENTURINE_GIFT, '芬戈的礼物', 'buff', state.oddsMultiplier, self, state.oddsCap);
+            ctx.apply(target, { id: 'enemy:aventurine:good-luck', name: '鸿运当头', kind: 'buff', stats: { DMG_P: 0.5 }, turns: 2 }, self);
+            setAventurineStacks(ctx, target, AVENTURINE_GIFT, '芬戈的礼物', 'buff', state.oddsMultiplier, self, state.oddsCap, { DMG_P: 0.1 }, 2);
             ctx.note(`${ctx.def(target).name} 点数 ${entry.points} 高于砂金 ${state.bossPoints}：赌局获胜，终结技激活，获得 ${state.oddsMultiplier} 层「芬戈的礼物」。`);
             return false;
           }
@@ -576,12 +587,17 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
         }
         if (triggerKey === 'Skill03') {
           useDamageSkill(triggerKey, allies);
-          const energyLoss = raw.paramList[1] ?? 10;
+          const rawLoss = Math.abs(raw.paramList[1] ?? 10);
           for (const target of allies) {
+            if (!hasEnergyGauge(ctx.def(target))) continue;
             const unit = ctx.unit(target);
+            const energyLoss = rawLoss > 0 && rawLoss < 1 ? rawLoss * ctx.def(target).maxEnergy : (rawLoss || 10);
             const lost = Math.min(unit.energy, energyLoss);
-            unit.energy = Math.max(0, unit.energy - lost);
-            if (lost > 0) ctx.note(`${ctx.def(target).name} 能量 -${lost}（${name}）。`);
+            if (lost > 0) {
+              unit.energy = Math.max(0, unit.energy - lost);
+              ctx.touch(target);
+              ctx.note(`${ctx.def(target).name} 能量 -${lost}（${name}）。`);
+            }
           }
           return;
         }
@@ -687,7 +703,7 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
         if (triggerKey === 'Skill05') {
           const target = pickAlly(ctx, self);
           if (target >= 0) {
-            ctx.apply(target, { id: 'enemy:gepard:locked-target', name: '围攻锁定', kind: 'debuff', turns: 2 }, self);
+            ctx.apply(target, { id: 'enemy:gepard:locked-target', name: '围攻锁定', kind: 'debuff', turns: 2, uncleanseable: true }, self);
             ctx.note(`杰帕德施放「${name}」：锁定 ${ctx.def(target).name}；杰帕德及其他敌方单体攻击优先选择该目标。`);
           }
         } else if (triggerKey === 'Skill08') {
@@ -831,7 +847,7 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
         if (isHoolay && /恐惧萦绕|恐懼縈繞/.test(selected.desc)) {
           const chanceValue = raw?.triggerKey === 'Skill03' ? (raw.paramList[1] ?? 1) : (raw?.paramList[2] ?? 0.6);
           const chance = Math.max(0, Math.min(1, chanceValue > 1 ? chanceValue / 100 : chanceValue));
-          tryDebuff(ctx, self, target, { id: HOOLAY_FEAR_LINGERING, name: '恐惧萦绕', kind: 'debuff', turns: 2 }, chance);
+          tryDebuff(ctx, self, target, { id: HOOLAY_FEAR_LINGERING, name: '恐惧萦绕', kind: 'debuff', turns: 2, uncleanseable: true }, chance);
         }
       }
       if (isHoolay && raw?.triggerKey === 'Skill04') {
@@ -926,9 +942,16 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
           for (const index of dice) ctx.dismissEnemySummonUnit(index);
         }
         if (event.type === 'afterHit' && ctx.def(event.source).side === 'ally') {
+          const directKey = ctx.def(event.source).key;
           const ownerIndex = ctx.masterOf(event.source);
-          const sourceOwner = ownerIndex !== undefined && ownerIndex >= 0 ? ownerIndex : event.source;
-          const entry = dice.includes(event.target) ? state.gambleTargets.find((item) => item.key === ctx.def(sourceOwner).key) : undefined;
+          const ownerKey = ownerIndex !== undefined && ownerIndex >= 0 ? ctx.def(ownerIndex).key : undefined;
+          // Credit the attacker's own gamble entry first (so memosprites in a whole-team gamble earn
+          // their own points), falling back to their master for non-participant summons (神君, 帳帳…)
+          // or single-target gambles on the master.
+          const entry = dice.includes(event.target)
+            ? (state.gambleTargets.find((item) => item.key === directKey)
+              ?? (ownerKey !== undefined ? state.gambleTargets.find((item) => item.key === ownerKey) : undefined))
+            : undefined;
           if (entry) {
             const guaranteedSix = Boolean(ctx.status(event.target, AVENTURINE_TIME_COME));
             const rolled = guaranteedSix ? 6 : 1 + Math.floor(ctx.random() * 6);
@@ -949,22 +972,22 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
           ctx.apply(event.target, { id: AVENTURINE_TIME_COME, name: '时来', kind: 'buff' }, self);
           ctx.note('「所有或一无所有」生命值降至 1：获得「时来」，此后被赌局参与者命中时固定产生 6 点，并在赌局结束时触发「败罚」。');
         }
-        if (event.type === 'turnEnd' && state.gambleMode === 'single') {
+        if (event.type === 'turnEnd' && !event.extra && state.gambleMode === 'single') {
           const entry = state.gambleTargets.find((item) => item.key === ctx.def(event.unit).key);
           if (entry) {
             ctx.removeStatus(event.unit, AVENTURINE_GAMBLE);
             clearObservers();
             const lost = entry.points < state.bossPoints;
             if (lost) {
-              ctx.apply(event.unit, { id: 'enemy:aventurine:bad-luck', name: '时运不济', kind: 'debuff', turns: 2 }, self);
-              setAventurineStacks(ctx, event.unit, AVENTURINE_CURSE, '芬戈的诅咒', 'debuff', state.oddsMultiplier, self, state.oddsCap);
+              ctx.apply(event.unit, { id: 'enemy:aventurine:bad-luck', name: '时运不济', kind: 'debuff', stats: { VULN: 0.2 }, turns: 2 }, self);
+              setAventurineStacks(ctx, event.unit, AVENTURINE_CURSE, '芬戈的诅咒', 'debuff', state.oddsMultiplier, self, state.oddsCap, { VULN: 0.1 }, 2);
               state.pendingSingleLoss = entry.key;
               ctx.scheduleExtraTurn(self, 0);
               ctx.note(`单人赌局结算：${ctx.def(event.unit).name} ${entry.points} 点低于砂金 ${state.bossPoints} 点，获得 ${state.oddsMultiplier} 层「芬戈的诅咒」，砂金插入「败者退席」。`);
             } else if (entry.points > state.bossPoints) {
               activateUltimate(ctx, event.unit);
-              ctx.apply(event.unit, { id: 'enemy:aventurine:good-luck', name: '鸿运当头', kind: 'buff', turns: 2 }, self);
-              setAventurineStacks(ctx, event.unit, AVENTURINE_GIFT, '芬戈的礼物', 'buff', state.oddsMultiplier, self, state.oddsCap);
+              ctx.apply(event.unit, { id: 'enemy:aventurine:good-luck', name: '鸿运当头', kind: 'buff', stats: { DMG_P: 0.5 }, turns: 2 }, self);
+              setAventurineStacks(ctx, event.unit, AVENTURINE_GIFT, '芬戈的礼物', 'buff', state.oddsMultiplier, self, state.oddsCap, { DMG_P: 0.1 }, 2);
               ctx.note(`单人赌局结算：${ctx.def(event.unit).name} ${entry.points} 点高于砂金 ${state.bossPoints} 点，获得 ${state.oddsMultiplier} 层「芬戈的礼物」，赌局获胜。`);
             } else ctx.note(`单人赌局结算：双方均为 ${entry.points} 点，按平局处理。`);
             state.gambleMode = null;
@@ -1204,8 +1227,18 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
           if (side === 'ally' && event.targets.includes(self)) ctx.removeStatus(attacker, HOOLAY_FEAR_LINGERING);
         }
         if (event.type === 'turnStart') {
+          const countdown = hoolayOwnedUnits(ctx, self, 'moon-rage-countdown')[0];
+          const moonRageSharedActive = Boolean(ctx.status(self, HOOLAY_MOON_RAGE))
+            || (countdown !== undefined && ctx.alive(countdown))
+            || eligibleUnits().some((unit) => ctx.alive(unit) && Boolean(ctx.status(unit, HOOLAY_MOON_RAGE)));
+          if (event.unit === self && moonRageSharedActive && !ctx.status(self, HOOLAY_MOON_RAGE) && !ctx.unit(self).broken) {
+            const recoveredRageSpeed = hoolayMoonRageSpeed(ctx, self, rageSpeed);
+            ctx.apply(self, { id: HOOLAY_MOON_RAGE, name: '月狂', kind: 'buff', stats: { SPD_P: recoveredRageSpeed } }, self);
+            setHoolayStacks(ctx, self, HOOLAY_IRATE, '怒意', irateInitial, self, Math.max(irateThreshold, irateReset));
+            ctx.note(`呼雷从击破恢复行动：场上月狂未结束，重新获得「月狂」（速度提高 ${(recoveredRageSpeed * 100).toFixed(0)}%）与初始 ${irateInitial} 层「怒意」。`);
+          }
           if (ctx.def(event.unit).enemySummonOwnerKey === ownerKey && ctx.def(event.unit).enemySummonKind === 'wolf'
-            && ctx.status(self, HOOLAY_MOON_RAGE) && !ctx.status(event.unit, HOOLAY_MOON_RAGE) && !ctx.unit(event.unit).broken) {
+            && moonRageSharedActive && !ctx.status(event.unit, HOOLAY_MOON_RAGE) && !ctx.unit(event.unit).broken) {
             const recoveredRageSpeed = hoolayMoonRageSpeed(ctx, event.unit, rageSpeed);
             ctx.apply(event.unit, { id: HOOLAY_MOON_RAGE, name: '月狂', kind: 'buff', stats: { SPD_P: recoveredRageSpeed } }, self);
             ctx.note(`${ctx.def(event.unit).name} 恢复行动后重新获得「月狂」：速度提高 ${(recoveredRageSpeed * 100).toFixed(0)}%。`);
@@ -1218,8 +1251,7 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
               ? `${ctx.def(event.unit).name} 在「恐惧萦绕」生效后的第二个回合开始时未解除标记，陷入「恐惧」并跳过本回合。`
               : `${ctx.def(event.unit).name} 的「恐惧萦绕」结束，但「恐惧」控制被效果抵抗。`);
           }
-          const countdown = hoolayOwnedUnits(ctx, self, 'moon-rage-countdown')[0];
-          if (countdown !== undefined && event.unit === countdown && eligibleUnits().some((unit) => ctx.status(unit, HOOLAY_MOON_RAGE))) {
+          if (countdown !== undefined && event.unit === countdown && (moonRageSharedActive || eligibleUnits().some((unit) => ctx.status(unit, HOOLAY_MOON_RAGE)))) {
             clearMoonRage('「月狂」倒计时回合开始：呼雷及场上狼卒解除月狂。', true);
           }
         }

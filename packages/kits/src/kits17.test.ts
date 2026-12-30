@@ -124,7 +124,7 @@ describe('Yunli kit (block/taunt counters 斬/滅, talent counter, 120/240 Energ
     const [a, m, c] = enemyIndices(b);
     for (const e of [a, m, c]) {
       b.st.units[e].av = 1e9;
-      b.st.units[e].extraWeaknesses = [...b.st.units[e].extraWeaknesses, 'Physical'];
+      b.ctx.implantWeakness(e, 'Physical', 0);
       b.ctx.touch(e);
     }
     const atk = b.ctx.stats(0).ATK!;

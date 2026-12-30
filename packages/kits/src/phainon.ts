@@ -272,7 +272,7 @@ function phainonAddKindling(ctx: Ctx, self: number, amount: number, reason: stri
   const prev = st.internalGain;
   st.internalGain = true;
   try {
-    if (toMeter > 0) ctx.restoreEnergy(self, toMeter, reason);
+    if (toMeter > 0) ctx.restoreEnergy(self, toMeter, reason, true);
   } finally {
     st.internalGain = prev;
   }
@@ -431,16 +431,17 @@ export function phainonKit(char: CharacterData): Kit {
     ctx.removeStatus(self, DOMAIN);
     ctx.removeStatus(self, SOULSCORCH);
     ctx.removeStatus(self, PHAINON_BURN);
-    // Remove the Physical weaknesses the domain implanted.
+    // Withdraw the domain's Physical weakness claims (keeps implants still held by other sources).
     for (const t of st.implanted) {
       if (t < 0 || t >= ctx.count()) continue;
-      const u = ctx.unit(t);
-      if (u.extraWeaknesses.includes(el)) {
-        u.extraWeaknesses = u.extraWeaknesses.filter((w) => w !== el);
-        ctx.touch(t);
-      }
+      ctx.removeWeaknessImplant(t, el);
+      ctx.touch(t);
     }
     st.implanted = [];
+    const selfUnit = ctx.unit(self);
+    selfUnit.extraNext = false;
+    selfUnit.resumeAv = undefined;
+    selfUnit.scheduledExtraAv = undefined;
     ctx.touch(self);
     // 此身為炬: when the transformation ends, 火種 is regained from the overflow points.
     const overflow = st.overflow;
@@ -452,13 +453,13 @@ export function phainonKit(char: CharacterData): Kit {
     addKindling(ctx, self, A2_END, '行跡·行向世界終點');
     // A6 照見英雄本色: ATK +50% when the transformation ends (max 2 stacks).
     ctx.apply(self, { id: A6, name: '照見英雄本色', kind: 'buff', stats: { ATK_P: A6_ATK }, maxStacks: A6_MAX_STACKS }, self);
-    // Khaslana's Talent: all allies' SPD +15% for 1 turn. Applied on Phainon's own turn → 2 turns
-    // so it survives this turn's tick (same convention as Tingyun's 駐晴).
+    // Khaslana's Talent: all allies' SPD +15% for 1 turn. Extra turns do not tick status durations,
+    // so only extend to 2 turns if applied during `a`'s non-extra turn.
     const spdP = svp(KHASLANA_TALENT_TABLE, tl, 5);
     for (const a of ctx.alliesOf(self)) {
       ctx.apply(
         a,
-        { id: END_SPD, name: '命運•此軀即神·速度提升', kind: 'buff', stats: { SPD_P: spdP }, turns: ctx.st.current === a ? 2 : 1 },
+        { id: END_SPD, name: '命運•此軀即神·速度提升', kind: 'buff', stats: { SPD_P: spdP }, turns: ctx.st.current === a && !ctx.st.currentIsExtra ? 2 : 1 },
         self,
       );
     }
@@ -841,9 +842,9 @@ export function phainonKit(char: CharacterData): Kit {
       const st = stateOf(ctx, self);
       if (!st.transformed) return;
       const l = lv(ctx, self, 'skill');
-      // "解除自身所有負面效果"
+      // "解除自身所有負面效果" (excluding uncleanseable encounter statuses)
       for (const s of [...ctx.unit(self).statuses]) {
-        if (s.kind === 'debuff' || s.kind === 'dot' || s.kind === 'control') ctx.removeStatus(self, s.id);
+        if ((s.kind === 'debuff' || s.kind === 'dot' || s.kind === 'control') && !s.uncleanseable) ctx.removeStatus(self, s.id);
       }
       const threshold = Math.max(1, Math.round(svp(PILLAR_TABLE, l, 3))); // 4
       const consume = Math.min(threshold, Math.floor(st.ruin));
@@ -941,6 +942,7 @@ export function phainonKit(char: CharacterData): Kit {
       poemTransformCd: 0,
     }),
     meterLabel: '火種',
+    specialGauge: { label: '火種', ultThreshold: ULT_COST, maxCap: ULT_COST, acceptsExternalEnergy: false, activateFillAmount: ULT_COST },
     // 火種 is not ordinary Energy: nothing regenerates through abilities, being hit or kills.
     energyGain: () => 0,
     ultThreshold: () => ULT_COST,

@@ -156,7 +156,7 @@ export function theHertaKit(char: CharacterData): Kit {
     kind: 'skill',
     name: '我有一個大膽的想法',
     energy: char.skills.skill?.energy ?? 30,
-    sp: 0,
+    sp: char.skills.skill?.sp ?? -1,
     use: (ctx, self, targets) => {
       const t = targets[0] ?? ctx.enemiesOf(self)[0];
       if (t === undefined) return;
@@ -228,8 +228,8 @@ export function theHertaKit(char: CharacterData): Kit {
       ctx.attack(self, enemies, atkHit(el, 'ult', base + bonus, char.skills.ult?.toughness ?? 20, { name: char.skills.ult?.name }), 'ult', char.skills.ult?.name);
       // A6 謎底 is not consumed by the Ultimate: the stacks persist (max 99) and boost every Ultimate.
       gainInspiration(ctx, self, 1 + (eid(ctx, self) >= 2 ? 1 : 0));
-      // 終結技發動後立即行動.
-      ctx.extraTurn(self);
+      // 終結技發動後立即行動 (100% action advance, not an extra turn).
+      ctx.advance(self, 1);
     },
   };
 

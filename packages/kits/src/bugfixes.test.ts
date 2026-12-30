@@ -175,7 +175,8 @@ describe('character and equipment regressions', () => {
     const edef = b.defs[e].enemy!;
     edef.weaknesses.length = 0;
     const u = b.st.units[e];
-    u.extraWeaknesses = ['Fire', 'Ice'];
+    b.ctx.implantWeakness(e, 'Fire', 1);
+    u.extraWeaknesses.push('Ice');
     b.ctx.apply(e, { id: 'ff:weak', name: '火屬性弱點', kind: 'debuff', turns: 2 }, 1);
     b.st.units[0].mods[0] = { implanted: { [String(e)]: 'Ice' } };
     b.defs[0].kit.abilities.skill.use(b.ctx, 0, [e]);
@@ -251,7 +252,7 @@ describe('character and equipment regressions', () => {
     );
     const ae = a.defs.findIndex((d) => d.side === 'enemy');
     a.defs[ae].enemy!.weaknesses.length = 0;
-    a.st.units[ae].extraWeaknesses = ['Fire'];
+    a.ctx.implantWeakness(ae, 'Fire', 0);
     a.ctx.attack(0, ae, { element: 'Quantum', kind: 'basic', scaling: { ATK: 1 } }, 'basic', 'test');
     expect(a.ctx.status(0, 'set:316:be')?.stats?.BE).toBeCloseTo(0.4, 9);
   });
@@ -442,8 +443,8 @@ describe('character and equipment regressions', () => {
     const [e0, e1] = b.defs.map((d, i) => (d.side === 'enemy' ? i : -1)).filter((i) => i >= 0);
     b.defs[e0].enemy!.weaknesses.length = 0;
     b.defs[e1].enemy!.weaknesses.length = 0;
-    b.st.units[e0].extraWeaknesses = ['Fire'];
-    b.st.units[e1].extraWeaknesses = ['Fire'];
+    b.ctx.implantWeakness(e0, 'Fire', 1);
+    b.ctx.implantWeakness(e1, 'Fire', 1);
     b.defs[0].kit.abilities.skill.use(b.ctx, 0, [e0]);
     expect(b.st.units[e0].extraWeaknesses).toContain('Quantum');
     b.ctx.hit(0, e0, { element: 'Quantum', kind: 'skill', baseOverride: 1e12 });

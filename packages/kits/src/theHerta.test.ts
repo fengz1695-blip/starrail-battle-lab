@@ -53,7 +53,7 @@ describe('The Herta (1401)', () => {
     expect(b.st.units[0].energy).toBeGreaterThanOrEqual(39);
   });
 
-  it('Ultimate reorders 解讀 toward elites, gains 靈感, grants an extra turn and keeps 謎底 (not consumed)', () => {
+  it('Ultimate reorders 解讀 toward elites, gains 靈感, advances action 100% and keeps 謎底 (not consumed)', () => {
     const b = make([herta()], {}, 2);
     const e0 = b.defs.findIndex((d) => d.side === 'enemy');
     const e1 = e0 + 1;
@@ -70,7 +70,8 @@ describe('The Herta (1401)', () => {
     expect(stateOf(b).inspiration).toBe(1);
     // 謎底 is not reset by the Ultimate: 10 before + 5 from this Ultimate's 解讀 applications.
     expect(stateOf(b).riddles).toBe(15);
-    expect(b.st.units[0].extraNext).toBe(true);
+    expect(b.st.units[0].av).toBeCloseTo(0, 6);
+    expect(b.st.units[0].extraNext).toBe(false);
     const hit = b.st.log.slice(mark).find((l) => l.kind === 'hit' && (l.data as { kind?: string }).kind === 'ult');
     expect(hit).toBeDefined();
     // 謎底 10 stacks raises this Ultimate's damage multiplier by +10 percentage points (Lv10 base 200% + 10% = 210% of ATK).

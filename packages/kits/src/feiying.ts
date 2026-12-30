@@ -1,7 +1,7 @@
 import type { Ability, ActionCommand, Ctx, Element, Kit, Stats } from '../../engine/src/index.ts';
 import type { CharacterData } from '../../data/src/index.ts';
 import { adjacentFoes, eid, modState, randomFoe, skLevel, sv, type SkillKind } from './helpers.ts';
-import { addCertifiedBanger, certifiedBangerOf, getAhaAscension, invokeElationSkill } from './elation.ts';
+import { CERTIFIED_BANGER_ID, addCertifiedBanger, certifiedBangerOf, getAhaAscension, invokeElationSkill } from './elation.ts';
 
 /**
  * 緋英 Evanescia (1505, Elation, Physical) — an Elation DPS whose Energy and 【好活當賞】 feed each other
@@ -463,6 +463,22 @@ export function feiyingKit(char: CharacterData): Kit {
                 st.ascendBoost = true;
                 ctx.touch(self);
                 ctx.note('歡愉萬相★書中折花：累積 480 點絕活共賞，下一次終結技傷害倍率提高');
+              }
+            }
+          }
+          syncTeamBanger(ctx, self);
+          break;
+        }
+        case 'statusRemoved': {
+          if (event.id === CERTIFIED_BANGER_ID && event.target !== self && ctx.alive(self)) {
+            const d = ctx.def(event.target);
+            if (d.side === 'ally' && !d.summon && !d.memosprite && event.prevStacks > 0) {
+              st.teamBanger[String(event.target)] = 0;
+              const base = Math.floor(event.prevStacks * A3_RATIO);
+              const gain = base + (eid(ctx, self) >= 2 ? base : 0);
+              if (gain > 0) {
+                ctx.note(`開不敗：隊友的好活當賞結束，${ctx.def(self).name} 轉化 ${gain} 點`);
+                addCertifiedBanger(ctx, self, gain, self, { fromShare: true });
               }
             }
           }

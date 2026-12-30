@@ -141,7 +141,7 @@ function faceTier(ctx: Ctx, self: number): 0 | 1 | 2 {
 /** Gain 【願力】 (never ERR-scaled; capped at the unit's max Energy, the overflow cap). */
 function addWish(ctx: Ctx, self: number, n: number, reason = '願力'): void {
   if (n <= 0 || !ctx.alive(self)) return;
-  ctx.restoreEnergy(self, n, reason);
+  ctx.restoreEnergy(self, n, reason, true);
 }
 
 /**
@@ -333,6 +333,7 @@ export function ahaKit(char: CharacterData): Kit {
     abilities: { basic, skill, ult, technique },
     // 願力 is not ordinary Energy: nothing regenerates through abilities, being hit or kills.
     meterLabel: '願力',
+    specialGauge: { label: '願力', ultThreshold: 8, maxCap: 10, acceptsExternalEnergy: false, activateFillAmount: 8 },
     energyGain: () => 0,
     ultThreshold: () => 8,
     options: (ctx, self): ActionCommand[] => {

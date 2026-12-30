@@ -140,6 +140,8 @@ interface HimekoNovaState {
   extraPending: Record<string, boolean>;
   /** Allies currently taking an extra turn that was granted by an Assist Skill. */
   extraActive: Record<string, boolean>;
+  /** Last turnSeq in which Nova activated her own free A2 Assist Skill via manual window. */
+  manualNovaTurnSeq?: number;
 }
 
 /**
@@ -426,6 +428,22 @@ export function himekoNovaKit(char: CharacterData): Kit {
       extraPending: {}, extraActive: {},
     }),
     abilities: { basic, skill, ult, technique },
+    assistOptions: (ctx, self) => {
+      const st = stateOf(ctx, self);
+      if (!st.open || st.busy > 0 || !ctx.alive(self) || !ctx.enemiesOf(self).length) return [];
+      const out: { unit: number; owner: number; ability: string; targets: number[] }[] = [];
+      for (const a of ctx.alliesOf(self)) {
+        if (!ctx.alive(a) || usesOf(st, a) <= 0) continue;
+        if (a === self && st.manualNovaTurnSeq === ctx.st.turnSeq) continue;
+        out.push({ unit: a, owner: self, ability: '開拓，與你同行', targets: [] });
+      }
+      return out;
+    },
+    executeAssist: (ctx, self, cmd) => {
+      const st = stateOf(ctx, self);
+      if (cmd.unit === self) st.manualNovaTurnSeq = ctx.st.turnSeq;
+      castAssist(ctx, self, cmd.unit, false);
+    },
     options: (ctx, self) => {
       const enemies = ctx.enemiesOf(self);
       const out = enemies.map((t) => ({ ability: 'basic', targets: [t] }));
@@ -514,16 +532,18 @@ export function himekoNovaKit(char: CharacterData): Kit {
         return;
       }
       if (!ctx.alive(self) || !st.open) return;
-      if (event.type === 'afterAction' && st.busy === 0 && isAllyCharacter(ctx, event.unit) && ctx.alive(event.unit)) {
-        // APPROXIMATION (assist auto rule): the unit uses 開拓，與你同行 right after its turn
+      if (ctx.assistMode !== 'manual' && event.type === 'afterAction' && st.busy === 0 && isAllyCharacter(ctx, event.unit) && ctx.alive(event.unit)) {
+        // Auto rule (when `assistMode === 'auto'`): the unit uses 開拓，與你同行 right after its turn
         // action — allies spend a use; Nova's own cast is free (A2).
         if (usesOf(st, event.unit) > 0) castAssist(ctx, self, event.unit, false);
         return;
       }
       if (event.type === 'abilityEnd' && event.kind === 'ult' && st.busy === 0) {
         if (event.unit === self) {
-          // APPROXIMATION (assist auto rule): Nova's free Assist Skill after her Ultimate.
-          if (usesOf(st, self) > 0) castAssist(ctx, self, self, false);
+          if (ctx.assistMode !== 'manual') {
+            if (usesOf(st, self) > 0) castAssist(ctx, self, self, false);
+            return;
+          }
           return;
         }
         // 同行協議：裁決: after N teammate Ultimates, one free Assist Skill (E1: N 2 → 1).

@@ -121,7 +121,7 @@ function grantTeamShield(ctx: Ctx, self: number, char: CharacterData, amount: nu
   const effCap = 3 * skillShieldAmount(ctx, self, char) * boost;
   const effAmount = amount * boost;
   const turns = Math.round(sv(char, 'skill', dhpLv(ctx, self, char, 'skill'), 2));
-  for (const a of ctx.alliesOf(self)) {
+  for (const a of ctx.teamTargetsOf(self)) {
     if (!ctx.alive(a)) continue;
     const have = dhpShieldTotal(ctx, a);
     const effAdd = Math.min(effAmount, effCap - have);
@@ -265,7 +265,7 @@ export function danhengPermansorKit(char: CharacterData): Kit {
     abilities: { basic, skill, ult, technique },
     options: (ctx, self) => {
       const enemies = ctx.enemiesOf(self);
-      return [...enemies.map((t) => ({ ability: 'basic', targets: [t] })), ...(ctx.st.sp >= 1 ? ctx.alliesOf(self).map((t) => ({ ability: 'skill', targets: [t] })) : [])];
+      return [...enemies.map((t) => ({ ability: 'basic', targets: [t] })), ...(ctx.st.sp >= 1 ? ctx.teamTargetsOf(self).map((t) => ({ ability: 'skill', targets: [t] })) : [])];
     },
     ultOptions: (ctx, self) => (ctx.enemiesOf(self).length ? [{ ability: 'ult', targets: ctx.enemiesOf(self) }] : []),
     decide: (ctx, self) => {
@@ -348,9 +348,9 @@ export function danhengPermansorSpiritDef(masterIndex: number, level: number, ch
           const st = stateOf(ctx, master);
           const c = st.companion;
           const tl = dhpLv(ctx, master, char, 'talent');
-          // Talent: dispel 1 debuff from every ally.
-          for (let i = 0; i < ctx.count(); i++) {
-            if (ctx.def(i).side === 'ally' && !ctx.def(i).summon && ctx.alive(i)) cleanseOne(ctx, i);
+          // Talent: dispel 1 debuff from every allied target (including active memosprites).
+          for (const a of ctx.teamTargetsOf(master)) {
+            if (ctx.alive(a)) cleanseOne(ctx, a);
           }
           // Talent shield: ATK × params[0] + params[1], 3 turns, stacking cap 3× the Skill shield.
           const atk = ctx.stats(master).ATK ?? 0;
@@ -360,10 +360,10 @@ export function danhengPermansorSpiritDef(masterIndex: number, level: number, ch
           const e2 = eid(ctx, master) >= 2;
           const shieldMul = (enhanced && e2 ? 2 : 1) * (poemEnh ? DH_POEM_ENH_SHIELD : 1);
           grantTeamShield(ctx, master, char, (atk * sv(char, 'talent', tl, 0) + sv(char, 'talent', tl, 1)) * shieldMul);
-          // A6 崢嶸: every 龍靈 action (enhanced or not) additionally shields the ally with the lowest shield by 5% ATK + 100.
+          // A6 崢嶸: every 龍靈 action (enhanced or not) additionally shields the ally target with the lowest shield by 5% ATK + 100.
           let low = -1;
           let lowShield = Infinity;
-          for (const a of ctx.alliesOf(master)) {
+          for (const a of ctx.teamTargetsOf(master)) {
             const s = ctx.unit(a).statuses.reduce((sum, x) => sum + (x.shield ?? 0), 0);
             if (s < lowShield) {
               lowShield = s;
@@ -433,6 +433,7 @@ export function danhengPermansorSpiritDef(masterIndex: number, level: number, ch
     equipment: {},
     maxEnergy: 0,
     summon: true,
+    independentControl: true,
     master: masterIndex,
     kit,
   };

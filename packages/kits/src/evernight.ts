@@ -213,13 +213,13 @@ function gainMotes(ctx: Ctx, self: number, char: CharacterData, amount: number):
   requestNight(ctx, self);
 }
 
-/** 天賦: 若憖靈「長夜」在場，使其立即行動 (once per 迷夢). */
+/** 天賦: 若憖靈「長夜」在場，使其立即行動 (100% action advance, once per 迷夢). */
 function requestNight(ctx: Ctx, self: number): void {
   const st = stateOf(ctx, self);
   const night = nightOnField(ctx, self);
   if (night < 0 || st.triggered) return;
   st.triggered = true;
-  ctx.extraTurn(night);
+  ctx.advance(night, 1);
   ctx.note(`天賦·今夜與我同行：【憶質】${st.motes} 點 → 「長夜」立即行動`);
 }
 

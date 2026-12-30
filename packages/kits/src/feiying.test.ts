@@ -25,7 +25,7 @@ type St = {
 };
 const st = (b: Battle, i = 0): St => b.st.units[i].mods[0] as St;
 /** Elation DMG base: 2 × breakBase(80) × scaling × (1 + ELATION) × (1 + MERRYMAKE) × (1 + 5P/(P + 240)). */
-const elation = (b: Battle, scaling: number, el: number, pl = 0, merry = 0): number => 2 * b.rules.breakBase(80) * scaling * (1 + el) * (1 + merry) * (1 + (5 * pl) / (pl + 240));
+const elation = (b: Battle, scaling: number, el: number, pl = 0, merry = 0): number => (b.rules.elationBase?.(80) ?? 2 * b.rules.breakBase(80)) * scaling * (1 + el) * (1 + merry) * (1 + (5 * pl) / (pl + 240));
 
 function onlyTurn(b: Battle, unit: number): void {
   for (let i = 0; i < b.defs.length; i++) b.st.units[i].av = i === unit ? 0 : 50;

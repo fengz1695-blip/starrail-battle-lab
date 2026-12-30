@@ -176,7 +176,7 @@ export function yinlangKit(char: CharacterData): Kit {
     if (amount <= 0 || !ctx.alive(self)) return;
     const st = stateOf(ctx, self);
     const before = ctx.unit(self).energy;
-    ctx.restoreEnergy(self, amount, reason);
+    ctx.restoreEnergy(self, amount, reason, true);
     const gained = ctx.unit(self).energy - before;
     if (gained > 0) {
       st.e2Progress += gained;
@@ -428,6 +428,12 @@ export function yinlangKit(char: CharacterData): Kit {
     id,
     name: char.name,
     meterLabel: '隱藏分',
+    specialGauge: {
+      label: '隱藏分',
+      ultThreshold: ULT_COST,
+      maxCap: 300,
+      acceptsExternalEnergy: false,
+    },
     createState: (): YinlangState => ({
       inState: false,
       enhLeft: 0,

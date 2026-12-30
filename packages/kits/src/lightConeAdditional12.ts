@@ -74,7 +74,7 @@ export function additionalLightConeModules12(lc: LightConeData, superimposition:
               }
               for (const a of targets) ctx.advance(a, ADV);
               ctx.note(`${lc.name}：我方全體行動提前 ${(ADV * 100).toFixed(0)}%，獲得【你我的旋律】暴擊傷害 +${(CD * 100).toFixed(0)}%（${TURNS} 回合）`);
-            } else if (event.type === 'turnStart' && event.unit === self) {
+            } else if (event.type === 'turnStart' && !event.extra && event.unit === self) {
               const left = st.left ?? 0;
               if (left <= 0) return;
               const next = left - 1;

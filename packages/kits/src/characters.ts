@@ -1,7 +1,7 @@
 import type { Ability, Ctx, Element, HitSpec, Kit, Stats, StatusSpec, UnitDef } from '../../engine/src/index.ts';
 import { getCharacter, type CharacterData } from '../../data/src/index.ts';
 import { scaleStats } from '../../engine/src/stats.ts';
-import { adjacentFoes, atkHit, chance, cleanseOne, debuffChance, detonateDots, eid, hasAnyShield, hasAnyStatus, hasExtraEidolon, hasWeakness, isBurning, isShocked, modState, randomFoe, skLevel, summonOf, sv, svp, tryDebuff, type SkillKind } from './helpers.ts';
+import { adjacentFoes, atkHit, chance, cleanseOne, debuffChance, detonateDots, eid, hasAnyShield, hasAnyStatus, hasEnergyGauge, hasExtraEidolon, hasWeakness, isBurning, isShocked, modState, randomFoe, skLevel, summonOf, sv, svp, tryDebuff, type SkillKind } from './helpers.ts';
 
 /** Lowest HP ratio among the living allies of `self` and the unit holding it. */
 function lowestAlly(ctx: Ctx, self: number): { unit: number; ratio: number } {
@@ -566,7 +566,11 @@ export function pelaKit(char: CharacterData): Kit {
       const target = targets[0] ?? ctx.enemiesOf(self)[0];
       if (target === undefined) return;
       const l = lv(ctx, self, 'skill');
-      ctx.note('嘗試解除目標 1 個增益效果（敵方增益未建模）');
+      // 戰技·低溫妨害: dispel 1 buff from the target; E2 疾進不止 grants +10% SPD for 2 turns on a successful dispel.
+      const dispelled = ctx.dispelBuff(target, 1);
+      if (dispelled > 0 && eid(ctx, self) >= 2) {
+        ctx.apply(self, { id: 'pela:e2', name: '疾進不止', kind: 'buff', stats: { SPD_P: 0.1 }, turns: 2, skipTick: ctx.st.current === self }, self);
+      }
       ctx.attack(self, target, atkHit(el, 'skill', sv(char, 'skill', l, 0), char.skills.skill?.toughness ?? 20), 'skill', char.skills.skill?.name);
       // E4 完全剖析: 100% base chance to reduce the target's Ice RES by 12% for 2 turns.
       if (eid(ctx, self) >= 4 && ctx.alive(target)) {
@@ -1120,7 +1124,7 @@ export function march7thKit(char: CharacterData): Kit {
       const stats = ctx.stats(self);
       // E4 不願再失去: +30% of March's DEF as extra damage.
       const base = (stats.ATK ?? 0) * sv(char, 'talent', l, 0) + (eid(ctx, self) >= 4 ? (stats.DEF ?? 0) * 0.3 : 0);
-      ctx.attack(self, target, { element: el, kind: 'fua', baseOverride: base, name: '少女的特權·反擊' }, 'fua', '少女的特權·反擊');
+      ctx.attack(self, target, { element: el, kind: 'fua', baseOverride: base, tags: ['counter'], name: '少女的特權·反擊' }, 'fua', '少女的特權·反擊');
     },
   };
 
@@ -2439,8 +2443,8 @@ export function ruanmeiKit(char: CharacterData): Kit {
     on: (event, ctx, self) => {
       if (!ctx.alive(self)) return;
       const state = modState<State>(ctx, self, id);
-      if (event.type === 'turnStart' && event.unit === self) {
-        // Both effects tick down at the start of Ruan Mei's own turns.
+      if (event.type === 'turnStart' && !event.extra && event.unit === self) {
+        // Both effects tick down at the start of Ruan Mei's own natural turns.
         if (state.strings > 0) state.strings -= 1;
         if (state.field > 0) state.field -= 1;
         refresh(ctx, self);
@@ -2515,6 +2519,14 @@ export function robinExitConcerto(ctx: Ctx, robin: number): void {
     ctx.removeStatus(i, 'robin:concertoAtk');
     ctx.removeStatus(i, 'robin:concertoRes');
   }
+  if (ctx.alive(robin)) {
+    const u = ctx.unit(robin);
+    const spd = ctx.stats(robin).SPD ?? 0;
+    u.spd = spd;
+    u.av = spd > 0 ? ctx.rules.cycleAv / spd : Number.POSITIVE_INFINITY;
+    u.resumeAv = undefined;
+    u.scheduledExtraAv = undefined;
+  }
   ctx.note('知更鳥退出【協奏】狀態');
 }
 
@@ -2583,8 +2595,12 @@ export function robinKit(char: CharacterData): Kit {
       // Every ally except Robin takes their turn immediately.
       for (const ally of ctx.teamTargetsOf(self)) if (ally !== self) ctx.advance(ally, 1);
       // Robin leaves the action order and cannot take turns / extra turns until the countdown ends.
-      ctx.unit(self).av = Number.POSITIVE_INFINITY;
-      ctx.unit(self).extraNext = false;
+      const ru = ctx.unit(self);
+      ru.av = Number.POSITIVE_INFINITY;
+      ru.extraNext = false;
+      ru.resumeAv = undefined;
+      ru.scheduledExtraAv = undefined;
+      ru.nextAdvance = 0;
       const cd = summonOf(ctx, self);
       if (cd >= 0) {
         const cdState = modState<{ active: boolean }>(ctx, cd, ROBIN_COUNTDOWN_ID);
@@ -2635,8 +2651,8 @@ export function robinKit(char: CharacterData): Kit {
       if (event.type === 'waveStart' && state.tech && ctx.alive(self)) {
         ctx.gainEnergy(self, 5, '秘技·領域');
       }
-      if (event.type === 'turnStart' && event.unit === self && ctx.alive(self)) {
-        // 翎之詠嘆調 duration ticks at the start of Robin's turns.
+      if (event.type === 'turnStart' && !event.extra && event.unit === self && ctx.alive(self)) {
+        // 翎之詠嘆調 duration ticks at the start of Robin's natural turns.
         if (state.skillLeft > 0) {
           state.skillLeft -= 1;
           for (let i = 0; i < ctx.count(); i++) {
@@ -2734,8 +2750,8 @@ export function robinCountdownDef(masterIndex: number, level: number, robinChar:
           st.active = false;
           ctx.touch(self);
           robinExitConcerto(ctx, master);
-          // Robin acts immediately after the countdown.
-          ctx.extraTurn(master);
+          // Robin acts immediately after the countdown (100% advance on her restored natural action bar).
+          ctx.advance(master, 1);
         },
       },
     },
@@ -2833,7 +2849,7 @@ export function claraKit(char: CharacterData): Kit {
     use: (ctx, self, targets) => {
       const target = targets[0] ?? ctx.enemiesOf(self)[0];
       if (target === undefined || !ctx.alive(target)) return;
-      ctx.attack(self, target, atkHit(el, 'fua', counterMult(ctx, self), tough(), { name: '史瓦羅的反擊' }), 'fua', '史瓦羅的反擊');
+      ctx.attack(self, target, atkHit(el, 'fua', counterMult(ctx, self), tough(), { tags: ['counter'], name: '史瓦羅的反擊' }), 'fua', '史瓦羅的反擊');
     },
   };
   const enhanced: Ability = {
@@ -2849,9 +2865,9 @@ export function claraKit(char: CharacterData): Kit {
       // Enhanced counter multiplier = talent counter + ultimate's increase (320% ATK at Lv10), ×1.3 復仇.
       const mult = (sv(char, 'talent', lv(ctx, self, 'talent'), 1) + sv(char, 'ult', l, 1)) * 1.3;
       const adj = adjacentFoes(ctx, self, target);
-      ctx.attack(self, target, atkHit(el, 'fua', mult, tough(), { name: '強化反擊' }), 'fua', '強化反擊');
+      ctx.attack(self, target, atkHit(el, 'fua', mult, tough(), { tags: ['counter'], name: '強化反擊' }), 'fua', '強化反擊');
       for (const a of adj) {
-        if (ctx.alive(a)) ctx.attack(self, a, atkHit(el, 'fua', mult * 0.5, 0, { name: '強化反擊·相鄰' }), 'fua', '強化反擊·相鄰');
+        if (ctx.alive(a)) ctx.attack(self, a, atkHit(el, 'fua', mult * 0.5, 0, { tags: ['counter'], name: '強化反擊·相鄰' }), 'fua', '強化反擊·相鄰');
       }
     },
   };
@@ -4326,8 +4342,8 @@ export function fuxuanKit(char: CharacterData): Kit {
     },
     on: (event, ctx, self) => {
       const state = modState<State>(ctx, self, id);
-      if (event.type === 'turnStart' && event.unit === self && ctx.alive(self)) {
-        // 窮觀陣 ticks down at the start of Fu Xuan's own turns.
+      if (event.type === 'turnStart' && !event.extra && event.unit === self && ctx.alive(self)) {
+        // 窮觀陣 ticks down at the start of Fu Xuan's own natural turns.
         if (state.matrixLeft > 0) {
           state.matrixLeft -= 1;
           if (state.matrixLeft <= 0) {
@@ -4374,9 +4390,9 @@ export function fuxuanKit(char: CharacterData): Kit {
 // =================================================================================================
 // Huohuo (1217) — Abundance: 禳命 healing aura on ally turn starts / ultimates, energy restore ult
 // =================================================================================================
-/** Neighbouring allies of `target` in lineup order (living, non-summon). */
+/** Neighbouring allied targets of `target` in lineup order (living characters + active memosprites). */
 function adjacentAllies(ctx: Ctx, self: number, target: number): number[] {
-  const list = ctx.alliesOf(self);
+  const list = ctx.teamTargetsOf(self);
   const at = list.indexOf(target);
   if (at < 0) return [];
   const out: number[] = [];
@@ -4445,7 +4461,7 @@ export function huohuoKit(char: CharacterData): Kit {
     const p = pTable(ctx, self, 'talent');
     const ratio = enh ? svp(p, l, 0) : sv(char, 'talent', l, 2);
     const flat = enh ? svp(p, l, 1) : sv(char, 'talent', l, 4);
-    const allies = ctx.alliesOf(self);
+    const allies = ctx.teamTargetsOf(self);
     const lowAllies = (): number[] =>
       allies.filter((a) => {
         const u = ctx.unit(a);
@@ -4517,11 +4533,13 @@ export function huohuoKit(char: CharacterData): Kit {
       const atkBoost = svp(p, l, 1);
       const turns = isEnh(ctx, self) ? 2 : sv(char, 'ult', l, 2);
       const enh = isEnh(ctx, self);
-      for (const ally of ctx.alliesOf(self)) {
+      for (const ally of ctx.teamTargetsOf(self)) {
         if (ally === self) continue;
-        ctx.restoreEnergy(ally, energyRatio * ctx.def(ally).maxEnergy, '藿藿終結技');
-        // 加強 貞凶之命: allies with max Energy ≥160 gain an extra +24% ATK.
-        const extra = enh && ctx.def(ally).maxEnergy >= 160 ? 0.24 : 0;
+        if (ctx.def(ally).maxEnergy > 0) {
+          ctx.restoreEnergy(ally, energyRatio * ctx.def(ally).maxEnergy, '藿藿終結技');
+        }
+        // 加強 貞凶之命: allies with max Energy ≥160 (real Energy gauge only) gain an extra +24% ATK.
+        const extra = enh && hasEnergyGauge(ctx.def(ally)) && ctx.def(ally).maxEnergy >= 160 ? 0.24 : 0;
         ctx.apply(ally, { id: 'huo:ult', name: '尾巴•遣神役鬼', kind: 'buff', stats: { ATK_P: atkBoost + extra }, turns }, self);
       }
       if (enh) gainRenling(ctx, self, 3); // 加強：終結技後也獲得/刷新禳命
@@ -4545,7 +4563,7 @@ export function huohuoKit(char: CharacterData): Kit {
     abilities: { basic, skill, ult, technique },
     options: (ctx, self) => {
       const enemies = ctx.enemiesOf(self);
-      const allies = ctx.alliesOf(self);
+      const allies = ctx.teamTargetsOf(self);
       return [...enemies.map((t) => ({ ability: 'basic', targets: [t] })), ...allies.map((t) => ({ ability: 'skill', targets: [t] }))];
     },
     ultOptions: () => [{ ability: 'ult', targets: [] }],
@@ -4553,8 +4571,31 @@ export function huohuoKit(char: CharacterData): Kit {
       const enemies = ctx.enemiesOf(self);
       if (enemies.length === 0) return { ability: 'basic', targets: [] };
       if (ctx.st.sp >= 1) {
-        const { unit: low, ratio: lowRatio } = lowestAlly(ctx, self);
+        const state = modState<State>(ctx, self, id);
+        const team = ctx.teamTargetsOf(self);
+        // 1. Emergency cleanse: immediately dispel control debuffs on allied targets (highest ATK first).
+        const controlled = team.filter((a) => ctx.unit(a).statuses.some((s) => s.kind === 'control' && !s.uncleanseable));
+        if (controlled.length > 0) {
+          controlled.sort((a, b) => (ctx.stats(b).ATK ?? 0) - (ctx.stats(a).ATK ?? 0));
+          return { ability: 'skill', targets: [controlled[0]] };
+        }
+        // 2. Low-HP healing (including active memosprites).
+        let low = self;
+        let lowRatio = Number.POSITIVE_INFINITY;
+        for (const a of team) {
+          const u = ctx.unit(a);
+          const r = u.hp / Math.max(1, u.maxHp);
+          if (r < lowRatio) {
+            lowRatio = r;
+            low = a;
+          }
+        }
         if (lowRatio < HEAL_SKILL_THRESHOLD) return { ability: 'skill', targets: [low] };
+        // 3. Refresh 【禳命】 when expired so passive healing/cleansing and E1/E2/E6 buffs stay up.
+        if (state.renlingLeft <= 0 || ctx.status(self, 'huo:renling') === undefined) {
+          const target = lowRatio < 1 - 1e-6 ? low : (team[Math.min(1, team.length - 1)] ?? self);
+          return { ability: 'skill', targets: [target] };
+        }
       }
       return { ability: 'basic', targets: [enemies[0]] };
     },
@@ -4588,8 +4629,8 @@ export function huohuoKit(char: CharacterData): Kit {
         return;
       }
       if (!ctx.alive(self)) return;
-      if (event.type === 'turnStart' && event.unit === self && state.renlingLeft > 0) {
-        // 禳命 ticks down at the start of Huohuo's own turns.
+      if (event.type === 'turnStart' && !event.extra && event.unit === self && state.renlingLeft > 0) {
+        // 禳命 ticks down at the start of Huohuo's own natural turns (not extra turns).
         state.renlingLeft -= 1;
         if (state.renlingLeft <= 0) {
           ctx.removeStatus(self, 'huo:renling');
@@ -4603,7 +4644,7 @@ export function huohuoKit(char: CharacterData): Kit {
       }
       if (event.type === 'turnStart' || event.type === 'ult') {
         const def = ctx.def(event.unit);
-        if (def.side === 'ally' && !def.summon) talentHeal(ctx, self, event.unit);
+        if (def.side === 'ally' && (!def.summon || def.memosprite)) talentHeal(ctx, self, event.unit);
       }
     },
   };
@@ -4700,20 +4741,34 @@ export function silverwolfKit(char: CharacterData): Kit {
       pickEl = pool.length ? pool[Math.min(pool.length - 1, Math.floor(ctx.random() * pool.length))] : undefined;
     }
     if (!pickEl) return undefined;
-    // Only Silver Wolf's own previous implant is replaced; weaknesses added by others (e.g. Firefly's Fire) stay.
+    // Only Silver Wolf's own previous implant is replaced; weaknesses added by others (Firefly, Anaxa, Boothill...) stay via status reference-counting.
     const own = modState<{ implanted?: Record<string, string> }>(ctx, self, id);
     own.implanted ??= {};
     const prev = own.implanted[String(target)] as Element | undefined;
-    // Preserve a weakness still maintained by another source (currently Firefly's 火屬性弱點).
-    const otherOwnsPrev = prev === 'Fire' && ctx.status(target, 'ff:weak') !== undefined;
-    if (prev && prev !== pickEl && !otherOwnsPrev) u.extraWeaknesses = u.extraWeaknesses.filter((e) => e !== prev);
-    if (!u.extraWeaknesses.includes(pickEl)) u.extraWeaknesses.push(pickEl);
     own.implanted[String(target)] = pickEl;
-    ctx.removeStatus(target, 'sw:weak');
+    ctx.removeStatus(target, 'sw:weak', 'replace');
+    // Drop Silver Wolf's previous implant unless another source (a status or a manual implant) still holds it.
+    if (prev !== undefined && prev !== pickEl) {
+      const otherHolds =
+        (u.manualWeaknesses?.includes(prev) ?? false) ||
+        u.statuses.some((s) => s.id !== 'sw:weak' && (s.implantedElements?.includes(prev) || (prev === 'Fire' && s.id === 'ff:weak')));
+      if (!otherHolds) u.extraWeaknesses = u.extraWeaknesses.filter((e) => e !== prev);
+    }
     const wasOriginal = enemy.weaknesses.includes(pickEl);
     if (!wasOriginal) {
       // The implanted weakness lowers that element's RES by 20% (not applied if it was an original weakness).
-      ctx.apply(target, { id: 'sw:weak', name: '銀狼弱點·抗性降低', kind: 'debuff', stats: { [ELEMENT_RES_PEN_KEY[pickEl]]: 0.2 }, turns: enh ? 3 : sv(char, 'skill', l, 2) + 1 }, self);
+      ctx.apply(
+        target,
+        {
+          id: 'sw:weak',
+          name: '銀狼弱點·抗性降低',
+          kind: 'debuff',
+          stats: { [ELEMENT_RES_PEN_KEY[pickEl]]: 0.2 },
+          turns: enh ? 3 : sv(char, 'skill', l, 2) + 1,
+          implantedElements: [pickEl],
+        },
+        self,
+      );
     }
     ctx.touch(target);
     ctx.note(`銀狼植入弱點：${pickEl}${wasOriginal ? '（原有弱點，不降抗）' : '（該屬性抗性降低 20%）'}`);
@@ -4885,6 +4940,11 @@ export function silverwolfKit(char: CharacterData): Kit {
         if (ctx.alive(event.target)) implantDefect(ctx, self, event.target, isEnh(ctx, self) ? 1.0 : 0.65);
         return;
       }
+      if (event.type === 'statusRemoved' && event.id === 'sw:weak' && event.reason === 'expire') {
+        const own = modState<{ implanted?: Record<string, string> }>(ctx, self, id);
+        if (own.implanted) delete own.implanted[String(event.target)];
+        return;
+      }
       if (event.type === 'unitDown' && ctx.isEnemy(event.unit) && isEnh(ctx, self)) {
         // 加強天賦：被消滅時，銀狼添加的弱點轉移給存活且未被銀狼添加弱點的敵人（優先精英及以上）。
         const dead = ctx.unit(event.unit);
@@ -4910,14 +4970,23 @@ export function silverwolfKit(char: CharacterData): Kit {
           }
         }
         if (best < 0) return;
-        const tu = ctx.unit(best);
-        if (!tu.extraWeaknesses.includes(chosen)) tu.extraWeaknesses.push(chosen);
         own.implanted ??= {};
         own.implanted[String(best)] = chosen;
-        ctx.removeStatus(best, 'sw:weak');
+        ctx.removeStatus(best, 'sw:weak', 'replace');
         const enemy = ctx.def(best).enemy;
         if (enemy && !enemy.weaknesses.includes(chosen)) {
-          ctx.apply(best, { id: 'sw:weak', name: '銀狼弱點·抗性降低', kind: 'debuff', stats: { [ELEMENT_RES_PEN_KEY[chosen]]: 0.2 }, turns: 3 }, self);
+          ctx.apply(
+            best,
+            {
+              id: 'sw:weak',
+              name: '銀狼弱點·抗性降低',
+              kind: 'debuff',
+              stats: { [ELEMENT_RES_PEN_KEY[chosen]]: 0.2 },
+              turns: 3,
+              implantedElements: [chosen],
+            },
+            self,
+          );
         }
         ctx.touch(best);
         ctx.note(`弱點轉移：${chosen} → ${ctx.def(best).name}`);
@@ -5254,8 +5323,10 @@ export function luochaKit(char: CharacterData): Kit {
     use: (ctx, self) => {
       const l = lv(ctx, self, 'ult');
       const enemies = ctx.enemiesOf(self);
-      // Dispel 1 enemy buff (enemy buffs are not modeled; recorded in the log).
-      if (enemies.length) ctx.note('歸葬的遂願：解除敵方全體 1 個增益效果（敵方增益尚未建模，僅記錄）');
+      // 歸葬的遂願: remove 1 buff from all enemies before dealing Imaginary DMG.
+      for (const t of enemies) {
+        if (ctx.alive(t)) ctx.dispelBuff(t, 1);
+      }
       if (enemies.length) ctx.attack(self, enemies, atkHit(el, 'ult', sv(char, 'ult', l, 0), char.skills.ult?.toughness ?? 20), 'ult', char.skills.ult?.name);
       // E6 皆歸塵土: all-type RES −20% for 2 turns (100% fixed chance).
       if (eid(ctx, self) >= 6) {
@@ -5283,7 +5354,7 @@ export function luochaKit(char: CharacterData): Kit {
     abilities: { basic, skill, ult, technique },
     options: (ctx, self) => {
       const enemies = ctx.enemiesOf(self);
-      const allies = ctx.alliesOf(self);
+      const allies = ctx.teamTargetsOf(self);
       return [...enemies.map((t) => ({ ability: 'basic', targets: [t] })), ...allies.map((t) => ({ ability: 'skill', targets: [t] }))];
     },
     ultOptions: () => [{ ability: 'ult', targets: [] }],
@@ -5291,7 +5362,22 @@ export function luochaKit(char: CharacterData): Kit {
       const enemies = ctx.enemiesOf(self);
       if (enemies.length === 0) return { ability: 'basic', targets: [] };
       if (ctx.st.sp >= 1) {
-        const { unit: low, ratio: lowRatio } = lowestAlly(ctx, self);
+        const team = ctx.teamTargetsOf(self);
+        const controlled = team.filter((a) => ctx.unit(a).statuses.some((s) => s.kind === 'control' && !s.uncleanseable));
+        if (controlled.length > 0) {
+          controlled.sort((a, b) => (ctx.stats(b).ATK ?? 0) - (ctx.stats(a).ATK ?? 0));
+          return { ability: 'skill', targets: [controlled[0]] };
+        }
+        let low = self;
+        let lowRatio = Number.POSITIVE_INFINITY;
+        for (const a of team) {
+          const u = ctx.unit(a);
+          const r = u.hp / Math.max(1, u.maxHp);
+          if (r < lowRatio) {
+            lowRatio = r;
+            low = a;
+          }
+        }
         if (lowRatio < HEAL_SKILL_THRESHOLD) return { ability: 'skill', targets: [low] };
       }
       return { ability: 'basic', targets: [enemies[0]] };
@@ -5320,7 +5406,7 @@ export function luochaKit(char: CharacterData): Kit {
         return;
       }
       if (!ctx.alive(self)) return;
-      if (event.type === 'turnStart' && event.unit === self) {
+      if (event.type === 'turnStart' && !event.extra && event.unit === self) {
         if (state.autoCd > 0) state.autoCd -= 1;
         if (state.fieldLeft > 0) {
           state.fieldLeft -= 1;
@@ -5856,7 +5942,7 @@ export function acheronKit(char: CharacterData): Kit {
     if (n <= 0) return;
     const state = modState<State>(ctx, self, id);
     const before = ctx.unit(self).energy;
-    ctx.restoreEnergy(self, n, '殘夢');
+    ctx.restoreEnergy(self, n, '殘夢', true);
     const gained = ctx.unit(self).energy - before;
     const overflow = n - gained;
     if (overflow > 1e-6) {
@@ -6072,6 +6158,8 @@ export function acheronKit(char: CharacterData): Kit {
     id,
     name: char.name,
     createState: (): State => ({ knots: {}, fourPhase: 0, tech: false, inUlt: false, frames: [], extraFuaReady: true, started: false }),
+    meterLabel: '殘夢',
+    specialGauge: { label: '殘夢', ultThreshold: 9, maxCap: 9, acceptsExternalEnergy: false },
     energyGain: () => 0,
     abilities: { basic, skill, ult, technique, extraFua },
     options: (ctx, self) => {
@@ -7057,38 +7145,18 @@ export function fireflyKit(char: CharacterData): Kit {
   const addFireWeak = (ctx: Ctx, self: number, t: number, turns = 2): void => {
     if (!ctx.alive(t) || !ctx.isEnemy(t)) return;
     const enemy = ctx.def(t).enemy;
-    if (!enemy) return;
-    if (enemy.weaknesses.includes('Fire')) return;
+    if (!enemy || enemy.weaknesses.includes('Fire')) return;
     const state = stateOf(ctx, self);
-    const u = ctx.unit(t);
-    if (!u.extraWeaknesses.includes('Fire')) u.extraWeaknesses.push('Fire');
     state.fireWeak[String(t)] = true;
-    ctx.apply(t, { id: FF_WEAK, name: '火屬性弱點', kind: 'debuff', turns }, self);
+    ctx.apply(t, { id: FF_WEAK, name: '火屬性弱點', kind: 'debuff', turns, implantedElements: ['Fire'] }, self);
     ctx.touch(t);
   };
-  /** Remove implanted Fire weaknesses whose marker expired or whose enemy left. */
+  /** Clean up tracking markers whose status expired or whose enemy left (`extraWeaknesses` is reference-counted by the engine). */
   const cleanupWeak = (ctx: Ctx, self: number): void => {
     const state = stateOf(ctx, self);
     for (const key of Object.keys(state.fireWeak)) {
       const t = Number(key);
-      const alive = ctx.alive(t) && ctx.isEnemy(t);
-      if (alive && ctx.status(t, FF_WEAK) !== undefined) continue;
-      if (alive) {
-        const u = ctx.unit(t);
-        if (!(ctx.def(t).enemy?.weaknesses.includes('Fire') ?? false)) {
-          u.extraWeaknesses = u.extraWeaknesses.filter((e) => e !== 'Fire');
-          ctx.touch(t);
-        }
-        // Keep the weakness if Silver Wolf still maintains a Fire implant on this target.
-        else {
-          const swWeak = ctx.status(t, 'sw:weak');
-          const swFire = swWeak?.stats ? Object.prototype.hasOwnProperty.call(swWeak.stats, ELEMENT_RES_PEN_KEY.Fire) : false;
-          if (!swFire) {
-            u.extraWeaknesses = u.extraWeaknesses.filter((e) => e !== 'Fire');
-            ctx.touch(t);
-          }
-        }
-      }
+      if (ctx.alive(t) && ctx.isEnemy(t) && ctx.status(t, FF_WEAK) !== undefined) continue;
       delete state.fireWeak[key];
     }
   };
@@ -7929,7 +7997,7 @@ export function jiaoqiuKit(char: CharacterData): Kit {
           break;
         }
         case 'turnStart': {
-          if (event.unit === self) {
+          if (!event.extra && event.unit === self) {
             if (state.zoneLeft > 0) {
               state.zoneLeft -= 1;
               if (state.zoneLeft <= 0) closeZone(ctx, self);
@@ -8343,6 +8411,7 @@ export function lingshaFuyuanDef(masterIndex: number, level: number, lingshaChar
     equipment: {},
     maxEnergy: 0,
     summon: true,
+    independentControl: true,
     master: masterIndex,
     kit,
   };
@@ -9715,9 +9784,9 @@ export function lukaKit(char: CharacterData): Kit {
       if (target === undefined) return;
       const enemy = ctx.def(target).enemy;
       const physWeak = (enemy?.weaknesses.includes('Physical') ?? false) || ctx.unit(target).extraWeaknesses.includes('Physical');
+      // Bonus ability 動能過載: immediately dispel 1 buff from the enemy target.
+      if (ctx.alive(target)) ctx.dispelBuff(target, 1);
       ctx.attack(self, target, atkHit(el, 'skill', sv(char, 'skill', l, 0), char.skills.skill?.toughness ?? 20), 'skill', char.skills.skill?.name);
-      // Bonus ability 動能過載: dispel 1 enemy buff (enemy buffs are not modeled; log only).
-      if (ctx.alive(target)) ctx.note('行跡·動能過載：解除敵方目標 1 個增益效果（敵方增益未建模，僅記錄）');
       if (ctx.alive(target)) tryDebuff(ctx, self, target, bleedSpec(ctx, self), sv(char, 'skill', l, 1));
       // E2 敵弱，我強: +1 鬥志 if the skill target is Physical-Weak.
       if (eid(ctx, self) >= 2 && physWeak) addSpirit(ctx, self, 1);
@@ -11478,7 +11547,7 @@ export function yunliKit(char: CharacterData): Kit {
     const cdCrit = kind === 'talent' ? 0 : state.cdBoost;
     const baseBoost = extraDmgBoost + (kind === 'talent' ? 0 : eid(ctx, self) >= 1 ? 0.2 : 0);
     const mkSpec = (mult: number, toughness: number, specName: string, extra = false): HitSpec => {
-      const spec: HitSpec = { element: el, kind: ultKind, scaling: { ATK: mult }, toughness, name: specName };
+      const spec: HitSpec = { element: el, kind: ultKind, scaling: { ATK: mult }, toughness, tags: ['counter'], name: specName };
       if (baseBoost) spec.dmgBoost = baseBoost;
       if (cdCrit) spec.critDmg = cdCrit;
       if (eid(ctx, self) >= 2) spec.defIgnore = 0.2;

@@ -453,6 +453,8 @@ export function ellenKit(raw: CharacterData): Kit {
     },
   };
 
+  let probingAura = false;
+
   return {
     id,
     name: char.name,
@@ -484,32 +486,38 @@ export function ellenKit(raw: CharacterData): Kit {
       }
       // Aura-type teammate buffs are implemented as team modules on the receiver rather than statuses.
       // Attribute each active team aura to the allied character that provides it (providerKitId).
-      if (providers.size < 2) {
-        const probeTarget = ctx.enemiesOf(self).find((e) => ctx.alive(e)) ?? -1;
-        const selfDef = ctx.def(self);
-        for (const m of selfDef.modules ?? []) {
-          if (providers.size >= 2) break;
-          const kitId = m.providerKitId;
-          if (!kitId || kitId === selfDef.kit.id) continue;
-          let src = -1;
-          for (let i = 0; i < ctx.count(); i++) {
-            const d = ctx.def(i);
-            if (d.side === 'ally' && !d.summon && ctx.alive(i) && d.kit.id === kitId) { src = i; break; }
-          }
-          if (src < 0 || providers.has(src)) continue;
-          let active = false;
-          if (m.stats) {
-            const st = m.stats(ctx, self);
-            if (st && Object.values(st).some((v) => Math.abs(v ?? 0) > 1e-9)) active = true;
-          }
-          if (!active && m.modifyHit && probeTarget >= 0) {
-            for (const kind of ['basic', 'skill', 'ult', 'fua', 'elation'] as const) {
-              const mods: HitMods = { dmgBoost: 0, critRate: 0, critDmg: 0, defIgnore: 0, resPen: 0, vuln: 0, finalDmg: 0 };
-              m.modifyHit(ctx, self, mods, probeTarget, { element: selfDef.element, kind, scaling: { ATK: 1 } });
-              if (Object.values(mods).some((v) => Math.abs(v ?? 0) > 1e-9)) { active = true; break; }
+      // Guard re-entrancy because some aura `modifyHit`/`stats` hooks read `ctx.stats(self)`.
+      if (!probingAura && providers.size < 2) {
+        probingAura = true;
+        try {
+          const probeTarget = ctx.enemiesOf(self).find((e) => ctx.alive(e)) ?? -1;
+          const selfDef = ctx.def(self);
+          for (const m of selfDef.modules ?? []) {
+            if (providers.size >= 2) break;
+            const kitId = m.providerKitId;
+            if (!kitId || kitId === selfDef.kit.id) continue;
+            let src = -1;
+            for (let i = 0; i < ctx.count(); i++) {
+              const d = ctx.def(i);
+              if (d.side === 'ally' && !d.summon && ctx.alive(i) && d.kit.id === kitId) { src = i; break; }
             }
+            if (src < 0 || providers.has(src)) continue;
+            let active = false;
+            if (m.stats) {
+              const st = m.stats(ctx, self);
+              if (st && Object.values(st).some((v) => Math.abs(v ?? 0) > 1e-9)) active = true;
+            }
+            if (!active && m.modifyHit && probeTarget >= 0) {
+              for (const kind of ['basic', 'skill', 'ult', 'fua', 'elation'] as const) {
+                const mods: HitMods = { dmgBoost: 0, critRate: 0, critDmg: 0, defIgnore: 0, resPen: 0, vuln: 0, finalDmg: 0 };
+                m.modifyHit(ctx, self, mods, probeTarget, { element: selfDef.element, kind, scaling: { ATK: 1 } });
+                if (Object.values(mods).some((v) => Math.abs(v ?? 0) > 1e-9)) { active = true; break; }
+              }
+            }
+            if (active) providers.add(src);
           }
-          if (active) providers.add(src);
+        } finally {
+          probingAura = false;
         }
       }
       const n = Math.min(2, providers.size);
@@ -959,7 +967,7 @@ export function astraYaoKit(raw: CharacterData): Kit {
           break;
         }
         case 'turnStart': {
-          if (event.unit !== self) break;
+          if (event.extra || event.unit !== self) break;
           // 自身每回合開始時持續回合數減 1: Skill, 切分音 and 結界 all tick here.
           if (st.skillLeft > 0) {
             st.skillLeft -= 1;

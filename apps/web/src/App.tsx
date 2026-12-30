@@ -71,6 +71,10 @@ function formIdsOf(id: string): string[] {
 }
 /** Characters whose kit owns a summon / memosprite in battle (countdown timers excluded), for the summon checks of sets 318 / 323. */
 const SUMMON_OWNER_IDS = new Set(['1204', '1112', '1222', '1414', '1402', '1407', '1409', '1413', '1415', '1512', '1514', '8007', '8008']);
+/** Characters whose kit specifically summons an allied memosprite (憶靈), for set 323 永恆之地翁法羅斯. */
+const MEMOSPRITE_OWNER_IDS = new Set(['1402', '1407', '1409', '1413', '1415', '1512', '8007', '8008']);
+/** Characters whose Ultimate uses a special meter instead of ordinary Energy (`hasEnergyGauge === false`). */
+const NON_ENERGY_CHAR_IDS = new Set(['1220', '1308', '1407', '1408', '1415', '1506', '1511']);
 
 // ---------------------------------------------------------------------------------------------
 // configuration drafts
@@ -619,7 +623,7 @@ function statusStatText(stat: { key: string; value: number }): string {
 // ---------------------------------------------------------------------------------------------
 // team detail editor (basic / relics / stats tabs)
 // ---------------------------------------------------------------------------------------------
-interface TeamInfo { allyCount: number; samePathAllies: number; hasSummon: boolean; position: number; maxEnergy: number; isFellowship?: boolean; otherFellowshipAllies?: number }
+interface TeamInfo { allyCount: number; samePathAllies: number; hasSummon: boolean; hasMemosprite?: boolean; position: number; maxEnergy: number; isFellowship?: boolean; otherFellowshipAllies?: number }
 
 function AllyEditor({
   draft, onChange, onRemove, onSave, saved, teamInfo, blockedIds, kitLoadEpoch,
@@ -2047,8 +2051,9 @@ export function App() {
                   allyCount: team.length,
                   samePathAllies: team.filter((x) => x !== selectedDraft && getCharacter(x.characterId)?.path === getCharacter(selectedDraft.characterId)?.path).length,
                   hasSummon: SUMMON_OWNER_IDS.has(selectedDraft.characterId),
+                  hasMemosprite: MEMOSPRITE_OWNER_IDS.has(selectedDraft.characterId),
                   position: activeSlot,
-                  maxEnergy: getCharacter(selectedDraft.characterId)?.maxSp ?? 0,
+                  maxEnergy: NON_ENERGY_CHAR_IDS.has(selectedDraft.characterId) ? 0 : (getCharacter(selectedDraft.characterId)?.maxSp ?? 0),
                   isFellowship: isTrailblazeFellowship(selectedDraft.characterId),
                   otherFellowshipAllies: team.filter((x) => x !== selectedDraft && isTrailblazeFellowship(x.characterId)).length,
                 }}

@@ -52,7 +52,7 @@ export function feixiaoKit(char: CharacterData): Kit {
 
   /** Gain `n` points of 飛黃 (stored in the energy pool, capped at maxEnergy = 12). */
   const gainAureus = (ctx: Ctx, self: number, n: number): void => {
-    if (n > 0) ctx.restoreEnergy(self, n, '飛黃');
+    if (n > 0) ctx.restoreEnergy(self, n, '飛黃', true);
   };
 
   /** Count one attack by an ally target: every params[1] (=2) attacks grant 1 飛黃 (talent 雷狩). */
@@ -213,6 +213,7 @@ export function feixiaoKit(char: CharacterData): Kit {
     name: char.name,
     createState: (): FeixiaoState => ({ attackCount: 0, fuaTurn: -1, launchedTurn: -1, e2Turn: 0, e2Count: 0, inUlt: false, ultTargetBroken: false, e1Stacks: 0, started: false, tech: false, techMult: 2 }),
     meterLabel: '飛黃',
+    specialGauge: { label: '飛黃', ultThreshold: 6, maxCap: 12, acceptsExternalEnergy: false, activateFillAmount: 12 },
     // 飛黃 is not ordinary Energy: nothing regenerates through abilities, being hit or kills.
     energyGain: () => 0,
     // The Ultimate unlocks at 6 飛黃 (of 12).

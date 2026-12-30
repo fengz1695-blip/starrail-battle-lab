@@ -7,7 +7,7 @@
  */
 import type { Ctx, Module, Stats } from '../../engine/src/index.ts';
 import { getCharacter, relicSetCounts, type RelicLoadout } from '../../data/src/index.ts';
-import { hasWeakness, modState } from './helpers.ts';
+import { hasEnergyGauge, hasWeakness, modState } from './helpers.ts';
 import { isTrailblazeFellowship } from './elation.ts';
 
 function has2Planar(loadout: RelicLoadout, setId: string): boolean {
@@ -441,6 +441,7 @@ export function planarConditionalModules(loadout: RelicLoadout): Module[] {
     id: 'set:328:2',
     name: '寰宇生研院 2件套',
     modifyHit: (ctx, self, m) => {
+      if (!hasEnergyGauge(ctx.def(self))) return;
       const extra = (ctx.def(self).maxEnergy ?? 0) - 200;
       if (extra > 0) m.dmgBoost += Math.min(0.32, extra * 0.002);
     },
@@ -487,6 +488,7 @@ export interface ThresholdInfo {
   allyCount: number;
   samePathAllies: number;
   hasSummon: boolean;
+  hasMemosprite?: boolean;
   position: number;
   maxEnergy: number;
   isFellowship?: boolean;
@@ -534,7 +536,10 @@ export function relicThresholdChecks(loadout: RelicLoadout, stats: Stats, info: 
     check('321', '在場我方目標 ≠ 4 → 每少 1 位增傷 +12%（上限 3 層）／每多 1 位 +9%（上限 4 層）', diff, `我方 ${n} 人 → ${diff ? `增傷 +${pct(n < 4 ? 0.12 * Math.min(3, 4 - n) : 0.09 * Math.min(4, n - 4))}` : '無加成'}`);
   }
   if (has2Planar(loadout, '322')) check('322', '攻擊 ≥ 2400／3600 → 持續傷害 +12%／+24%', atk >= 2400, `攻擊 ${atk.toFixed(0)}（${atk >= 3600 ? '+24%' : atk >= 2400 ? '+12%' : '未達標'}）`);
-  if (has2Planar(loadout, '323')) check('323', '自身憶靈在場 → 全隊速度 +8%', info.hasSummon, info.hasSummon ? '有召喚物' : '無召喚物');
+  if (has2Planar(loadout, '323')) {
+    const hasMemo = info.hasMemosprite ?? false;
+    check('323', '自身憶靈在場 → 全隊速度 +8%', hasMemo, hasMemo ? '有憶靈' : '無憶靈');
+  }
   if (has2Planar(loadout, '325')) {
     const el = stats.ELATION ?? 0;
     check('325', '戰鬥中歡愉度首次 ≥ 40%／80% → 暴傷 +20%／+32%', el >= 0.4, `面板歡愉度 ${pct(el)}（戰鬥增益亦可觸發）`);

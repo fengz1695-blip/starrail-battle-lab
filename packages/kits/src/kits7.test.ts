@@ -299,7 +299,9 @@ describe('Silver Wolf kit (weakness implant, bugs, ult, E1/E2/E4/E6, enhanced)',
     // Implanting an original weakness (Quantum via a Quantum ally, enemy already weak to Quantum): no RES shred.
     const q = createSimulation({ team: [{ characterId: '1006', technique: false, relics: relicEhr(0.5) }, { characterId: '1102', technique: false }], enemies: [enemyDef()] }, { log: true });
     q.defs[0].kit.abilities.skill.use(q.ctx, 0, [2]);
-    expect(q.st.units[2].extraWeaknesses).toEqual(['Quantum']);
+    // Native Quantum is already listed on the enemy, so no redundant extraWeakness is stored by Silver Wolf.
+    expect(q.defs[2].enemy!.weaknesses).toContain('Quantum');
+    expect(q.st.units[2].extraWeaknesses).toEqual([]);
     expect(q.ctx.status(2, 'sw:weak')).toBeUndefined();
   });
 

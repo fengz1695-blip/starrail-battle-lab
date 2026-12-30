@@ -36,7 +36,7 @@ const ultNow = (b: Battle, targets: number[]) =>
   advance(b, { ults: () => [{ unit: 0, ability: 'ult', targets }], action: () => { throw new Error('no turn expected'); } });
 /** Elation DMG before the ability multiplier: 2 × breakBase(80) × (1 + Elation) × (1 + 5P / (P + 240)). */
 const elationUnit = (b: Battle, punchlines: number, elation = TRACE_ELATION): number =>
-  2 * b.rules.breakBase(80) * (1 + elation) * (1 + (5 * punchlines) / (punchlines + 240));
+  (b.rules.elationBase?.(80) ?? 2 * b.rules.breakBase(80)) * (1 + elation) * (1 + (5 * punchlines) / (punchlines + 240));
 
 /** Skill Point events seen by the stand-in allies (proves what the team is told about Skill Point consumption). */
 const spEvents: number[] = [];

@@ -172,6 +172,8 @@ interface CyreneState {
   e6DefDown: boolean;
   /** 阿格萊雅's 浪漫: spend Aglaea's 70 Energy on her next attack. */
   romanceHeld: boolean;
+  /** 那刻夏's 【真知】: true once Anaxa has completed his first non-extra turn after receiving the buff. */
+  truthTurnDone: boolean;
   /** 海瑟音's 獻予「海洋」之詩 level (0 = not applied yet; its DoT detonation is permanent). */
   oceanLv: number;
   /** 海瑟音's 暖流 (one-time 60 Energy). */
@@ -228,7 +230,7 @@ function memoTalentLv(ctx: Ctx, master: number, memo: number): number {
 /** Gain 【追憶】 (never ERR-scaled; capped at the unit's max Energy, the overflow cap). */
 function gainMotes(ctx: Ctx, self: number, n: number, reason = '追憶'): void {
   if (n <= 0 || !ctx.alive(self)) return;
-  ctx.restoreEnergy(self, n, reason);
+  ctx.restoreEnergy(self, n, reason, true);
 }
 
 /** Distinct ally ids that satisfy "黃金裔 or 記憶" for A2. */
@@ -371,6 +373,7 @@ function applyPoem(ctx: Ctx, self: number, target: number, memo: number): void {
     }
     case '1405': {
       // 那刻夏: +1 SP, immediate action; 【真知】 on the next Basic / Skill (ATK% for Erudition allies).
+      st.truthTurnDone = false;
       ctx.changeSp(1, self);
       ctx.advance(target, 1);
       for (const a of ctx.alliesOf(self)) {
@@ -871,10 +874,23 @@ export function cyreneKit(char: CharacterData): Kit {
   return {
     id,
     name: char.name,
-    createState: (): CyreneState => ({ ripples: false, fieldTurns: 0, stories: 0, forceDance: false, tellers: {}, poemHeld: {}, e4Stacks: 0, e6Count: 0, e6DefDown: false, romanceHeld: false, oceanLv: 0, warmHeld: false, tbEnh: false, tech: false, started: false }),
+    createState: (): CyreneState => ({ ripples: false, fieldTurns: 0, stories: 0, forceDance: false, tellers: {}, poemHeld: {}, e4Stacks: 0, e6Count: 0, e6DefDown: false, romanceHeld: false, truthTurnDone: false, oceanLv: 0, warmHeld: false, tbEnh: false, tech: false, started: false }),
     abilities: { basic, basicEnh, skill, ult, ultReunion, technique },
     // 追憶 is not ordinary Energy: nothing regenerates through abilities, being hit or kills.
     meterLabel: '追憶',
+    specialGauge: {
+      label: '追憶',
+      ultThreshold: (ctx, self) => {
+        const st = stateOf(ctx, self);
+        return st.ripples ? TALENT_ROWS[cyreneLv(ctx, self, char, 'talent') - 1][4] : TALENT_ROWS[cyreneLv(ctx, self, char, 'talent') - 1][3];
+      },
+      maxCap: 27,
+      acceptsExternalEnergy: false,
+      activateFillAmount: (ctx, self) => {
+        const st = stateOf(ctx, self);
+        return st.ripples ? TALENT_ROWS[cyreneLv(ctx, self, char, 'talent') - 1][4] : TALENT_ROWS[cyreneLv(ctx, self, char, 'talent') - 1][3];
+      },
+    },
     energyGain: () => 0,
     ultThreshold: (ctx, self) => {
       const st = stateOf(ctx, self);
@@ -936,14 +952,12 @@ export function cyreneKit(char: CharacterData): Kit {
         case 'turnStart': {
           if (event.unit === self) {
             // 結界持續 2 回合，昔漣每回合開始時持續回合數減 1.
-            if (st.fieldTurns > 0) {
+            if (!event.extra && st.fieldTurns > 0) {
               st.fieldTurns -= 1;
               const inst = ctx.status(self, FIELD);
               if (st.fieldTurns <= 0) closeField(ctx, self);
               else if (inst) inst.durationLabel = `${st.fieldTurns} 回合`;
             }
-            // 那刻夏【真知】 lasts until his next turn start.
-            if (ctx.def(event.unit).kit.id === 'char:1405') clearTruth(ctx);
             syncMemoHp(ctx, self);
             // 浪漫: once 至高之姿 is gone the 浪漫 buffs end for Aglaea and 衣匠.
             for (let i = 0; i < ctx.count(); i++) {
@@ -951,22 +965,32 @@ export function cyreneKit(char: CharacterData): Kit {
             }
             break;
           }
-          // 未來: a character holding it spends it when acting → 昔漣 gains 追憶 (memosprites keep it).
+          // 那刻夏: after his immediate turn finishes, his next non-extra turn start removes 【真知】.
+          if (!event.extra && ctx.def(event.unit).kit.id === 'char:1405' && st.truthTurnDone) {
+            st.truthTurnDone = false;
+            clearTruth(ctx);
+          }
+          break;
+        }
+        case 'beforeAction':
+        case 'ult': {
+          // 未來: a character holding it spends it when actually acting (skipped/controlled turns do not consume it) → 昔漣 gains 追憶.
           if (ctx.alive(self) && event.unit !== self && ctx.status(event.unit, FUTURE)) {
             const d = ctx.def(event.unit);
             if (d.side === 'ally' && !d.memosprite && !d.summon) {
               ctx.removeStatus(event.unit, FUTURE);
               st.tellers[String(event.unit)] = true;
               gainMotes(ctx, self, TALENT_ROWS[cyreneLv(ctx, self, char, 'talent') - 1][0], '未來');
-            } else if (d.memosprite) {
-              if (d.master === self) ctx.removeStatus(event.unit, FUTURE);
+            } else if (d.memosprite && d.master === self) {
+              ctx.removeStatus(event.unit, FUTURE);
             }
           }
-          // 那刻夏: his next turn start removes 【真知】.
-          if (ctx.def(event.unit).kit.id === 'char:1405') clearTruth(ctx);
           break;
         }
         case 'turnEnd':
+          if (!event.extra && ctx.def(event.unit).kit.id === 'char:1405' && ctx.status(event.unit, TRUTH) !== undefined) {
+            st.truthTurnDone = true;
+          }
           // 昔漣行動後，我方其他角色及其憶靈獲得【未來】.
           if (event.unit === self) {
             giveFuture(ctx, self);

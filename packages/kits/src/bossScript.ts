@@ -335,10 +335,13 @@ export function scriptedEnemyKit(enemy: EnemyData, _type: 'normal' | 'elite' | '
           ctx.removeStatus(self, CHARGE_STATUS);
           ctx.note(`【${nameOf(interrupted)}】的蓄力被弱點擊破打斷`);
         }
+      } else if (event.type === 'turnEnd' && event.unit === self) {
+        // Clear any unconsumed forced reaction if the extra turn was skipped while controlled.
+        const state = stateOf(ctx, self);
+        if (state.forced) state.forced = undefined;
       } else if (event.type === 'unitDown' && script.onAllyDown && event.unit !== self && ctx.alive(self) && ctx.def(event.unit).side === ctx.def(self).side && !reactedDefeats.has(event)) {
-        reactedDefeats.add(event);
-        // A controlled unit cannot take the reaction: skip it instead of leaving a stale forced
-        // command behind for a later turn (or consuming its action bar for a skipped turn).
+        // A controlled unit cannot take the reaction: skip it without marking `reactedDefeats`
+        // so another uncontrolled copy on the field can still react.
         const control = ctx.unit(self).statuses.some((status) => status.control === 'frozen' || status.control === 'stun');
         const cannotAct = ctx.isOffField(self)
           || control
@@ -347,6 +350,7 @@ export function scriptedEnemyKit(enemy: EnemyData, _type: 'normal' | 'elite' | '
         if (cannotAct) {
           ctx.note(`【${nameOf(script.onAllyDown)}】因自身無法行動，未觸發立即行動`);
         } else {
+          reactedDefeats.add(event);
           stateOf(ctx, self).forced = script.onAllyDown;
           ctx.note(`【${nameOf(script.onAllyDown)}】因敵方被消滅而立即行動`);
           ctx.extraTurn(self);

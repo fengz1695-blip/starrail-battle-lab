@@ -13,7 +13,7 @@ const f0 = (b: Battle): number => b.defs.findIndex((d) => d.side === 'enemy');
 type St = { envoy: number; cdReady: boolean; a2Used: boolean; facesTurns: number };
 const st = (b: Battle): St => b.st.units[0].mods[0] as St;
 /** Expected Elation DMG base: 2 × breakBase(80) × scaling × (1 + ELATION) × (1 + MERRYMAKE) × (1 + 5P/(P + 240)). */
-const elation = (b: Battle, scaling: number, el: number, merry = 0, p = 0): number => 2 * b.rules.breakBase(80) * scaling * (1 + el) * (1 + merry) * (1 + (5 * p) / (p + 240));
+const elation = (b: Battle, scaling: number, el: number, merry = 0, p = 0): number => (b.rules.elationBase?.(80) ?? 2 * b.rules.breakBase(80)) * scaling * (1 + el) * (1 + merry) * (1 + (5 * p) / (p + 240));
 
 function onlyTurn(b: Battle, unit: number): void {
   for (let i = 0; i < b.defs.length; i++) b.st.units[i].av = i === unit ? 0 : 50;

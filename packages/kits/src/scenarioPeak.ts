@@ -524,12 +524,12 @@ export function buildPeakModule(mechanics: readonly PeakMechanic[], id: string =
   const implant = one('implant');
   const elationGifts = of('elationGift');
   const statRows = mechanics.filter((mechanic) => mechanic.mods.length > 0);
-  const armorSpec = (mechanic: PeakMechanic) => ({ id: ARMOR_STATUS, name: mechanic.name, kind: 'buff' as const, maxStacks: mechanic.params[0], durationLabel: '韌性歸零時 −1 層' });
+  const armorSpec = (mechanic: PeakMechanic) => ({ id: ARMOR_STATUS, name: mechanic.name, kind: 'buff' as const, dispelable: false, maxStacks: mechanic.params[0], durationLabel: '韌性歸零時 −1 層' });
   const crackSpec = (mechanic: PeakMechanic) => ({ id: CRACK_STATUS, name: mechanic.name, kind: 'debuff' as const, maxStacks: 99999, durationLabel: '不可驅散' });
   const ultSpec = (mechanic: PeakMechanic) => ({ id: DAMP_STATUS, name: mechanic.name, kind: 'debuff' as const, maxStacks: mechanic.params[0], stats: { DMG_P: -mechanic.params[1] } });
-  const hasteSpec = (mechanic: PeakMechanic) => ({ id: HASTE_STATUS, name: mechanic.name, kind: 'buff' as const, maxStacks: mechanic.params[1], stats: { SPD_P: mechanic.params[0] } });
-  const guardSpec = (mechanic: PeakMechanic) => ({ id: GUARD_STATUS, name: mechanic.name, kind: 'buff' as const, maxStacks: mechanic.params[1], stats: { DMG_REDUCTION: mechanic.params[0], CD_TAKEN: -mechanic.params[2] }, durationLabel: '回合開始或被擊破時清空' });
-  const breakGuardSpec = (mechanic: PeakMechanic) => ({ id: BREAK_GUARD_STATUS, name: mechanic.name, kind: 'buff' as const, maxStacks: mechanic.params[2], stats: { DMG_REDUCTION: mechanic.params[0], CD_TAKEN: -mechanic.params[1] } });
+  const hasteSpec = (mechanic: PeakMechanic) => ({ id: HASTE_STATUS, name: mechanic.name, kind: 'buff' as const, dispelable: false, maxStacks: mechanic.params[1], stats: { SPD_P: mechanic.params[0] } });
+  const guardSpec = (mechanic: PeakMechanic) => ({ id: GUARD_STATUS, name: mechanic.name, kind: 'buff' as const, dispelable: false, maxStacks: mechanic.params[1], stats: { DMG_REDUCTION: mechanic.params[0], CD_TAKEN: -mechanic.params[2] }, durationLabel: '回合開始或被擊破時清空' });
+  const breakGuardSpec = (mechanic: PeakMechanic) => ({ id: BREAK_GUARD_STATUS, name: mechanic.name, kind: 'buff' as const, dispelable: false, maxStacks: mechanic.params[2], stats: { DMG_REDUCTION: mechanic.params[0], CD_TAKEN: -mechanic.params[1] } });
   /** 破勢: a follow-up attack (or the end of an Aha Instant) strips layers instead of adding one. */
   const stripBreakGuard = (ctx: Ctx, target: number, mechanic: PeakMechanic): void => {
     const stacks = ctx.status(target, BREAK_GUARD_STATUS)?.stacks ?? 0;
@@ -716,7 +716,10 @@ export function buildPeakModule(mechanics: readonly PeakMechanic[], id: string =
               for (const mechanic of fuaVuln) if (event.kind === 'fua') ctx.apply(target, { id: FUA_VULN_STATUS, name: mechanic.name, kind: 'debuff', maxStacks: mechanic.params[2], turns: mechanic.params[1], stats: { VULN: mechanic.params[0] } }, -1);
               if (implant) {
                 const element = ctx.def(event.unit).element;
-                if (ctx.implantWeakness(target, element)) state.implanted = element;
+                if (!(ctx.def(target).enemy?.weaknesses.includes(element) ?? false)) {
+                  ctx.implantWeakness(target, element);
+                  state.implanted = element;
+                }
               }
             }
             if (shackleSpec && shackle && isAllyCharacter(ctx, event.unit)) {
@@ -778,9 +781,7 @@ export function buildPeakModule(mechanics: readonly PeakMechanic[], id: string =
             if (implant && state.wasBroken) {
               state.wasBroken = false;
               if (state.implanted) {
-                const list = ctx.unit(event.unit).extraWeaknesses;
-                const at = list.indexOf(state.implanted);
-                if (at >= 0) list.splice(at, 1);
+                ctx.removeWeaknessImplant(event.unit, state.implanted);
                 delete state.implanted;
                 ctx.touch(event.unit);
               }

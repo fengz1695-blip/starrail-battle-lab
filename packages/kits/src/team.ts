@@ -1,6 +1,6 @@
 import type { Battle, BattleOptions, Kit, Module, Rules, Stats, UnitDef } from '../../engine/src/index.ts';
 import { addStats, createBattle } from '../../engine/src/index.ts';
-import { getCharacter, getEnemy, getEnemySkillSet, getLightCone, relicPieceStats, relicSetCounts, relicSetStats, relicStats, scalingParam, skillLevel, type CharacterData, type EndgameFictionStage, type EndgameMocStage, type RelicLoadout } from '../../data/src/index.ts';
+import { elationLevelBaseDamage, getCharacter, getEnemy, getEnemySkillSet, getLightCone, relicPieceStats, relicSetCounts, relicSetStats, relicStats, scalingParam, skillLevel, type CharacterData, type EndgameFictionStage, type EndgameMocStage, type RelicLoadout } from '../../data/src/index.ts';
 import { TEAM_FEATURE_MODULES, TEAM_SUMMON_BUILDERS } from './registry.ts';
 
 export const JY_TALENT_LL_ID = 'jingyuan-ll';
@@ -105,6 +105,7 @@ export const SIM_RULES: Partial<Rules> = {
   breakDelay: 0.25,
   nonWeaknessToughnessFactor: 0,
   breakHitUniversal: 0.9,
+  elationBase: elationLevelBaseDamage,
   breakElementScaling: { Physical: 2, Fire: 2, Ice: 1, Lightning: 1, Wind: 1.5, Quantum: 0.5, Imaginary: 0.5 },
   breakEffects: {
     // Official 4.x break effects (see VALIDATION §5 item 34).
@@ -128,6 +129,7 @@ const TAUNT_BY_PATH: Record<string, number> = {
   Nihility: 1,
   Abundance: 1,
   Remembrance: 1,
+  Elation: 1,
 };
 
 /** Technique categories that differ from the automatic text classification. */

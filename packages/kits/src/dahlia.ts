@@ -88,7 +88,12 @@ export function dahliaKit(char: CharacterData): Kit {
       const partnerEl = ctx.def(st.partner)?.element;
       if (partnerEl !== undefined && partnerEl !== el) elements.push(partnerEl);
       const added: Element[] = [];
-      for (const element of elements) if (ctx.implantWeakness(target, element, self)) added.push(element);
+      const enemy = ctx.def(target).enemy;
+      for (const element of elements) {
+        if (enemy?.weaknesses.includes(element)) continue;
+        ctx.implantWeakness(target, element, self);
+        added.push(element);
+      }
       st.wilt[target] = added;
     }
     const defDown = sv(char, 'ult', lv(ctx, self, 'ult'), 2);
@@ -101,8 +106,9 @@ export function dahliaKit(char: CharacterData): Kit {
     for (const key of Object.keys(st.wilt)) {
       const t = Number(key);
       if (ctx.alive(t) && ctx.status(t, WILT)) continue;
-      const u = ctx.unit(t);
-      u.extraWeaknesses = u.extraWeaknesses.filter((e) => !st.wilt[key]!.includes(e));
+      if (t >= 0 && t < ctx.count()) {
+        for (const element of st.wilt[key]!) ctx.removeWeaknessImplant(t, element);
+      }
       delete st.wilt[key];
     }
   };

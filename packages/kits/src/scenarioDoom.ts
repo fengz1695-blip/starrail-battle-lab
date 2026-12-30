@@ -27,9 +27,12 @@ interface VulnTarget {
 /** "受到的 X 傷害提高" → the stat or damage kind it raises on every enemy. */
 const VULN_KINDS: ReadonlyMap<string, VulnTarget> = new Map([
   ['普攻', { stat: 'BASIC_VULN', kind: 'basic', label: '普攻' }],
-  ['战技', { kind: 'skill', label: '戰技' }],
+  ['战技', { stat: 'SKILL_VULN', kind: 'skill', label: '戰技' }],
   ['终结技', { stat: 'ULT_VULN', kind: 'ult', label: '終結技' }],
   ['追加攻击', { stat: 'FUA_VULN', kind: 'fua', label: '追加攻擊' }],
+  ['忆灵技', { stat: 'MEMOSPRITE_VULN', kind: 'skill', label: '憶靈技' }],
+  ['忆灵', { stat: 'MEMOSPRITE_VULN', kind: 'skill', label: '憶靈' }],
+  ['反击', { stat: 'COUNTER_VULN', kind: 'fua', label: '反擊' }],
   ['欢愉', { stat: 'ELATION_VULN', kind: 'elation', label: '歡愉' }],
   ['击破', { stat: 'BREAK_VULN', kind: 'break', label: '擊破' }],
   ['持续伤害', { stat: 'DOT_VULN', kind: 'dot', label: '持續傷害' }],
@@ -86,7 +89,7 @@ function vulnOf(desc: string): DoomVuln[] {
   const out: DoomVuln[] = [];
   for (const sentence of desc.split(/[。\n]/)) {
     if (!sentence.trimStart().startsWith('敌方')) continue;
-    for (const match of sentence.matchAll(/(普攻|战技|终结技|追加攻击|欢愉|击破|持续伤害|超击破)伤害(?:额外)?提高(\d+)%/g)) {
+    for (const match of sentence.matchAll(/(普攻|战技|终结技|追加攻击|忆灵技|忆灵|反击|欢愉|击破|持续伤害|超击破)伤害(?:额外)?提高(\d+)%/g)) {
       const known = VULN_KINDS.get(match[1]);
       if (known) out.push({ ...known, value: Number(match[2]) / 100 });
     }
@@ -213,7 +216,7 @@ function syncStalwart(ctx: Ctx, rules: DoomRules): void {
     if (u.broken) {
       if (ctx.status(i, STALWART_STATUS_ID)) ctx.removeStatus(i, STALWART_STATUS_ID);
     } else if (!ctx.status(i, STALWART_STATUS_ID)) {
-      ctx.apply(i, { id: STALWART_STATUS_ID, name: '堅防守備', kind: 'buff', durationLabel: '弱點擊破時解除' }, -1);
+      ctx.apply(i, { id: STALWART_STATUS_ID, name: '堅防守備', kind: 'buff', dispelable: false, durationLabel: '弱點擊破時解除' }, -1);
     }
   }
 }

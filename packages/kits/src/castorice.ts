@@ -664,6 +664,13 @@ export function castoriceKit(char: CharacterData): Kit {
     abilities: { basic, skill, skillEnh, ult, technique },
     // 新蕊 is not ordinary Energy: nothing regenerates through abilities, being hit or kills.
     meterLabel: '新蕊',
+    specialGauge: {
+      label: '新蕊',
+      ultThreshold: NEWBUD_CAP,
+      maxCap: (ctx, self) => NEWBUD_CAP * (stateOf(ctx, self).poemLv > 0 ? 2 : 1),
+      acceptsExternalEnergy: false,
+      activateFillAmount: NEWBUD_CAP,
+    },
     energyGain: () => 0,
     // 獻予「生死」之詩: 新蕊 may overflow to 200%, while the Ultimate still needs and spends 100%.
     maxEnergy: (ctx, self) => ctx.def(self).maxEnergy * (stateOf(ctx, self).poemLv > 0 ? 2 : 1),

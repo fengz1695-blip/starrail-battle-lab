@@ -87,8 +87,7 @@ export function boothillKit(char: CharacterData): Kit {
    */
   const implantPhysWeakness = (ctx: Ctx, self: number, target: number): void => {
     if (!ctx.alive(target)) return;
-    ctx.implantWeakness(target, el, self);
-    ctx.apply(target, { id: 'boothill:weak', name: '物理弱點', kind: 'debuff', manualTurns: true, durationLabel: '持續2回合' }, self);
+    ctx.apply(target, { id: 'boothill:weak', name: '物理弱點', kind: 'debuff', turns: 2, implantedElements: [el] }, self);
     const st = stateOf(ctx, self);
     st.weakTarget = target;
     st.weakTurns = 2;
@@ -323,21 +322,9 @@ export function boothillKit(char: CharacterData): Kit {
         st.weakTarget = -1;
         return;
       }
-      if (event.type === 'turnEnd' && event.unit === st.weakTarget) {
-        // The implanted Physical Weakness expires after 2 of the holder's own turns.
-        st.weakTurns -= 1;
-        if (st.weakTurns <= 0) {
-          const t = st.weakTarget;
-          const enemy = ctx.def(t).enemy;
-          // A natively Physical-weak enemy keeps its own weakness (see implantPhysWeakness).
-          if (!enemy || !enemy.weaknesses.includes(el)) {
-            const u = ctx.unit(t);
-            if (u.extraWeaknesses.includes(el)) u.extraWeaknesses = u.extraWeaknesses.filter((w) => w !== el);
-          }
-          ctx.removeStatus(t, 'boothill:weak');
-          st.weakTarget = -1;
-          ctx.touch(t);
-        }
+      if (event.type === 'statusRemoved' && event.target === st.weakTarget && event.id === 'boothill:weak') {
+        st.weakTarget = -1;
+        st.weakTurns = 0;
       }
     },
   };

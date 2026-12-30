@@ -766,7 +766,8 @@ export function robinSummerettoKit(char: CharacterData): Kit {
           break;
         }
         case 'turnStart': {
-          // 該角色每回合開始時持續回合數減1: decrement a holder's 【特邀嘉賓】 at its own turn start.
+          // 該角色每回合開始時持續回合數減1: decrement a holder's 【特邀嘉賓】 at its own natural turn start.
+          if (event.extra) break;
           const guest = ctx.status(event.unit, GUEST);
           if (guest) {
             if (guest.remaining !== undefined) guest.remaining -= 1;

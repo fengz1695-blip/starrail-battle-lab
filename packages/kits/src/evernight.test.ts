@@ -139,7 +139,8 @@ describe('Evernight (1413) and the memosprite 「長夜」', () => {
     act(b, 0, { ability: 'skill', targets: [] });
     expect(st(b).motes).toBe(15 + 1 + 2 + 2);
     expect(st(b).triggered).toBe(true);
-    expect(b.st.units[n].extraNext).toBe(true);
+    expect(b.st.units[n].av).toBeCloseTo(0, 6);
+    expect(b.st.units[n].extraNext).toBe(false);
     // 16+ motes: she cannot be controlled.
     b.ctx.apply(0, { id: 'test:stun', name: '暈眩', kind: 'control', control: 'stun', turns: 1 }, 0);
     expect(b.ctx.status(0, 'test:stun')).toBeUndefined();

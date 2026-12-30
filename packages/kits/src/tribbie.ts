@@ -343,7 +343,7 @@ export function tribbieKit(char: CharacterData): Kit {
           break;
         }
         case 'turnStart': {
-          if (event.unit !== self || !ctx.alive(self)) break;
+          if (event.extra || event.unit !== self || !ctx.alive(self)) break;
           // 【神啟】: "自身每回合開始時持續回合數減 1".
           if (st.oracleTurns > 0) {
             st.oracleTurns -= 1;

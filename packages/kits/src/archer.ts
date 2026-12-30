@@ -102,9 +102,7 @@ export function archerKit(char: CharacterData): Kit {
       if (t === undefined) return;
       addCharge(ctx, self, sv(char, 'ult', l, 1));
       if (eid(ctx, self) >= 2) {
-        ctx.apply(t, { id: 'archer:e2', name: '未能實現的幸福', kind: 'debuff', stats: { Quantum_RES_PEN: 0.2 }, turns: 2 }, self);
-        ctx.implantWeakness(t, 'Quantum', self);
-        stateOf(ctx, self).e2Target = t;
+        ctx.apply(t, { id: 'archer:e2', name: '未能實現的幸福', kind: 'debuff', stats: { Quantum_RES_PEN: 0.2 }, turns: 2, implantedElements: ['Quantum'] }, self);
       }
       ctx.attack(self, t, { element: el, kind: 'ult', scaling: { ATK: sv(char, 'ult', l, 0) }, toughness: char.skills.ult?.toughness ?? 30, ...(eid(ctx, self) >= 4 ? { dmgBoost: 1.5 } : {}) }, 'ult', char.skills.ult?.name);
     },
@@ -177,15 +175,6 @@ export function archerKit(char: CharacterData): Kit {
         st.justExited = false;
         if (eid(ctx, self) >= 6) ctx.changeSp(1, self);
         if (st.active && ctx.st.sp < skillCost) exitState(ctx, self);
-        if (st.e2Target >= 0) {
-          const t = st.e2Target;
-          if (!ctx.alive(t) || !ctx.status(t, 'archer:e2')) {
-            const enemy = ctx.def(t).enemy;
-            const u = ctx.unit(t);
-            if (enemy && !enemy.weaknesses.includes('Quantum')) u.extraWeaknesses = u.extraWeaknesses.filter((e) => e !== 'Quantum');
-            st.e2Target = -1;
-          }
-        }
       }
       if (event.type === 'sp' && event.delta > 0 && ctx.st.sp >= 4) {
         ctx.apply(self, { id: 'archer:a6', name: '守護者', kind: 'buff', stats: { CD: 1.2 }, turns: 1, skipTick: ctx.st.current === self }, self);
