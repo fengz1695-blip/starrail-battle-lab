@@ -50,7 +50,7 @@
 
 全體 2,791 個敵人原型的 AI Profile 分布為 matched 572、mismatch 211、generic 2,006、missing 2。整份生成資料有 24 個敵人原型含 aiSkillCycles，共 62 個階段循環；但這 24 個原型沒有落在目前 151 個 bossScripts ID 中。這些循環資料不能直接拿來替既有腳本標註 `rotationSource: 'aiCycle'`，必須先核對原型 ID、技能鍵與階段對應。
 
-目前 `auditBossScriptAI()` 是唯讀稽核，不會改變戰鬥行為。它檢查 AI Profile／技能連結狀態、決策技能名稱映射、sequenceSkillIds 及已提供循環與 rotation 的一致性；它尚未把每一個 decision axis 轉成可執行 predicate。AI 決策權重不得當作機率。
+目前 `auditBossScriptAI()` 是唯讀稽核，不會改變戰鬥行為。除 AI Profile／技能連結狀態、決策技能名稱映射、sequenceSkillIds 與循環一致性外，已擴充輸出原始 decision axes（保留 decision weight、axis type、skillName、CD 與 score 欄位），並檢查 rotation 技能及 charge follow-up 是否符合原始 PhaseList。它仍未把 decision axis 轉成可執行 predicate；AI 決策權重不得當作機率。
 
 ## 四、優先補完名單
 
@@ -109,4 +109,4 @@
 
 ## 限制
 
-本報告是依目前生成資料與程式登記表所做的靜態稽核，不是實際執行 `bossScriptAiAudit()` 的輸出，也沒有執行 Vitest、typecheck 或 build。統計反映 2026-12-30 分支快照；後續資料更新後應重新計算。
+本報告的覆蓋率與 Profile 數字是依目前生成資料與程式登記表所做的靜態統計；新增的 decision axes 與 PhaseList 稽核器已有對應測試程式，但尚未在本工作階段執行 Vitest、typecheck 或 build。統計反映 2026-12-30 分支快照；後續資料更新後應重新計算。
