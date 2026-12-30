@@ -316,7 +316,7 @@ export function scriptedEnemyKit(enemy: EnemyData, _type: 'normal' | 'elite' | '
     } else {
       ctx.note(`【${name}】未建模（${skill.reason}），本回合不行動`);
     }
-    putGrant(ctx, self, name, skill.grant);
+    if ('grant' in skill) putGrant(ctx, self, name, skill.grant);
   };
 
   const abilities: Record<string, Ability> = {};
@@ -483,6 +483,7 @@ export function auditBossScriptAI(script: BossScript, skillSet: EnemySkillSetDat
     };
   }
 
+  const rawOf = (key: string): EnemySkillRecordData | undefined => skillSet.skills.find((skill) => skill.triggerKey === key);
   const rawSkillNames = new Set(skillSet.skills.flatMap((skill) => [skill.name, skill.triggerKey]).filter(Boolean));
   const decisionSkillNames = [...new Set(skillSet.aiDecisions.flatMap((decision) => decision.skillNames).filter(Boolean))];
   const unmatchedDecisionSkillNames = decisionSkillNames.filter((name) => !rawSkillNames.has(name));
