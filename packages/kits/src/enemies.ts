@@ -735,8 +735,24 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
 
       const phaseSkills = skillsForPhase(enemy, wiki, ctx.unit(self).phase);
       const turns = Math.max(1, ctx.unit(self).turns);
-      if (enemy.id === '8012204' || enemy.id === '8012214') {
-        ctx.note(`${ctx.def(self).name} 的專屬行動 AI 尚未建模；不以通用強力攻擊代替玄蓮技能。`);
+      if (enemy.id === '8012204') {
+        const rawSkill = skillSet?.skills.find((skill) => skill.triggerKey === 'Skill01');
+        const target = pickAlly(ctx, self);
+        const amount = rawSkill?.paramList[0];
+        if (target < 0 || !Number.isFinite(amount) || (amount ?? 0) <= 0) {
+          ctx.note(`${ctx.def(self).name} 的「不生」缺少有效目標或能量參數；本次不猜測效果。`);
+          return;
+        }
+        if (!hasEnergyGauge(ctx.def(target))) {
+          ctx.note(`${ctx.def(self).name} 對 ${ctx.def(target).name} 施放「${rawSkill?.name ?? "不生"}」，但目標沒有普通能量計量。`);
+          return;
+        }
+        const drained = ctx.drainEnergy(target, amount!, rawSkill?.name ?? '不生');
+        ctx.note(`${ctx.def(self).name} 施放「${rawSkill?.name ?? "不生"}」：${ctx.def(target).name} 能量降低 ${drained} 點（原始參數 ${amount}）。`);
+        return;
+      }
+      if (enemy.id === '8012214') {
+        ctx.note(`${ctx.def(self).name} 的「玄氣噬身」尚未建模；不以通用強力攻擊代替破滅玄蓮技能。`);
         return;
       }
       if ((skillSet?.aiProfileStatus === 'mismatch' || skillSet?.aiSkillLinkStatus === 'partial') && turns === 1) {
