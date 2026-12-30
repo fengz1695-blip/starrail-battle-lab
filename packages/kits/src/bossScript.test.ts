@@ -118,6 +118,52 @@ describe('boss behaviour scripts', () => {
     // A decision weight is reported nowhere as a probability or execution chance.
   });
 
+  it('exposes raw decision axes and flags phase-ineligible rotation and charge follow-up skills', () => {
+    const source = {
+      id: 'phase-audit-fixture',
+      skills: [
+        { id: 'phase-skill-02', name: 'Phase Two', triggerKey: 'Skill02', phaseList: [2] },
+        { id: 'phase-skill-03', name: 'Charge', triggerKey: 'Skill03', phaseList: [1] },
+        { id: 'phase-skill-04', name: 'Charged Attack', triggerKey: 'Skill04', phaseList: [2] },
+      ],
+      sequenceSkillIds: [],
+      aiProfileStatus: 'matched',
+      aiSkillLinkStatus: 'complete',
+      aiDecisions: [{
+        decisionName: 'Conditional fixture',
+        weight: 100,
+        skillNames: ['Phase Two', 'Charge'],
+        taskTypes: ['UseSkill'],
+        targetSelectors: [],
+        axes: [{ type: 'HasStatusAxis', skillName: 'Skill03', initialCd: 2, cd: 1, checkScore: 3, successScore: 7 }],
+        sequenceBased: false,
+      }],
+      aiSkillCycles: [],
+    } as unknown as EnemySkillSetData;
+    const script: BossScript = {
+      ...bossScriptFor('5013010')!,
+      rotationSource: 'inferred',
+      rotation: { 1: ['Skill02', 'Skill03'] },
+    };
+    const audit = auditBossScriptAI(script, source);
+    expect(audit.decisionAxes).toEqual([{
+      decisionName: 'Conditional fixture',
+      weight: 100,
+      type: 'HasStatusAxis',
+      skillName: 'Skill03',
+      initialCd: 2,
+      cd: 1,
+      checkScore: 3,
+      successScore: 7,
+    }]);
+    expect(audit.phaseMismatches).toEqual([
+      { phase: 1, skillKey: 'Skill02', role: 'rotation', rawPhases: [2] },
+      { phase: 1, skillKey: 'Skill04', role: 'charge-follow-up', rawPhases: [2] },
+    ]);
+    expect(audit.warnings).toContain('階段 1 的rotation 技能 Skill02 不適用於原始 PhaseList [2]');
+    expect(audit.warnings).toContain('階段 1 的蓄力後續技能 Skill04 不適用於原始 PhaseList [2]');
+  });
+
   it('flags a source AI cycle that diverges from the scripted rotation', () => {
     const source = {
       id: 'audit-fixture',
