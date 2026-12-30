@@ -924,7 +924,7 @@ describe('boss behaviour scripts', () => {
     for (const target of allies) {
       b.ctx.apply(target, { id: `test:lotus-death:${target}`, name: '測試負面效果', kind: 'debuff', turns: 3 }, lotus);
     }
-    b.ctx.emit({ type: 'unitDown', unit: lotus, source: allies[0]! });
+    b.ctx.environmentHit(lotus, b.ctx.unit(lotus).hp + 1, { name: '測試致命傷害' });
     for (const target of allies) expect(b.ctx.status(target, `test:lotus-death:${target}`)).toBeUndefined();
     expect(b.st.log.some((entry) => entry.text.includes('玄氣歸身') && entry.text.includes('驅散我方全隊'))).toBe(true);
   });
