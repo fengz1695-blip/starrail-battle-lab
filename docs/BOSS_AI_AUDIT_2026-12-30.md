@@ -362,4 +362,4 @@
 - statusMeta 中 280150202／280150207／280150209 等「鎖定」modifier 的來源是舊版 Monster_W2_Huanlong_00；280150204／206／208 等玄蓮部位狀態亦來自舊版 HuanlongPart。這些名稱相似的資料沒有與新原型 801502204／8012214 的 Skill13／Skill14 建立關聯，不能直接套用。
 - ParamList [2] 尚不能確認為鎖定持續回合；Skill14 四個參數也不能僅憑數量推導成不同鎖定目標數的傷害倍率。未建立臆測性狀態或傷害公式。
 - setG Skill13／Skill14 保持明確 skip，並將資料缺口寫入技能原因及未建模清單。要完成此機制，仍需可靠的鎖定狀態身份／清除時機、玄蓮下次自然行動指定 ability 的命令通道，以及按鎖定人數分支的倍率映射。
-- 本輪為原始資料與狀態元資料交叉稽核及腳本註記校正；未改變戰鬥行為。未執行 Vitest、TypeScript 或 Build。
+- 新增回歸斷言，確認 Skill13／Skill14 的 generated record 沒有 extraEffectIds／modifierList 連結，且兩技能仍明確維持 skip；測試程式已新增但尚未執行。本輪未改變戰鬥行為，Vitest／TypeScript／Build 均未執行。
