@@ -218,3 +218,11 @@
 - 桌面版維持左右對陣；窄螢幕改為上下分區，保留單位可點擊查看詳細數值與 Buff／Debuff 的功能。
 - 目前專案有角色頭像素材，但沒有敵人立繪／戰鬥模型素材；敵人暫以屬性徽記與名稱首字的戰場單位牌呈現。這輪完成的是站位與戰場視覺結構，不宣稱已達到遊戲原生 3D 模型、動作動畫或鏡頭效果。
 - 本輪只更新 Web UI 與樣式，尚未執行 Vitest、typecheck 或 build；需在後續批次集中驗證桌面與窄螢幕排版。
+### M3 第四輪：14 個既有腳本 AI Profile mismatch 逐 ID 核對
+
+- 只針對 151 個既有 bossScripts ID 中的 14 個 mismatch，逐項比對 AI Profile warning、AI Skill Link、decision skill names 與本敵人 SkillTriggerKey。
+- 分組結果：W3 Sam 6 個、W4 Unicorn 4 個、W3 TV 1 個、W5 Ranger 3 個；四組的內部 AIName 都指向 W4 Boss 或 W4 SunGriffin，與路徑所指模板不同。
+- 其中 6 個 ID 的 AI Skill Link 為 complete（Sam 3、Unicorn 3），決策技能名稱可映射至該敵人自己的 triggerKey；其餘 8 個為 none，沒有可用決策技能名稱映射。
+- mismatch 是來源身份警告，不代表技能參數或現有 rotation 必然錯誤；本輪沒有將狀態強行改成 matched、沒有刪除 warning，也沒有將 decision weight 解讀為機率。
+- 完整逐 ID 表與判定記錄見 `docs/BOSS_AI_AUDIT_2026-12-30.md` 第七節。
+- 本輪只更新靜態稽核文件，未執行 Vitest、typecheck 或 build。
