@@ -939,6 +939,8 @@ describe('boss behaviour scripts', () => {
     }
     expect(b.ctx.unit(boss).mods[1]).toBe('abundance');
 
+    // The path choice is encounter state, not a phase-local status.
+    b.ctx.unit(boss).phase = 1;
     // The opposing Lotus may still die, but this encounter only allows one blessing path.
     const destruction = b.defs.findIndex((def) => def.key.endsWith(':lotus:8012214'));
     b.ctx.environmentHit(destruction, b.ctx.unit(destruction).hp + 1, { name: '測試致命傷害' });
