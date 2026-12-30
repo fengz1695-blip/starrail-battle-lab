@@ -338,5 +338,6 @@
 - 重新核對 `packages/engine/src/battle.ts`：`queueFua` 只入列工作；當前 ability 的攻擊結算後由 `drainFua()` 依序呼叫 `perform(..., 'fua')`，因此協同 ability 會在 Boss 技能攻擊後、Boss 的 `afterAction` 之前結算。
 - FUA 會觸發 ability lifecycle 與 FUA 行動日誌，但不會觸發召喚物的自然 `beforeAction`／`afterAction`／`turnStart`／`turnEnd`，也不消耗玄蓮自然行動。
 - 在 `bossScript.test.ts` 新增整合測試，透過 `advance()` 真正執行 Boss Skill03，驗證豐饒玄蓮 `lotus-cooperate` 以 `via: 'fua'` 執行並完成扣能；另測試 dormant 玄蓮不會被排入協同 FUA。
+- 補查 `statusMeta.json` 後發現「噬命」存在多個不同 modifier／來源表記錄，8012214 Skill03 的 `extraEffectIds`、`modifierList` 皆未提供唯一狀態連結；`spHitBase: 10` 亦不足以單獨推導最終命中率。故本輪不把任一同名狀態直接套用至破滅玄蓮。
 - 本輪只新增測試與文件，沒有改動引擎 FUA 行為。測試尚未執行，Vitest／typecheck／build 尚未驗證。
 - 破滅玄蓮噬命、死亡被動、形態效果與 Skill13 鎖定仍待可靠來源映射；不得把未知 ParamList 欄位直接解讀成命中率或持續時間。
