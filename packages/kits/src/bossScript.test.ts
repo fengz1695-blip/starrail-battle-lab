@@ -711,6 +711,31 @@ describe('boss behaviour scripts', () => {
       && (entry.data as { via?: string } | undefined)?.via === 'fua')).toBe(false);
   });
 
+  it('Destruction Lotus applies a dispellable 40% healable-HP cap through its cooperation ability', () => {
+    const b = battleWith('801502204');
+    const boss = enemyOf(b, '801502204');
+    castRecording(b, boss, 'Skill08');
+    const lotus = b.defs.findIndex((def) => def.key.endsWith(':lotus:8012214'));
+    expect(lotus).toBeGreaterThanOrEqual(0);
+    const target = b.ctx.enemiesOf(lotus)[0]!;
+    const originalRandom = b.ctx.random;
+    b.ctx.random = () => 0;
+    try {
+      b.defs[lotus]!.kit.abilities['lotus-cooperate']!.use(b.ctx, lotus, []);
+    } finally {
+      b.ctx.random = originalRandom;
+    }
+
+    expect(b.ctx.status(target, 'enemy:lotus:life-curse')).toMatchObject({
+      name: '噬命',
+      kind: 'debuff',
+      healableHpCapRatio: 0.6,
+      dispelable: true,
+    });
+    expect(b.ctx.cleanse(target, 1)).toBe(1);
+    expect(b.ctx.status(target, 'enemy:lotus:life-curse')).toBeUndefined();
+  });
+
   it('Abundance Lotus cooperation uses the source-defined five-point ordinary Energy drain', () => {
     const b = battleWith('801502204');
     const boss = enemyOf(b, '801502204');
