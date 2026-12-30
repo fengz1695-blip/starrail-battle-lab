@@ -22,6 +22,7 @@ const manifests: [string, string][] = [
   ['biligame', 'manifest.json'],
   ['nanoka', 'manifest.json'],
   ['hsrtrend', 'hsr-trend-manifest.json'],
+  ['dimbreath', 'manifest.json'],
 ];
 for (const [source, manifestName] of manifests) {
   const manifestPath = rawDir(source, manifestName);
@@ -70,6 +71,7 @@ for (let i = 0; i < (characterMeta.shardCount ?? 0); i++) {
     character.eidolons = details.eidolons;
     character.extraEidolon = details.extraEidolon;
     character.enhanced = details.enhanced;
+    character.servant = details.servant ?? null;
   }
 }
 const lightCones = readJson(path.join(gen, 'lightCones.json')).lightCones as Record<string, any>;
@@ -97,6 +99,12 @@ report.coverage = {
   enemies: Object.keys(enemies).length,
   enemyWikiTitles: Object.keys(enemyWiki).length,
   enemiesWithWikiEntry: Object.values(enemies).filter((e) => enemyWiki[e.name]).length,
+  servants: existsSync(path.join(gen, 'servants.json')) ? Object.keys(readJson(path.join(gen, 'servants.json')).servants ?? {}).length : 0,
+  charactersWithServant: chars.filter((c) => c.servant !== null && c.servant !== undefined).length,
+  elationLevels: existsSync(path.join(gen, 'elation.json')) ? Object.keys(readJson(path.join(gen, 'elation.json')).levelBaseDamage ?? {}).length : 0,
+  characterPromotionCurves: existsSync(path.join(gen, 'promotionCurves.json')) ? Object.keys(readJson(path.join(gen, 'promotionCurves.json')).characters ?? {}).length : 0,
+  lightConePromotionCurves: existsSync(path.join(gen, 'promotionCurves.json')) ? Object.keys(readJson(path.join(gen, 'promotionCurves.json')).lightCones ?? {}).length : 0,
+  statusMetaEntries: existsSync(path.join(gen, 'statusMeta.json')) ? Object.keys(readJson(path.join(gen, 'statusMeta.json')).statuses ?? {}).length : 0,
 };
 
 // 3. cross-check: skill multipliers Lv1 — official miyoushe table vs StarRailRes params
@@ -192,7 +200,227 @@ for (const e of Object.values(enemies) as any[]) {
 }
 report.crossChecks.enemyWeaknesses = { compared: wCompared, matched: wMatched, rate: wCompared ? wMatched / wCompared : 0, mismatches: wMismatch };
 
-// 6. sanity: some known values
+// 6. cross-check: character skill params per level — Dimbreath AvatarSkillConfig vs generated characters
+// Dimbreath carries the full-precision ParamList; StarRailRes rounds to 4 decimals, hence 1e-4 absolute tolerance.
+let dimCompared = 0;
+let dimMatched = 0;
+const dimMismatch: string[] = [];
+const dimManifestFile = rawDir('dimbreath', 'manifest.json');
+const dimRevision = existsSync(dimManifestFile) ? (readJson(dimManifestFile) as { revision?: string }).revision : '';
+const dimSkillFile = dimRevision ? rawDir('dimbreath', dimRevision, 'ExcelOutput', 'AvatarSkillConfig.json') : '';
+if (dimSkillFile && existsSync(dimSkillFile)) {
+  const dimRows = readJson(dimSkillFile) as any[];
+  const dimRowsBySkill = new Map<number, any[]>();
+  for (const row of dimRows) {
+    const list = dimRowsBySkill.get(row.SkillID) ?? [];
+    list.push(row);
+    dimRowsBySkill.set(row.SkillID, list);
+  }
+  for (const [id, character] of Object.entries<any>(characters)) {
+    for (const [kind, skill] of Object.entries<any>(character.skills ?? {})) {
+      const rows = dimRowsBySkill.get(Number(skill.id));
+      if (!rows?.length || !Array.isArray(skill.params)) continue;
+      const dimLevels = [...rows].sort((a, b) => a.Level - b.Level).map((row) => (row.ParamList ?? []).map((param: any) => param?.Value));
+      const levels = Math.min(dimLevels.length, skill.params.length);
+      for (let i = 0; i < levels; i++) {
+        dimCompared++;
+        const a: number[] = dimLevels[i];
+        const b: number[] = skill.params[i];
+        if (a.length === b.length && a.every((value, index) => Math.abs(value - b[index]) <= 1e-4)) dimMatched++;
+        else if (dimMismatch.length < 15) dimMismatch.push(`${id} ${kind} ${skill.id} Lv${i + 1}: Dimbreath ${JSON.stringify(a)} vs generated ${JSON.stringify(b)}`);
+      }
+    }
+  }
+} else if (!dimRevision) {
+  report.gaps.push('Dimbreath manifest missing: run npm run crawl:enemy-skills (or crawl:dimbreath-excel)');
+} else {
+  report.gaps.push('Dimbreath character skill table missing: run npm run crawl:dimbreath-excel');
+}
+report.crossChecks.characterSkillParams = { compared: dimCompared, matched: dimMatched, rate: dimCompared ? dimMatched / dimCompared : 0, mismatches: dimMismatch };
+
+// 6b. supplementary Dimbreath tables (Elation / monster / level / stage / maze) — load sanity and row counts
+const dimSupplementaryTables = [
+  'ElationSkill', 'ElationBattleConstCommon', 'ElationBasicLevelDamage', 'ElationBattleLevel', 'ElationBattleModifiedAvatar',
+  'MonsterStatusConfig', 'MonsterStatusResistanceType', 'MonsterDamageResistanceType', 'MonsterUniqueConfig',
+  'MonsterSkillUniqueConfig', 'MonsterTemplateUniqueConfig', 'MonsterAtlasExtraPhase', 'MonsterAtlasExtraPhases', 'MonsterGuideSkillText',
+  'HardLevelGroup', 'EliteGroup', 'DifficultyAdjustmentStage', 'StageConfig',
+  'MazeSkill', 'AvatarMazeBuff', 'AvatarDefaultMazeBuff', 'StageInvasionConfig',
+];
+const supplementaryRows: Record<string, number> = {};
+const supplementaryMissing: string[] = [];
+for (const name of dimSupplementaryTables) {
+  const file = dimRevision ? rawDir('dimbreath', dimRevision, 'ExcelOutput', `${name}.json`) : '';
+  if (!file || !existsSync(file)) {
+    supplementaryMissing.push(name);
+    continue;
+  }
+  const rows = readJson(file) as any[];
+  if (!Array.isArray(rows) || rows.length === 0) supplementaryMissing.push(name);
+  else supplementaryRows[name] = rows.length;
+}
+report.dimbreathSupplementaryTables = {
+  tables: dimSupplementaryTables.length,
+  loaded: dimSupplementaryTables.length - supplementaryMissing.length,
+  missing: supplementaryMissing,
+  rows: supplementaryRows,
+};
+if (supplementaryMissing.length) report.gaps.push(`Dimbreath supplementary tables missing/empty: ${supplementaryMissing.join(', ')}`);
+
+// 6c. cross-check: Dimbreath Elation base curve and HardLevelGroup / EliteGroup vs nanoka tables
+const numValue = (value: any): number => (value && typeof value === 'object' && 'Value' in value ? Number(value.Value) : Number(value));
+{
+  const elationFile = dimRevision ? rawDir('dimbreath', dimRevision, 'ExcelOutput', 'ElationBasicLevelDamage.json') : '';
+  const elationRows = elationFile && existsSync(elationFile) ? (readJson(elationFile) as any[]) : [];
+  const lv80 = elationRows.find((row) => row.Level === 80);
+  const official = lv80 ? numValue(lv80.ElationBasicLevelDamage) : NaN;
+  const formula = 2 * 3767.5533; // 2 × breakBase(80) used by the simulator for all level-80 units
+  const ok = Number.isFinite(official) && Math.abs(official - formula) <= 1e-3;
+  report.crossChecks.elationBasicLevelDamage80 = { compared: 1, matched: ok ? 1 : 0, rate: ok ? 1 : 0, official, formula };
+}
+for (const name of ['HardLevelGroup', 'EliteGroup']) {
+  const dimFile = dimRevision ? rawDir('dimbreath', dimRevision, 'ExcelOutput', `${name}.json`) : '';
+  const nanokaFile = rawDir('nanoka', 'hsr-4.8', `${name}.json`);
+  if (!dimFile || !existsSync(dimFile) || !existsSync(nanokaFile)) {
+    report.gaps.push(`${name} cross-check skipped (Dimbreath or nanoka file missing)`);
+    continue;
+  }
+  const dimRows = readJson(dimFile) as any[];
+  const nanokaRows = readJson(nanokaFile) as any[];
+  const keyOf = name === 'HardLevelGroup' ? (row: any) => `${row.HardLevelGroup}:${row.Level}` : (row: any) => String(row.EliteGroup);
+  const byKey = new Map(nanokaRows.map((row) => [keyOf(row), row]));
+  let compared = 0;
+  let matched = 0;
+  const mismatches: string[] = [];
+  for (const row of dimRows) {
+    const other = byKey.get(keyOf(row));
+    if (!other) continue;
+    compared++;
+    const same = ['AttackRatio', 'DefenceRatio', 'HPRatio', 'SpeedRatio', 'StanceRatio'].every((field) => {
+      if (row[field] === undefined && other[field] === undefined) return true;
+      if (row[field] === undefined || other[field] === undefined) return false;
+      return Math.abs(numValue(row[field]) - numValue(other[field])) <= 1e-4;
+    });
+    if (same) matched++;
+    else if (mismatches.length < 5) mismatches.push(`${keyOf(row)}: Dimbreath vs nanoka differ`);
+  }
+  report.crossChecks[name] = { compared, matched, rate: compared ? matched / compared : 0, mismatches };
+}
+
+// 6d. cross-check: Lv80 base stats (characters / light cones) and 5-star relic affixes vs Dimbreath tables
+{
+  const dimFile = (name: string): string => (dimRevision ? rawDir('dimbreath', dimRevision, 'ExcelOutput', `${name}.json`) : '');
+  const relicData = readJson(path.join(gen, 'relicSets.json'));
+  // Character base stats: final promotion row MaxLevel 80: Base + Add × 79.
+  const promoFile = dimFile('AvatarPromotionConfig');
+  if (promoFile && existsSync(promoFile)) {
+    const lv80 = new Map((readJson(promoFile) as any[]).filter((row) => row.MaxLevel === 80).map((row) => [String(row.AvatarID), row]));
+    let compared = 0;
+    let matched = 0;
+    const mismatches: string[] = [];
+    for (const [id, character] of Object.entries<any>(characters)) {
+      const row = lv80.get(id);
+      if (!row || !character.stats) continue;
+      compared++;
+      const expected: Record<string, number> = {
+        HP: numValue(row.HPBase) + numValue(row.HPAdd) * 79,
+        ATK: numValue(row.AttackBase) + numValue(row.AttackAdd) * 79,
+        DEF: numValue(row.DefenceBase) + numValue(row.DefenceAdd) * 79,
+        SPD: numValue(row.SpeedBase),
+        'CRIT Rate': numValue(row.CriticalChance),
+        'CRIT DMG': numValue(row.CriticalDamage),
+      };
+      const ok = Object.entries(expected).every(([key, value]) => Math.abs((character.stats[key] ?? NaN) - value) <= 1e-3);
+      if (ok) matched++;
+      else if (mismatches.length < 10) mismatches.push(`${id}: ${JSON.stringify(character.stats)} vs ${JSON.stringify(expected)}`);
+    }
+    report.crossChecks.characterBaseLv80 = { compared, matched, rate: compared ? matched / compared : 0, mismatches };
+  }
+  // Light cone base stats: final promotion row MaxLevel 80: Base + Add × 79.
+  const eqFile = dimFile('EquipmentPromotionConfig');
+  if (eqFile && existsSync(eqFile)) {
+    const lv80 = new Map((readJson(eqFile) as any[]).filter((row) => row.MaxLevel === 80).map((row) => [String(row.EquipmentID), row]));
+    let compared = 0;
+    let matched = 0;
+    const mismatches: string[] = [];
+    for (const [id, cone] of Object.entries<any>(lightCones)) {
+      const row = lv80.get(id);
+      if (!row || !cone.stats) continue;
+      compared++;
+      const expected: Record<string, number> = {
+        HP: numValue(row.BaseHP) + numValue(row.BaseHPAdd) * 79,
+        ATK: numValue(row.BaseAttack) + numValue(row.BaseAttackAdd) * 79,
+        DEF: numValue(row.BaseDefence) + numValue(row.BaseDefenceAdd) * 79,
+      };
+      const ok = Object.entries(expected).every(([key, value]) => Math.abs((cone.stats[key] ?? NaN) - value) <= 1e-3);
+      if (ok) matched++;
+      else if (mismatches.length < 10) mismatches.push(`${id}: ${JSON.stringify(cone.stats)} vs ${JSON.stringify(expected)}`);
+    }
+    report.crossChecks.lightConeBaseLv80 = { compared, matched, rate: compared ? matched / compared : 0, mismatches };
+  }
+  // 5-star relic main affixes (groups 51–56): generated mainBase / mainAt15.
+  const mainFile = dimFile('RelicMainAffixConfig');
+  if (mainFile && existsSync(mainFile)) {
+    const propMap: Record<string, string> = {
+      HPDelta: 'HP', AttackDelta: 'ATK', DefenceDelta: 'DEF',
+      HPAddedRatio: 'HP_P', AttackAddedRatio: 'ATK_P', DefenceAddedRatio: 'DEF_P',
+      SpeedDelta: 'SPD', CriticalChanceBase: 'CR', CriticalDamageBase: 'CD',
+      StatusProbabilityBase: 'EHR', BreakDamageAddedRatioBase: 'BE', SPRatioBase: 'ERR',
+      HealRatioBase: 'OHB', PhysicalAddedRatio: 'Physical_DMG', FireAddedRatio: 'Fire_DMG',
+      IceAddedRatio: 'Ice_DMG', ThunderAddedRatio: 'Lightning_DMG', WindAddedRatio: 'Wind_DMG',
+      QuantumAddedRatio: 'Quantum_DMG', ImaginaryAddedRatio: 'Imaginary_DMG',
+    };
+    let compared = 0;
+    let matched = 0;
+    const mismatches: string[] = [];
+    for (const row of (readJson(mainFile) as any[]).filter((r) => r.GroupID >= 51 && r.GroupID <= 56)) {
+      const key = propMap[row.Property];
+      if (!key || !(key in (relicData.mainBase ?? {}))) continue;
+      const base = numValue(row.BaseValue);
+      const inc = numValue(row.LevelAdd);
+      const expectedBase = { base, inc };
+      const expectedAt15 = base + inc * 15;
+      for (const [kind, expected] of [['mainBase', expectedBase], ['mainAt15', expectedAt15]] as const) {
+        compared++;
+        const actual = (relicData as any)[kind]?.[key];
+        const ok = kind === 'mainBase'
+          ? actual && Math.abs(actual.base - (expected as any).base) <= 1e-4 && Math.abs(actual.inc - (expected as any).inc) <= 1e-4
+          : Math.abs(actual - (expected as number)) <= 1e-3;
+        if (ok) matched++;
+        else if (mismatches.length < 10) mismatches.push(`${row.GroupID} ${row.Property} ${kind}: ${JSON.stringify(actual)} vs ${JSON.stringify(expected)}`);
+      }
+    }
+    report.crossChecks.relicMainAffix5star = { compared, matched, rate: compared ? matched / compared : 0, mismatches };
+  }
+  // 5-star relic sub affixes (group 5): generated subRolls = BaseValue + StepValue × k.
+  const subFile = dimFile('RelicSubAffixConfig');
+  if (subFile && existsSync(subFile)) {
+    const propMap: Record<string, string> = {
+      HPDelta: 'HP_F', AttackDelta: 'ATK_F', DefenceDelta: 'DEF_F',
+      HPAddedRatio: 'HP_P', AttackAddedRatio: 'ATK_P', DefenceAddedRatio: 'DEF_P',
+      SpeedDelta: 'SPD', CriticalChanceBase: 'CR', CriticalDamageBase: 'CD',
+      StatusProbabilityBase: 'EHR', StatusResistanceBase: 'RES', BreakDamageAddedRatioBase: 'BE',
+    };
+    let compared = 0;
+    let matched = 0;
+    const mismatches: string[] = [];
+    for (const row of (readJson(subFile) as any[]).filter((r) => r.GroupID === 5)) {
+      const key = propMap[row.Property];
+      const actual: unknown = (relicData.subRolls as any)?.[key];
+      if (!key || !Array.isArray(actual)) continue;
+      const base = numValue(row.BaseValue);
+      const step = numValue(row.StepValue);
+      for (let k = 0; k < Math.min(actual.length, 6); k++) {
+        compared++;
+        const expected = base + step * k;
+        if (Math.abs((actual[k] as number) - expected) <= 1e-4) matched++;
+        else if (mismatches.length < 10) mismatches.push(`${key}[${k}]: ${actual[k]} vs ${expected}`);
+      }
+    }
+    report.crossChecks.relicSubAffix5star = { compared, matched, rate: compared ? matched / compared : 0, mismatches };
+  }
+}
+
+// 7. sanity: some known values
 report.knownValues = {
   'Seele Lv80 base ATK (fribbels)': characters['1102']?.stats.ATK,
   'Seele skill Lv10 multiplier (StarRailRes)': characters['1102']?.skills.skill?.params?.[9]?.[0],

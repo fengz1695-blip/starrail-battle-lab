@@ -128,8 +128,11 @@ export function fictionBuffs(ctx?: ScenarioContext): FictionBuffs {
 
 /** Remove every control status (凍結 / 眩暈 / 束縛 / 禁錮…) from `target`; returns how many were removed. */
 export function cleanseControl(ctx: Ctx, target: number): number {
-  const removed = ctx.unit(target).statuses.filter((status) => status.kind === 'control').map((status) => status.id);
-  for (const id of removed) ctx.removeStatus(target, id);
+  const removed = ctx
+    .unit(target)
+    .statuses.filter((status) => status.kind === 'control' && !status.uncleanseable && status.dispelable !== false)
+    .map((status) => status.id);
+  for (const id of removed) ctx.removeStatus(target, id, 'cleanse');
   return removed.length;
 }
 
@@ -152,7 +155,13 @@ export function activateUltimate(ctx: Ctx, unit: number): void {
   for (const module of [def.kit, ...(def.modules ?? [])]) {
     if (module.activateUltimate?.(ctx, unit)) return;
   }
-  ctx.restoreEnergy(unit, def.maxEnergy, '激活終結技');
+  const sg = def.kit.specialGauge;
+  const fill = sg?.activateFillAmount !== undefined
+    ? (typeof sg.activateFillAmount === 'function' ? sg.activateFillAmount(ctx, unit) : sg.activateFillAmount)
+    : sg !== undefined
+      ? (typeof sg.maxCap === 'function' ? sg.maxCap(ctx, unit) : sg.maxCap)
+      : def.maxEnergy;
+  ctx.restoreEnergy(unit, fill, '激活終結技', true);
 }
 
 /** A uniformly random living enemy of `self`; -1 when none is on the field. */

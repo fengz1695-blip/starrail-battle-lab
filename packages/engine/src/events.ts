@@ -64,6 +64,16 @@ export type GameEvent =
   | { type: 'abilityEnd'; unit: number; ability: string; kind: 'basic' | 'skill' | 'ult' | 'fua' | 'technique'; via: 'turn' | 'ult' | 'fua' | 'technique' }
   /** A status was applied to (or refreshed on) a unit. */
   | { type: 'statusApplied'; target: number; source: number; id: string; stacks: number }
+  /** A status was removed from a unit (expired, cleansed, dispelled, replaced, or cleared). */
+  | {
+      type: 'statusRemoved';
+      target: number;
+      source: number;
+      id: string;
+      kind: import('./status.ts').StatusKind;
+      reason: 'expire' | 'cleanse' | 'dispel' | 'clear' | 'replace';
+      prevStacks: number;
+    }
   /** A shield status was applied/refreshed on a unit (amount after SHIELD_BOOST). */
   | { type: 'shieldApplied'; target: number; source: number; amount: number }
   /** A unit gained Energy (`amount` is after the Max Energy cap, `attempted` before it). Not emitted when nothing was gained. */

@@ -47,7 +47,7 @@ describe('Huohuo kit (禳命 healing aura, energy restore ult, E1/E2/E4/E6, enha
     expect(b.ctx.status(0, 'huo:renling')).toBeTruthy();
   });
 
-  it('禳命: heals on ally turn start / ally ultimate, also heals every ally at ≤50% HP, cleanses once per heal (6 charges) and restores 1 Energy per heal (A3)', () => {
+  it('禳命: heals on ally turn start / ally ultimate, also heals every ally at ≤50% HP, cleanses 1 debuff per talent heal (6 charges, spent only when a debuff is removed) and restores 1 Energy per heal (A3)', () => {
     const b = createSimulation(
       {
         team: [
@@ -75,7 +75,7 @@ describe('Huohuo kit (禳命 healing aura, energy restore ult, E1/E2/E4/E6, enha
     expect(b.st.units[1].hp).toBeCloseTo(seeleMax - 260 + heal, 3);
     expect(b.st.units[2].hp).toBeCloseTo(pelaMax * 0.3 + heal, 3);
     expect(b.ctx.status(1, 'test:debuff')).toBeUndefined(); // cleansed by the first heal
-    expect(state.cleanseLeft).toBe(4); // two heals consumed two cleanse charges
+    expect(state.cleanseLeft).toBe(5); // Pela's debuff-free heal did not spend a cleanse charge
     expect(b.st.units[0].energy).toBeCloseTo(e0 + 2, 6); // A3: +1 Energy per talent heal
 
     // Ally ultimate triggers 禳命 too.
@@ -84,11 +84,59 @@ describe('Huohuo kit (禳命 healing aura, energy restore ult, E1/E2/E4/E6, enha
       { log: true },
     );
     const uMax = u.st.units[1].maxHp;
-    u.st.units[1].hp = 0.5 * uMax;
+    u.st.units[1].hp = 0.6 * uMax; // above 50%: only the trigger heal, no ≤50% heal
     u.ctx.touch(1);
     u.st.units[1].energy = 120;
     advance(u, { ults: () => [{ ability: 'ult', targets: [2], unit: 1 }], action: () => { throw new Error('x'); } });
-    expect(u.st.units[1].hp).toBeCloseTo(0.5 * uMax + 0.045 * u.st.units[0].maxHp + 120, 3);
+    expect(u.st.units[1].hp).toBeCloseTo(0.6 * uMax + 0.045 * u.st.units[0].maxHp + 120, 3);
+  });
+
+  it('禳命 cleanse: six dispels per 禳命, later talent heals still heal without dispelling, and re-gaining 禳命 refreshes the count', () => {
+    const b = createSimulation(
+      { team: [{ characterId: '1217', technique: false }, { characterId: '1102', technique: false }], enemies: [enemyDef()] },
+      { log: true },
+    );
+    const state = b.st.units[0].mods[0] as { renlingLeft: number; cleanseLeft: number };
+    expect(state.cleanseLeft).toBe(6);
+    // Huohuo is an ally target too: her own ultimate event triggers 禳命 on herself.
+    const trigger = (): void => {
+      b.ctx.apply(0, { id: 'test:debuff', name: '測試減益', kind: 'debuff' }, 2);
+      b.ctx.emit({ type: 'ult', unit: 0, targets: [] });
+    };
+    for (let n = 0; n < 6; n++) {
+      trigger();
+      expect(b.ctx.status(0, 'test:debuff')).toBeUndefined();
+    }
+    expect(state.cleanseLeft).toBe(0);
+    b.st.units[0].hp = 100;
+    trigger();
+    expect(b.ctx.status(0, 'test:debuff')).toBeDefined(); // charges exhausted: no dispel…
+    expect(b.st.units[0].hp).toBeGreaterThan(100); // …but the talent still heals
+    b.defs[0].kit.abilities.skill.use(b.ctx, 0, [1]);
+    expect(state.cleanseLeft).toBe(6); // re-gaining 禳命 refreshes the count
+    trigger();
+    expect(b.ctx.status(0, 'test:debuff')).toBeUndefined();
+    expect(state.cleanseLeft).toBe(5);
+  });
+
+  it('unenhanced 禳命 judges the ≤50% targets when it triggers (a low-HP triggering ally is healed twice); the enhanced talent judges afterwards (随后)', () => {
+    const setup = (enhanced?: boolean) => {
+      const b = createSimulation(
+        { team: [{ characterId: '1217', technique: false, enhanced }, { characterId: '1102', technique: false }], enemies: [enemyDef()] },
+        { log: true },
+      );
+      const heal = 0.045 * b.st.units[0].maxHp + 120; // talent Lv10
+      // Seele just below 50%: one heal lifts her above it.
+      b.st.units[1].hp = 0.5 * b.st.units[1].maxHp - 0.6 * heal;
+      b.ctx.touch(1);
+      return { b, heal };
+    };
+    const base = setup();
+    base.b.ctx.emit({ type: 'turnStart', unit: 1, extra: false });
+    expect(base.b.st.units[1].hp).toBeCloseTo(0.5 * base.b.st.units[1].maxHp + 1.4 * base.heal, 3); // two heals (同时)
+    const enh = setup(true);
+    enh.b.ctx.emit({ type: 'turnStart', unit: 1, extra: false });
+    expect(enh.b.st.units[1].hp).toBeCloseTo(0.5 * enh.b.st.units[1].maxHp + 0.4 * enh.heal, 3); // one heal: above 50% afterwards
   });
 
   it('ultimate restores 20% of each ally\'s max Energy (except Huohuo) and grants +40% ATK for 2 turns', () => {
@@ -155,12 +203,12 @@ describe('Huohuo kit (禳命 healing aura, energy restore ult, E1/E2/E4/E6, enha
     const e6Max = e6.st.units[0].maxHp;
     // E6 includes E3: talent Lv 12 → 4.8% max HP + 133.5.
     const baseHeal = 0.048 * e6Max + 133.5;
-    e6.st.units[1].hp = 0.2 * e6.st.units[1].maxHp;
+    e6.st.units[1].hp = 0.6 * e6.st.units[1].maxHp;
     e6.ctx.touch(1);
     const hp0 = e6.st.units[1].hp;
-    advance(e6, safeBasic()); // Seele turn start: one trigger heal with E4 bonus (0.8 missing HP → +64%)
+    advance(e6, safeBasic()); // Seele turn start: one trigger heal with E4 bonus (0.4 missing HP → +32%); above 50%, so no second heal
     const healed = e6.st.units[1].hp - hp0;
-    expect(healed).toBeCloseTo(baseHeal * (1 + 0.8 * 0.8), 2);
+    expect(healed).toBeCloseTo(baseHeal * (1 + 0.8 * 0.4), 2);
     expect(e6.ctx.status(1, 'huo:e6')!.stats!.DMG_P!).toBeCloseTo(0.5, 9);
   });
 
@@ -251,7 +299,9 @@ describe('Silver Wolf kit (weakness implant, bugs, ult, E1/E2/E4/E6, enhanced)',
     // Implanting an original weakness (Quantum via a Quantum ally, enemy already weak to Quantum): no RES shred.
     const q = createSimulation({ team: [{ characterId: '1006', technique: false, relics: relicEhr(0.5) }, { characterId: '1102', technique: false }], enemies: [enemyDef()] }, { log: true });
     q.defs[0].kit.abilities.skill.use(q.ctx, 0, [2]);
-    expect(q.st.units[2].extraWeaknesses).toEqual(['Quantum']);
+    // Native Quantum is already listed on the enemy, so no redundant extraWeakness is stored by Silver Wolf.
+    expect(q.defs[2].enemy!.weaknesses).toContain('Quantum');
+    expect(q.st.units[2].extraWeaknesses).toEqual([]);
     expect(q.ctx.status(2, 'sw:weak')).toBeUndefined();
   });
 

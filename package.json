@@ -23,10 +23,11 @@
     "validate:data": "node tools/validate/data.ts",
     "crawl:miyoushe": "node tools/crawl/miyoushe.ts",
     "crawl:nanoka": "node tools/crawl/nanoka.ts",
-    "crawl:all": "npm run -s crawl:mar7th && npm run -s crawl:fribbels && npm run -s crawl:miyoushe && npm run -s crawl:biligame && npm run -s crawl:nanoka && npm run -s crawl:scenarios && npm run -s crawl:enemy-skills && npm run -s crawl:endgame",
+    "crawl:all": "npm run -s crawl:mar7th && npm run -s crawl:fribbels && npm run -s crawl:miyoushe && npm run -s crawl:biligame && npm run -s crawl:nanoka && npm run -s crawl:scenarios && npm run -s crawl:enemy-skills && npm run -s crawl:endgame && npm run -s crawl:dimbreath-excel",
     "crawl:scenarios": "node tools/crawl/scenarios.ts",
     "crawl:enemy-skills": "node tools/crawl/enemy-skills.ts",
-    "crawl:endgame": "node tools/crawl/endgame.ts"
+    "crawl:endgame": "node tools/crawl/endgame.ts",
+    "crawl:dimbreath-excel": "node tools/crawl/dimbreath-excel.ts"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

@@ -211,6 +211,10 @@ describe('Pure Fiction extras: the pieces', () => {
     const e1 = enemyIndex(b, NORMAL);
     const e2 = e1 + 1;
     enterFever(b);
+    // The synthetic kill in enterFever also triggers Seele's Resurgence extra turn; this assertion tests only break advance.
+    b.st.units[0].extraNext = false;
+    b.st.units[0].scheduledExtraAv = undefined;
+    b.st.units[0].resumeAv = undefined;
     b.st.units[0].av = 500;
     b.ctx.emit({ type: 'break', target: e1, source: 0, element: 'Quantum' });
     expect(b.st.units[0].av).toBeCloseTo(500 - 0.12 * 10000 / b.st.units[0].spd, 3);

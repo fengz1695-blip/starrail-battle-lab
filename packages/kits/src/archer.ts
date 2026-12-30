@@ -29,6 +29,8 @@ export function archerKit(char: CharacterData): Kit {
     return Math.min(15, base + (e >= 5 ? 2 : 0));
   };
   const stateOf = (ctx: Ctx, self: number): ArcherState => modState<ArcherState>(ctx, self, id);
+  // The game data lists 技能點 -2 for 偽•螺旋劍/結束 (2 SP per cast).
+  const skillCost = Math.max(1, -(char.skills.skill?.sp ?? -1));
   const maxStacks = (ctx: Ctx, self: number): number => (eid(ctx, self) >= 6 ? 3 : 2);
   const exitState = (ctx: Ctx, self: number): void => {
     const st = stateOf(ctx, self);
@@ -82,7 +84,8 @@ export function archerKit(char: CharacterData): Kit {
       }
       if (eid(ctx, self) >= 1 && st.count === 3) ctx.changeSp(2, self);
       // Exit after 5 Skills, or when there are not enough Skill Points for another one.
-      if (st.count >= 5 || ctx.st.sp - 1 < 1) exitState(ctx, self);
+      const spAfter = ctx.st.sp + (char.skills.skill?.sp ?? -1);
+      if (st.count >= 5 || spAfter < skillCost) exitState(ctx, self);
       else ctx.touch(self);
     },
   };
@@ -99,9 +102,7 @@ export function archerKit(char: CharacterData): Kit {
       if (t === undefined) return;
       addCharge(ctx, self, sv(char, 'ult', l, 1));
       if (eid(ctx, self) >= 2) {
-        ctx.apply(t, { id: 'archer:e2', name: '未能實現的幸福', kind: 'debuff', stats: { Quantum_RES_PEN: 0.2 }, turns: 2 }, self);
-        ctx.implantWeakness(t, 'Quantum', self);
-        stateOf(ctx, self).e2Target = t;
+        ctx.apply(t, { id: 'archer:e2', name: '未能實現的幸福', kind: 'debuff', stats: { Quantum_RES_PEN: 0.2 }, turns: 2, implantedElements: ['Quantum'] }, self);
       }
       ctx.attack(self, t, { element: el, kind: 'ult', scaling: { ATK: sv(char, 'ult', l, 0) }, toughness: char.skills.ult?.toughness ?? 30, ...(eid(ctx, self) >= 4 ? { dmgBoost: 1.5 } : {}) }, 'ult', char.skills.ult?.name);
     },
@@ -129,10 +130,10 @@ export function archerKit(char: CharacterData): Kit {
     kind: 'technique',
     name: '千里眼',
     use: (ctx, self) => {
-      // 101507 千里眼 (params [2, 1]): 100% ATK Quantum to all enemies on entering battle, and gain 2 charge.
+      // 101507 千里眼 (params [2, 1]): 200% ATK Quantum to all enemies on entering battle, and gain 1 charge.
       const enemies = ctx.enemiesOf(self);
-      if (enemies.length) ctx.attack(self, enemies, { element: el, kind: 'technique', scaling: { ATK: 1 }, name: '千里眼' }, 'technique', '千里眼');
-      addCharge(ctx, self, 2);
+      if (enemies.length) ctx.attack(self, enemies, { element: el, kind: 'technique', scaling: { ATK: 2 }, name: '千里眼' }, 'technique', '千里眼');
+      addCharge(ctx, self, 1);
     },
   };
 
@@ -146,12 +147,12 @@ export function archerKit(char: CharacterData): Kit {
       const st = stateOf(ctx, self);
       if (st.justExited) return enemies.map((t) => ({ ability: 'basic', targets: [t] }));
       if (st.active) {
-        const out = ctx.st.sp >= 1 && st.count < 5 ? enemies.map((t) => ({ ability: 'skill', targets: [t] })) : [];
+        const out = ctx.st.sp >= skillCost && st.count < 5 ? enemies.map((t) => ({ ability: 'skill', targets: [t] })) : [];
         out.push({ ability: 'endCircuit', targets: [] });
         return out;
       }
       const out = enemies.map((t) => ({ ability: 'basic', targets: [t] }));
-      if (ctx.st.sp >= 1) out.push(...enemies.map((t) => ({ ability: 'skill', targets: [t] })));
+      if (ctx.st.sp >= skillCost) out.push(...enemies.map((t) => ({ ability: 'skill', targets: [t] })));
       return out;
     },
     ultOptions: (ctx, self) => ctx.enemiesOf(self).map((t) => ({ ability: 'ult', targets: [t] })),
@@ -160,10 +161,10 @@ export function archerKit(char: CharacterData): Kit {
       if (!enemies.length) return { ability: 'basic', targets: [] };
       const st = stateOf(ctx, self);
       if (st.active) {
-        if (ctx.st.sp >= 1 && st.count < 5) return { ability: 'skill', targets: [enemies[0]] };
+        if (ctx.st.sp >= skillCost && st.count < 5) return { ability: 'skill', targets: [enemies[0]] };
         return { ability: 'endCircuit', targets: [] };
       }
-      if (!st.justExited && ctx.st.sp >= 1) return { ability: 'skill', targets: [enemies[0]] };
+      if (!st.justExited && ctx.st.sp >= skillCost) return { ability: 'skill', targets: [enemies[0]] };
       return { ability: 'basic', targets: [enemies[0]] };
     },
     maxSp: () => 2,
@@ -173,19 +174,10 @@ export function archerKit(char: CharacterData): Kit {
       if (event.type === 'turnStart' && event.unit === self) {
         st.justExited = false;
         if (eid(ctx, self) >= 6) ctx.changeSp(1, self);
-        if (st.active && ctx.st.sp < 1) exitState(ctx, self);
-        if (st.e2Target >= 0) {
-          const t = st.e2Target;
-          if (!ctx.alive(t) || !ctx.status(t, 'archer:e2')) {
-            const enemy = ctx.def(t).enemy;
-            const u = ctx.unit(t);
-            if (enemy && !enemy.weaknesses.includes('Quantum')) u.extraWeaknesses = u.extraWeaknesses.filter((e) => e !== 'Quantum');
-            st.e2Target = -1;
-          }
-        }
+        if (st.active && ctx.st.sp < skillCost) exitState(ctx, self);
       }
       if (event.type === 'sp' && event.delta > 0 && ctx.st.sp >= 4) {
-        ctx.apply(self, { id: 'archer:a6', name: '守護者', kind: 'buff', stats: { CD: 1.2 }, turns: 1 }, self);
+        ctx.apply(self, { id: 'archer:a6', name: '守護者', kind: 'buff', stats: { CD: 1.2 }, turns: 1, skipTick: ctx.st.current === self }, self);
       }
       if (event.type === 'afterAttack' && event.unit !== self && ctx.def(event.unit).side === 'ally' && st.charge > 0) {
         const target = event.targets.find((t) => ctx.alive(t) && ctx.isEnemy(t)) ?? randomFoe(ctx, self);

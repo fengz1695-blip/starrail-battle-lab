@@ -115,8 +115,8 @@ function ygLv(ctx: Ctx, self: number, char: CharacterData, kind: SkillKind): num
   const e = eid(ctx, self);
   const base = skLevel(ctx, self, char, kind);
   if (kind === 'basic') return Math.min(10, base + (e >= 3 ? 1 : 0));
-  if (kind === 'ult') return Math.min(15, base + (e >= 5 ? 2 : 0));
-  return Math.min(15, base + (e >= 3 ? 2 : 0));
+  if (kind === 'skill') return Math.min(15, base + (e >= 3 ? 2 : 0));
+  return Math.min(15, base + (e >= 5 ? 2 : 0));
 }
 
 /** Elation Skill level: base 10, +1 at E3, +1 at E5 (capped at 15). */
@@ -200,7 +200,7 @@ function happyTrigger(ctx: Ctx, self: number, char: CharacterData, attacker: num
     element,
     kind: 'elation',
     elationScaling: mult,
-    punchlines: Math.max(0, ctx.st.punchlines),
+    punchlines: Math.max(certifiedBangerOf(ctx, attacker), certifiedBangerOf(ctx, self)),
     minElation: ctx.stats(self).ELATION ?? 0,
     name: '大吉大利',
   });
@@ -337,14 +337,20 @@ export function yaoguangKit(char: CharacterData): Kit {
     stats: (): Stats => ({ CD: A2_PARAMS[3] }),
     statsFrom: (ctx, self, pool) => {
       const st = stateOf(ctx, self);
+      const out: Stats = {};
       let add = 0;
       // A1 開屏有禮: SPD ≥ 120 → 歡愉度 +30%, +1% per SPD over 120 (up to 200 counted).
       const base = ctx.def(self).base.SPD ?? 0;
       const spd = base * (1 + (pool.SPD_P ?? 0)) + (pool.SPD_F ?? 0) + (pool.SPD_C ?? 0);
       if (spd >= A1_PARAMS[0] - 1e-9) add += A1_PARAMS[1] + Math.min(A1_PARAMS[4], spd - A1_PARAMS[0]) * A1_PARAMS[3];
-      // Field: own 歡愉度 rises by the same share applied to allies; E2 adds a flat +16%.
-      if (st.fieldTurns > 0) add += (pool.ELATION ?? 0) * fieldShare(ctx, self, char) + (eid(ctx, self) >= 2 ? E2_ELATION : 0);
-      return add > 0 ? { ELATION: add } : undefined;
+      // Field: own 歡愉度 rises by the same share applied to allies; E2 adds a flat +16% and
+      // raises her own SPD by 12% as well (syncFieldStatus applies it to the other allies).
+      if (st.fieldTurns > 0) {
+        add += (pool.ELATION ?? 0) * fieldShare(ctx, self, char) + (eid(ctx, self) >= 2 ? E2_ELATION : 0);
+        if (eid(ctx, self) >= 2) out.SPD_P = E2_SPD;
+      }
+      if (add > 0) out.ELATION = add;
+      return Object.keys(out).length ? out : undefined;
     },
     elationSkill: (ctx, self, punchlines) => {
       const l = elationLv(ctx, self);

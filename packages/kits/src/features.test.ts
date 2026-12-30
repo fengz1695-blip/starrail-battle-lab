@@ -37,7 +37,8 @@ describe('multi-phase boss', () => {
     expect(boss.broken).toBe(false);
     expect(boss.toughness).toBe(60);
     expect(boss.av).toBe(0);
-    expect(boss.extraNext).toBe(true);
+    expect(boss.extraNext).toBe(false);
+    expect(boss.resumeAv).toBeUndefined();
     expect(text(b)).toContain('進入第 2 階段');
     const next = advance(b, autoDriver({ ults: 'never' }));
     expect(next).toMatchObject({ kind: 'action', unit: 0 }); // acted immediately

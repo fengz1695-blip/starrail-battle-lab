@@ -37,6 +37,10 @@ export interface UnitState {
   extraToughnessMax?: number;
   /** Weaknesses added during battle (e.g. Silver Wolf's Skill); combined with `EnemyDef.weaknesses`. */
   extraWeaknesses: import('./types.ts').Element[];
+  /** Weaknesses explicitly added via `Ctx.implantWeakness` (independent of timed status implants). */
+  manualWeaknesses?: import('./types.ts').Element[];
+  /** Weaknesses currently derived from active `StatusInstance.implantedElements` on this unit. */
+  statusImplantedWeaknesses?: import('./types.ts').Element[];
   /** Current phase index of a multi-phase enemy (0-based). */
   phase: number;
   alive: boolean;
@@ -56,6 +60,8 @@ export interface UnitState {
   extraNext: boolean;
   /** Optional action-value distance for a scheduled extra turn (e.g. Khaslana's 8 extra turns); defaults to 0. */
   scheduledExtraAv?: number;
+  /** Natural action bar remaining when an out-of-turn immediate extra turn overwrote av; restored when it ends. */
+  resumeAv?: number;
   /** Dynamic summon/memosprite owner index (defaults to `UnitDef.master`; updated e.g. when 丹恆•騰荒 switches 【同袍】). */
   master?: number;
   /** Action-advance fraction for the unit's next natural turn, accumulated while it is acting. */
@@ -63,6 +69,8 @@ export interface UnitState {
   turns: number;
   /** Total damage this unit has dealt to the other side. */
   damageDealt: number;
+  /** Non-true damage this unit has dealt to the other side (for Aha Instant non-true damage tallies). */
+  nonTrueDamageDealt: number;
   /** True after a memosprite has been summoned at least once in this battle. */
   summonedOnce?: boolean;
 }

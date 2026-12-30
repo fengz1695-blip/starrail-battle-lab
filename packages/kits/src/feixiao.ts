@@ -14,6 +14,8 @@ interface FeixiaoState {
   attackCount: number;
   /** Turn (`turnSeq`) of the last talent follow-up trigger; at most one trigger per turn. */
   fuaTurn: number;
+  /** Turn (`turnSeq`) in which a talent follow-up was last launched (automatic or Skill-forced) — 天通 (A2). */
+  launchedTurn: number;
   /** The turn (`turnSeq`) the E2 follow-up count belongs to (resets each turn). */
   e2Turn: number;
   /** E2: 飛黃 points gained from ally follow-up attacks this turn (max 6). */
@@ -28,6 +30,8 @@ interface FeixiaoState {
   started: boolean;
   /** The technique was used: entering battle grants 1 飛黃 and each wave start deals Wind DMG. */
   tech: boolean;
+  /** Technique multiplier: 200% + 100% per enemy pulled in beyond the first (capped at 1000%). */
+  techMult: number;
 }
 
 export function feixiaoKit(char: CharacterData): Kit {
@@ -48,7 +52,7 @@ export function feixiaoKit(char: CharacterData): Kit {
 
   /** Gain `n` points of 飛黃 (stored in the energy pool, capped at maxEnergy = 12). */
   const gainAureus = (ctx: Ctx, self: number, n: number): void => {
-    if (n > 0) ctx.restoreEnergy(self, n, '飛黃');
+    if (n > 0) ctx.restoreEnergy(self, n, '飛黃', true);
   };
 
   /** Count one attack by an ally target: every params[1] (=2) attacks grant 1 飛黃 (talent 雷狩). */
@@ -66,6 +70,9 @@ export function feixiaoKit(char: CharacterData): Kit {
   const launchTalentFua = (ctx: Ctx, self: number, preferred: number | undefined): void => {
     const target = preferred !== undefined && preferred >= 0 && ctx.alive(preferred) && ctx.isEnemy(preferred) ? preferred : randomFoe(ctx, self);
     if (target < 0) return;
+    // 天通 (A2) counts a turn as "launched a talent follow-up" whichever way it was launched
+    // (the once-per-turn trigger or the Skill's forced instance); the per-turn gate is `fuaTurn`.
+    stateOf(ctx, self).launchedTurn = ctx.st.turnSeq;
     ctx.queueFua(self, 'talentFua', [target]);
   };
 
@@ -164,16 +171,17 @@ export function feixiaoKit(char: CharacterData): Kit {
     name: char.skills.technique?.name,
     use: (ctx, self) => {
       // 陷鋒 (Onrush): entering battle grants 1 飛黃, and at the start of every wave she deals
-      // 200% ATK Wind DMG to all enemies, guaranteed CRIT. The out-of-combat enemy pull-in and its
-      // up-to-1000% multiplier bonus are not modelled.
+      // 200% ATK Wind DMG to all enemies, guaranteed CRIT. For each enemy pulled in beyond the first
+      // the multiplier rises by 100% (up to 1000%); the pull-in itself is out-of-combat, so the number
+      // of enemies on the field when the battle starts stands in for it.
       stateOf(ctx, self).tech = true;
-      ctx.note('秘技：進入戰鬥時獲得1點【飛黃】，且每個波次開始對敵方全體造成200%攻擊力的風屬性傷害（必定暴擊）');
+      ctx.note('秘技：進入戰鬥時獲得1點【飛黃】，且每個波次開始對敵方全體造成200%攻擊力的風屬性傷害（必定暴擊；入場敵人每多1名倍率+100%，上限1000%）');
     },
   };
   /** The technique's wave-start damage (first wave at battleStart, later waves at waveStart). */
   const techniqueWave = (ctx: Ctx, self: number): void => {
     const enemies = ctx.enemiesOf(self);
-    if (enemies.length) ctx.attack(self, enemies, atkHit(el, 'technique', 2.0, 0, { forcedCrit: true, name: char.skills.technique?.name }), 'technique', char.skills.technique?.name);
+    if (enemies.length) ctx.attack(self, enemies, atkHit(el, 'technique', stateOf(ctx, self).techMult, 0, { forcedCrit: true, name: char.skills.technique?.name }), 'technique', char.skills.technique?.name);
   };
 
   /** The Talent's follow-up attack (雷狩): used by the once-per-turn trigger and by the Skill. */
@@ -203,8 +211,9 @@ export function feixiaoKit(char: CharacterData): Kit {
   return {
     id,
     name: char.name,
-    createState: (): FeixiaoState => ({ attackCount: 0, fuaTurn: -1, e2Turn: 0, e2Count: 0, inUlt: false, ultTargetBroken: false, e1Stacks: 0, started: false, tech: false }),
+    createState: (): FeixiaoState => ({ attackCount: 0, fuaTurn: -1, launchedTurn: -1, e2Turn: 0, e2Count: 0, inUlt: false, ultTargetBroken: false, e1Stacks: 0, started: false, tech: false, techMult: 2 }),
     meterLabel: '飛黃',
+    specialGauge: { label: '飛黃', ultThreshold: 6, maxCap: 12, acceptsExternalEnergy: false, activateFillAmount: 12 },
     // 飛黃 is not ordinary Energy: nothing regenerates through abilities, being hit or kills.
     energyGain: () => 0,
     // The Ultimate unlocks at 6 飛黃 (of 12).
@@ -259,6 +268,7 @@ export function feixiaoKit(char: CharacterData): Kit {
           gainAureus(ctx, self, 3);
           if (st.tech) {
             gainAureus(ctx, self, 1);
+            st.techMult = Math.min(10, 1 + ctx.enemiesOf(self).length);
             techniqueWave(ctx, self);
           }
           return;
@@ -270,8 +280,8 @@ export function feixiaoKit(char: CharacterData): Kit {
         case 'turnStart': {
           if (event.unit !== self) return;
           // 天通 (A2): at her turn start, if no talent follow-up was launched during the previous
-          // turn, count 1 attack toward the 飛黃 requirement.
-          if (st.fuaTurn !== ctx.st.turnSeq - 1) countAttack(ctx, self);
+          // turn (automatic or Skill-forced), count 1 attack toward the 飛黃 requirement.
+          if (st.launchedTurn !== ctx.st.turnSeq - 1) countAttack(ctx, self);
           return;
         }
         case 'afterAttack': {

@@ -275,6 +275,17 @@ export function rappaKit(char: CharacterData): Kit {
         if (eid(ctx, self) >= 6) addCharges(ctx, self, 5);
         return;
       }
+      if (event.type === 'unitDown' && event.unit === self) {
+        // Being defeated ends 【結印】: the E4 team SPD buff ends with it (no E1 Energy refund).
+        const st = stateOf(ctx, self);
+        if (st.seal) {
+          st.seal = false;
+          st.ink = 0;
+          ctx.removeStatus(self, 'rappa:seal');
+          for (const a of ctx.alliesOf(self)) ctx.removeStatus(a, 'rappa:e4');
+        }
+        return;
+      }
       if (event.type !== 'break' || !ctx.alive(self) || !ctx.isEnemy(event.target)) return;
       // Talent: every Weakness Break (by anyone) grants 1 charge (cap 10, E6 15).
       addCharges(ctx, self, 1);

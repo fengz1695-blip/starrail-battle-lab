@@ -174,6 +174,40 @@ describe('Hyacine (1409) and the memosprite 小伊卡', () => {
     expect(e4.st.units[1].hp - hp4).toBeCloseTo((e4.st.units[0].maxHp * 0.08 + 160) * (1 + 0.25 + 0.24), 3);
   });
 
+  it('小伊卡 inherits percent zones without E4; 獻予「天空」之詩 reads 德謬歌 Lv6; E6 RES PEN reaches memosprites', () => {
+    // (a) 小伊卡: ATK_P / HP_P zones scale 風堇's base ATK and the derived Max HP for every eidolon level.
+    const c = make();
+    const i = ica(c);
+    act(c, 0, { ability: 'skill', targets: [] });
+    const atk0 = c.ctx.stats(i).ATK!;
+    const def0 = c.ctx.stats(i).DEF!;
+    const hp0 = c.st.units[i].maxHp;
+    c.ctx.apply(i, { id: 'test:zones', name: '測試', kind: 'buff', stats: { ATK_P: 0.5, DEF_P: 0.5, HP_P: 0.5 }, manualTurns: true }, i);
+    expect(c.ctx.stats(i).ATK).toBeCloseTo(atk0 * 1.5, 3);
+    expect(c.ctx.stats(i).DEF).toBeCloseTo(def0 * 1.5, 3);
+    expect(c.st.units[i].maxHp).toBeCloseTo(hp0 * 1.5, 3);
+
+    // (b) 獻予「天空」之詩: 德謬歌's memosprite skill Lv6 = +72% (not 昔漣's own Skill level → +100.8%).
+    const b = make([hyacine(), { characterId: '1415', technique: false }, ally]);
+    b.st.units[2].hp = b.st.units[2].maxHp * 0.4;
+    b.ctx.apply(0, { id: 'cyrene:skyPoem', name: '獻予「天空」之詩', kind: 'buff', maxStacks: 99, manualTurns: true }, 0);
+    const sky = b.ctx.status(0, 'cyrene:skyPoem');
+    if (sky) sky.stacks = 2; // one stack is spent when the Skill starts; the status stays for the heal
+    act(b, 0, { ability: 'skill', targets: [] });
+    const heal = (maxHp(b) * 0.08 + 160) * 1.25;
+    expect(st(b).pool).toBeCloseTo(heal * 1.72, 3);
+
+    // (c) E6: 我方全體目標 includes deployed memosprites (衣匠) as well as characters.
+    const e6 = make([hyacine({ eidolon: 6 }), { characterId: '1402', technique: false }]);
+    const memo = e6.defs.findIndex((d) => d.memosprite && d.master === 1);
+    expect(memo).toBeGreaterThanOrEqual(0);
+    act(e6, 1, { ability: 'skill', targets: [] }); // Aglaea summons 衣匠
+    expect(e6.st.units[memo].deployed).toBe(true);
+    ultNow(e6);
+    expect(e6.ctx.status(1, 'hyacine:e6')?.stats?.RES_PEN).toBeCloseTo(0.2, 9);
+    expect(e6.ctx.status(memo, 'hyacine:e6')?.stats?.RES_PEN).toBeCloseTo(0.2, 9);
+  });
+
   it('runs a full auto battle without errors (summon, ultimate, extra turns, 小伊卡 skill)', () => {
     const b = make([hyacine(), ally]);
     const driver = autoDriver();

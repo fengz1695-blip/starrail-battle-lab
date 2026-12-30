@@ -54,6 +54,9 @@ const MYSTERY_VULN = 'evernight:mysteryVuln';
 const MYSTERY_DMG = 'evernight:mysteryDmg';
 const SKILL_CD = 'evernight:skillCd';
 const EXIT_SPD = 'evernight:exitSpd';
+/** 昔漣 獻予「歲月」之詩 status (whole battle). */
+export const EVERNIGHT_POEM = 'evernight:poem';
+const EVERNIGHT_POEM_MOTES = 1;
 
 // ---------------------------------------------------------------------------------------------
 // Raw tables (level-major; row n = level n)
@@ -117,10 +120,26 @@ interface EvernightState {
   skillTurns: number;
   /** Technique 願有冷雨落下 pending at battle start. */
   tech: boolean;
+  /** 獻予「歲月」之詩: 德謬歌's memosprite-skill level when cast (0 = inactive). */
+  poemLv: number;
 }
 
 function stateOf(ctx: Ctx, self: number): EvernightState {
   return modState<EvernightState>(ctx, self, EVERNIGHT_KIT_ID);
+}
+
+const poemNum = (l: number): number => Math.min(10, Math.max(1, l));
+/** 1141524 獻予「歲月」之詩: 迷夢 damage bonus / Skill CRIT DMG share per level. */
+const poemDreamDmg = (l: number): number => 0.09 + 0.018 * (poemNum(l) - 1);
+const poemSkillCdShare = (l: number): number => 0.06 + 0.012 * (poemNum(l) - 1);
+
+/** 昔漣 獻予「歲月」之詩: 迷夢 damage +, Skill/Ultimate extra 憶質, Skill CRIT DMG share for the battle. */
+export function evernightApplyPoem(ctx: Ctx, target: number, poemLv: number, source = -1): void {
+  if (!ctx.alive(target)) return;
+  const st = stateOf(ctx, target);
+  st.poemLv = poemNum(Math.round(poemLv));
+  ctx.apply(target, { id: EVERNIGHT_POEM, name: '獻予「歲月」之詩', kind: 'buff', manualTurns: true, durationLabel: '整場生效' }, source);
+  ctx.touch(target);
 }
 
 function nightOf(ctx: Ctx, master: number): number {
@@ -161,14 +180,16 @@ function evernightLv(ctx: Ctx, self: number, char: CharacterData, kind: SkillKin
   return Math.min(15, base + (e >= 5 ? 2 : 0));
 }
 
-/** 憖靈技 level of 「長夜」: base 6, +1 at E5. */
-function memoSkillLv(ctx: Ctx, master: number): number {
-  return Math.min(10, MEMO_BASE_LEVEL + (eid(ctx, master) >= 5 ? 1 : 0));
+/** 憖靈技 level of 「長夜」: base 6, +1 at E5 (`skillLevels.skill` overrides the base). */
+function memoSkillLv(ctx: Ctx, master: number, night: number): number {
+  const base = ctx.def(night).skillLevels?.skill ?? MEMO_BASE_LEVEL;
+  return Math.min(10, base + (eid(ctx, master) >= 5 ? 1 : 0));
 }
 
-/** 憖靈天賦 level of 「長夜」: base 6, +1 at E3. */
-function memoTalentLv(ctx: Ctx, master: number): number {
-  return Math.min(10, MEMO_BASE_LEVEL + (eid(ctx, master) >= 3 ? 1 : 0));
+/** 憖靈天賦 level of 「長夜」: base 6, +1 at E3 (`skillLevels.talent` overrides the base). */
+function memoTalentLv(ctx: Ctx, master: number, night: number): number {
+  const base = ctx.def(night).skillLevels?.talent ?? MEMO_BASE_LEVEL;
+  return Math.min(10, base + (eid(ctx, master) >= 3 ? 1 : 0));
 }
 
 /** Motes needed for 迷夢，流失，如露 / the control immunity (Talent params[5]). */
@@ -192,13 +213,13 @@ function gainMotes(ctx: Ctx, self: number, char: CharacterData, amount: number):
   requestNight(ctx, self);
 }
 
-/** 天賦: 若憖靈「長夜」在場，使其立即行動 (once per 迷夢). */
+/** 天賦: 若憖靈「長夜」在場，使其立即行動 (100% action advance, once per 迷夢). */
 function requestNight(ctx: Ctx, self: number): void {
   const st = stateOf(ctx, self);
   const night = nightOnField(ctx, self);
   if (night < 0 || st.triggered) return;
   st.triggered = true;
-  ctx.extraTurn(night);
+  ctx.advance(night, 1);
   ctx.note(`天賦·今夜與我同行：【憶質】${st.motes} 點 → 「長夜」立即行動`);
 }
 
@@ -251,7 +272,9 @@ function applySkillBuff(ctx: Ctx, self: number, char: CharacterData): void {
   for (const a of ctx.alliesOf(self)) {
     if (a !== self && getCharacter(ctx.def(a).key.split(':')[0])?.path === 'Remembrance') remembrancers += 1;
   }
-  const value = (ctx.stats(self).CD ?? 0) * sv(char, 'skill', l, 0) + A6_PARAMS[Math.min(A6_PARAMS.length - 1, remembrancers - 1)];
+  const st = stateOf(ctx, self);
+  const cdShare = sv(char, 'skill', l, 0) + (st.poemLv > 0 ? poemSkillCdShare(st.poemLv) : 0);
+  const value = (ctx.stats(self).CD ?? 0) * cdShare + A6_PARAMS[Math.min(A6_PARAMS.length - 1, remembrancers - 1)];
   for (const m of alliedMemosprites(ctx, self)) {
     ctx.apply(m, { id: SKILL_CD, name: '白晝悄然離去', kind: 'buff', stats: { CD: value }, manualTurns: true, durationLabel: '長夜月回合開始時遞減' }, self);
   }
@@ -315,13 +338,16 @@ function nightStats(ctx: Ctx, self: number, char: CharacterData): Stats | undefi
   return out;
 }
 
-function nightStatsFrom(ctx: Ctx, self: number, pool: Readonly<Stats>): Stats | undefined {
+function nightStatsFrom(ctx: Ctx, self: number, pool: Readonly<Stats>, char: CharacterData): Stats | undefined {
   const master = ctx.def(self).master ?? -1;
   if (master < 0) return undefined;
   const md = ctx.def(master);
+  const hpBase = (ctx.unit(master).maxHp ?? 0) * sv(char, 'talent', evernightLv(ctx, master, char, 'talent'), 4);
   return {
     ATK_C: md.base.ATK * (pool.ATK_P ?? 0),
     DEF_C: md.base.DEF * (pool.DEF_P ?? 0),
+    // base.HP is 0; percentage Max HP buffs scale the derived Max HP.
+    HP_C: hpBase * (pool.HP_P ?? 0),
   };
 }
 
@@ -337,7 +363,7 @@ export function evernightMemospriteAura(): Module {
     stats: (ctx, self) => {
       const e = evernightEidolon(ctx);
       if (!evernightAlive(ctx) || e < 4) return undefined;
-      return { BE: E4_BE + (ctx.def(self).kit.id === NIGHT_KIT_ID ? E4_NIGHT_BE : 0) };
+      return { BREAK_EFF: E4_BE + (ctx.def(self).kit.id === NIGHT_KIT_ID ? E4_NIGHT_BE : 0) };
     },
     modifyHit: (ctx, self, mods, target) => {
       if (!ctx.isEnemy(target) || evernightEidolon(ctx) < 1) return;
@@ -364,7 +390,7 @@ export function evernightAllyAura(): Module {
 function castDream(ctx: Ctx, master: number, night: number): void {
   if (!ctx.alive(master) || !ctx.unit(night).alive) return;
   const st = stateOf(ctx, master);
-  const row = DREAM[memoSkillLv(ctx, master) - 1];
+  const row = DREAM[memoSkillLv(ctx, master, night) - 1];
   if (st.motes < row[2]) return;
   const name = '迷夢，流失，如露';
   const foes = ctx.enemiesOf(night);
@@ -372,10 +398,11 @@ function castDream(ctx: Ctx, master: number, night: number): void {
   const spent = st.motes;
   // 主目標: the enemy 長夜月 attacked last (else the first enemy).
   const mainTarget = st.lastTarget >= 0 && foes.includes(st.lastTarget) ? st.lastTarget : foes[0];
+  const poemDmg = st.poemLv > 0 ? poemDreamDmg(st.poemLv) : 0;
   for (const t of foes) {
     if (!ctx.alive(t)) continue;
     const main = t === mainTarget;
-    ctx.attack(night, t, { element: 'Ice', kind: 'fua', scaling: { HP: (main ? row[0] : row[1]) * spent }, toughness: DREAM_TOUGHNESS / Math.max(1, foes.length), name: main ? `${name}·主目標` : `${name}·其他` }, 'fua', name);
+    ctx.attack(night, t, { element: 'Ice', kind: 'fua', scaling: { HP: (main ? row[0] : row[1]) * spent }, toughness: DREAM_TOUGHNESS / Math.max(1, foes.length), ...(poemDmg > 0 ? { dmgBoost: poemDmg } : {}), name: main ? `${name}·主目標` : `${name}·其他` }, 'fua', name);
   }
   st.lastSpent = spent;
   // 施放後，消耗全部【憶質】 (motes gained by the cast itself, e.g. A4, are kept; E6 returns 30% of the spent ones).
@@ -405,7 +432,7 @@ export function evernightNightDef(masterIndex: number, level: number, char: Char
       const master = ctx.def(night).master ?? -1;
       if (master < 0 || !ctx.alive(master) || !ctx.unit(night).alive) return;
       const st = stateOf(ctx, master);
-      const row = RECALL[memoSkillLv(ctx, master) - 1];
+      const row = RECALL[memoSkillLv(ctx, master, night) - 1];
       const foes = ctx.enemiesOf(night);
       const t = st.lastTarget >= 0 && foes.includes(st.lastTarget) ? st.lastTarget : foes[0];
       if (t === undefined) return;
@@ -428,21 +455,21 @@ export function evernightNightDef(masterIndex: number, level: number, char: Char
 
   const canDream = (ctx: Ctx, night: number): boolean => {
     const master = ctx.def(night).master ?? -1;
-    return master >= 0 && !ctx.unit(master).statuses.some((s) => s.control === 'frozen' || s.control === 'stun') && stateOf(ctx, master).motes >= DREAM[memoSkillLv(ctx, master) - 1][2];
+    return master >= 0 && !ctx.unit(master).statuses.some((s) => s.control === 'frozen' || s.control === 'stun') && stateOf(ctx, master).motes >= DREAM[memoSkillLv(ctx, master, night) - 1][2];
   };
 
   const kit: Kit = {
     id: NIGHT_KIT_ID,
     name: '長夜',
     stats: (ctx, self) => nightStats(ctx, self, char),
-    statsFrom: (ctx, self, pool) => nightStatsFrom(ctx, self, pool),
+    statsFrom: (ctx, self, pool) => nightStatsFrom(ctx, self, pool, char),
     // 孤獨，浮游，漆黑: 「長夜」免疫控制類負面狀態.
     immune: (_ctx, _self, spec) => spec.kind === 'control',
     // 孤獨，浮游，漆黑: 「長夜」在場時，長夜月和「長夜」造成的傷害提高.
     modifyHit: (ctx, self, mods, target) => {
       if (!ctx.isEnemy(target)) return;
       const master = ctx.def(self).master ?? -1;
-      if (master >= 0) mods.dmgBoost += NIGHT_TALENT[memoTalentLv(ctx, master) - 1];
+      if (master >= 0) mods.dmgBoost += NIGHT_TALENT[memoTalentLv(ctx, master, self) - 1];
     },
     abilities: { recall, dream },
     options: (ctx, self) => [{ ability: canDream(ctx, self) ? 'dream' : 'recall', targets: [] }],
@@ -515,6 +542,8 @@ export function evernightKit(char: CharacterData): Kit {
       // 施放時，獲得 2 點【憶質】，若處於【至暗之謎】狀態，額外獲得 12 點.
       gainMotes(ctx, self, char, Math.round(sv(char, 'skill', l, 1)) + (st.charges > 0 ? Math.round(sv(char, 'skill', l, 4)) : 0));
       a2OnSkill(ctx, self);
+      // 獻予「歲月」之詩: 施放戰技後額外獲得 1 點【憶質】.
+      if (st.poemLv > 0) gainMotes(ctx, self, char, EVERNIGHT_POEM_MOTES);
     },
   };
 
@@ -534,6 +563,8 @@ export function evernightKit(char: CharacterData): Kit {
       }
       enterMystery(ctx, self, char);
       a2OnSkill(ctx, self);
+      // 獻予「歲月」之詩: 施放終結技後額外獲得 1 點【憶質】.
+      if (stateOf(ctx, self).poemLv > 0) gainMotes(ctx, self, char, EVERNIGHT_POEM_MOTES);
     },
   };
 
@@ -550,7 +581,7 @@ export function evernightKit(char: CharacterData): Kit {
   return {
     id,
     name: char.name,
-    createState: (): EvernightState => ({ motes: 0, charges: 0, triggered: false, lastTarget: -1, lossMark: {}, attackSeq: 0, lastSpent: 0, skillTurns: 0, tech: false }),
+    createState: (): EvernightState => ({ motes: 0, charges: 0, triggered: false, lastTarget: -1, lossMark: {}, attackSeq: 0, lastSpent: 0, skillTurns: 0, tech: false, poemLv: 0 }),
     abilities: { basic, skill, ult, technique },
     options: (ctx, self): ActionCommand[] => {
       const out: ActionCommand[] = ctx.enemiesOf(self).map((t) => ({ ability: 'basic', targets: [t] }));
@@ -569,6 +600,12 @@ export function evernightKit(char: CharacterData): Kit {
     stats: (ctx, self): Stats => ({ CR: A2_PARAMS[0], ...(eid(ctx, self) >= 2 ? { CD: E2_CD } : {}) }),
     // 16+ motes or 【至暗之謎】: immune to control.
     immune: (ctx, self, spec) => spec.kind === 'control' && controlImmune(ctx, self, char),
+    // 孤獨，浮游，漆黑: 「長夜」在場時，長夜月造成的傷害提高（與「長夜」自身的份相同）.
+    modifyHit: (ctx, self, mods, target) => {
+      if (!ctx.isEnemy(target)) return;
+      const night = nightOnField(ctx, self);
+      if (night >= 0) mods.dmgBoost += NIGHT_TALENT[memoTalentLv(ctx, self, night) - 1];
+    },
     on: (event, ctx, self) => {
       const st = stateOf(ctx, self);
       switch (event.type) {
@@ -584,6 +621,23 @@ export function evernightKit(char: CharacterData): Kit {
             gainMotes(ctx, self, char, TECHNIQUE_MOTES);
           }
           break;
+        case 'waveStart': {
+          // 【至暗之謎】: new wave enemies also take +VULN while the state is active.
+          if (ctx.alive(self) && ctx.status(self, MYSTERY)) {
+            const vuln = sv(char, 'ult', evernightLv(ctx, self, char, 'ult'), 3);
+            for (const t of ctx.enemiesOf(self)) {
+              if (ctx.alive(t)) ctx.apply(t, { id: MYSTERY_VULN, name: '至暗之謎', kind: 'debuff', stats: { VULN: vuln }, manualTurns: true, durationLabel: '至暗之謎期間' }, self);
+            }
+          }
+          break;
+        }
+        case 'enemyEnter': {
+          if (ctx.alive(self) && ctx.status(self, MYSTERY) && ctx.isEnemy(event.unit) && ctx.alive(event.unit)) {
+            const vuln = sv(char, 'ult', evernightLv(ctx, self, char, 'ult'), 3);
+            ctx.apply(event.unit, { id: MYSTERY_VULN, name: '至暗之謎', kind: 'debuff', stats: { VULN: vuln }, manualTurns: true, durationLabel: '至暗之謎期間' }, self);
+          }
+          break;
+        }
         case 'turnStart':
           if (event.unit === self) {
             // 加速效果無法疊加，長夜月下個回合開始時移除.

@@ -94,9 +94,9 @@ describe('Robin • Summeretto (1512) and the 晴空樂手 memosprites', () => {
     expect(st(b).atmo).toBe(12);
     expect(b.st.units[paddy].deployed).toBe(true);
     expect(st(b).fever).toBe(true);
-    // Fever statuses: ally DEF ignore 15% + 12 × 0.5% = 21%, enemy vulnerability 8% × 3 members = 24%, Fever DMG 60% + 12×2% = 84%.
+    // Fever statuses: ally DEF ignore 15% + 12 × 0.5% = 21%, enemy vulnerability for 3 晴空樂手 = 16% (Lv6 params[4], not 8% × 3), Fever DMG 60% + 12×2% = 84%.
     expect(b.ctx.status(1, 'robinSummer:field')?.stats?.DEF_PEN).toBeCloseTo(0.21, 9);
-    expect(b.ctx.status(f, 'robinSummer:feverVuln')?.stats?.VULN).toBeCloseTo(0.24, 9);
+    expect(b.ctx.status(f, 'robinSummer:feverVuln')?.stats?.VULN).toBeCloseTo(0.16, 9);
     expect(b.ctx.status(0, 'robinSummer:feverDmg')?.stats?.DMG_P).toBeCloseTo(0.84, 9);
     expect(b.ctx.status(bessie, 'robinSummer:feverDmg')?.stats?.DMG_P).toBeCloseTo(0.84, 9);
     // 晴空樂手 and the 140-SPD countdown are on the action bar: SPD = 180% of Robin's SPD.
@@ -161,9 +161,34 @@ describe('Robin • Summeretto (1512) and the 晴空樂手 memosprites', () => {
     const atmo0 = st(b).atmo;
     act(b, h, { ability: 'basic', targets: [f] });
     expect(st(b).atmo - atmo0).toBe(3); // 1 + 2 extra from 特邀嘉賓
+    expect(b.ctx.status(h, 'robinSummer:guest')?.remaining).toBe(1); // decremented at the holder's turn start, not turn end
+    const atmo1 = st(b).atmo;
+    act(b, h, { ability: 'basic', targets: [f] });
+    expect(b.ctx.status(h, 'robinSummer:guest')).toBeUndefined(); // second turn start: 1 → 0, removed
+    expect(st(b).atmo - atmo1).toBe(1); // no more 特邀嘉賓 bonus
     // Only other allies can be chosen.
     const opts = b.defs[0].kit.ultOptions?.(b.ctx, 0) ?? [];
     expect(opts.every((o) => o.targets[0] !== 0)).toBe(true);
+  });
+
+  it('【特邀嘉賓】 restriction: the holder cannot advance other allies while the status is held', () => {
+    const b = make([robin(), { characterId: '1101', technique: false }, xueyi]);
+    const bronya = 1;
+    const seele = 2;
+    b.ctx.apply(bronya, { id: 'robinSummer:guest', name: '特邀嘉賓', kind: 'buff', turns: 2 }, 0);
+    b.st.sp = 3;
+    const spd = b.ctx.stats(seele).SPD ?? 1;
+    onlyTurn(b, bronya);
+    b.st.units[seele].av = 300;
+    advance(b, { ults: () => [], action: () => ({ ability: 'skill', targets: [seele] }) });
+    expect(b.st.units[seele].av).toBeCloseTo(300, 6); // Bronya's 100% advance is blocked
+    // Once the status is gone, the same Skill advances Seele normally.
+    b.ctx.removeStatus(bronya, 'robinSummer:guest');
+    b.ctx.touch(bronya);
+    onlyTurn(b, bronya);
+    b.st.units[seele].av = 300;
+    advance(b, { ults: () => [], action: () => ({ ability: 'skill', targets: [seele] }) });
+    expect(b.st.units[seele].av).toBeCloseTo(300 - b.rules.cycleAv / spd, 5);
   });
 
   it('A1 gives the ally that grants 氣氛 an ATK (Max HP share) or CRIT DMG buff; A2 【律動】 restores 3 Energy on the first 氣氛 gain of a turn', () => {
@@ -227,13 +252,19 @@ describe('Robin • Summeretto (1512) and the 晴空樂手 memosprites', () => {
     st(e2).atmo = 69;
     act(e2, 1, { ability: 'basic', targets: [foe(e2)] });
     expect(st(e2).atmo).toBe(70); // 69 + 1 capped at 50 + 20
+    // E2 also applies when an ally's ability cast is the first 氣氛 gain of the turn: Basic 1 + 2 = 3.
+    st(e2).atmo = 0;
+    st(e2).atmoTurn = -1;
+    act(e2, 1, { ability: 'basic', targets: [foe(e2)] });
+    expect(st(e2).atmo).toBe(3);
     // E4: entering Fever adds 12 氣氛 and raises 晴空樂手 SPD by 20% + 氣氛 × 0.5%.
     const e4 = make([robin({ eidolon: 4 }), xueyi]);
     enterFeverNow(e4);
-    expect(st(e4).atmo).toBe(12 + 12);
+    // 11 + (1 + 2 from E2: the ally's Basic is the first ability of the turn) = 14; E4 then adds 12 → 26.
+    expect(st(e4).atmo).toBe(26);
     const bessie = ix(e4, R.bessie);
     const baseSpd = e4.ctx.stats(0).SPD! * 1.8;
-    expect(e4.ctx.stats(bessie).SPD).toBeCloseTo(baseSpd * (1 + 0.2 + 24 * 0.005), 6);
+    expect(e4.ctx.stats(bessie).SPD).toBeCloseTo(baseSpd * (1 + 0.2 + 26 * 0.005), 6);
     // E6: the first Fever entry restores 140 Energy, the recital deals double damage and the Ultimate stores one cast.
     const e6 = make([robin({ eidolon: 6 }), xueyi]);
     e6.st.units[0].energy = 20;

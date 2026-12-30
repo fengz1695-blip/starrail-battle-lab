@@ -18,13 +18,15 @@ const workerScope = self as unknown as {
 workerScope.onmessage = async (event) => {
   const { requestId, config, options } = event.data;
   try {
-    const { loadEnemyDataForIds } = await import('../../../packages/data/src/index.ts');
+    const { loadCharacterDataForIds, loadEnemyDataForIds } = await import('../../../packages/data/src/index.ts');
     const { loadEnemyWikiData } = await import('../../../packages/data/src/enemyWiki-loader.ts');
     const { loadCharacterKits } = await import('../../../packages/kits/src/registry.ts');
+    const teamIds = config.team.map((member) => member.characterId);
     await Promise.all([
+      loadCharacterDataForIds(teamIds),
       loadEnemyDataForIds(config.enemies.map((enemy) => enemy.enemyId)),
       loadEnemyWikiData(),
-      loadCharacterKits(config.team.map((member) => member.characterId)),
+      loadCharacterKits(teamIds),
     ]);
     const { optimizeActions } = await import('../../../packages/optimizer/src/index.ts');
     const result = optimizeActions(config, options);

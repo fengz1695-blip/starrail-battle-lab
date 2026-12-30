@@ -1,6 +1,6 @@
-import { changeSp, createContext, gainEnergy, maxEnergyOf, onAttackCompleted, resync, takeToughness, tickBreakControl, tickDot, tickHot } from './combat.ts';
+import { changeSp, createContext, gainEnergy, maxEnergyOf, onAttackCompleted, resync, syncImplantedWeaknesses, takeToughness, tickBreakControl, tickDot, tickHot } from './combat.ts';
 import { alive, blocked, cannotAct, emit, foes, isOffField, push, stats, touch, type Battle, type ResolvedOptions } from './internal.ts';
-import type { ActionCommand, Ability, Ctx, Rules, UnitDef } from './kit.ts';
+import type { ActionCommand, Ability, AssistCommand, Ctx, Rules, UnitDef } from './kit.ts';
 import { makeRng } from './rng.ts';
 import type { StatusInstance } from './status.ts';
 import type { BattleState } from './state.ts';
@@ -43,6 +43,8 @@ export interface BattleOptions {
   /** Seed for crit rolls. */
   seed?: number;
   critMode?: 'roll' | 'expectation';
+  /** `auto` (default): Assist Skills fire via kit auto-rules. `manual`: controlled exclusively via `Driver.assists`. */
+  assistMode?: 'auto' | 'manual';
   /** Record the battle log. Turn off for bulk search. */
   log?: boolean;
   /** Stop after this many decisions, whatever the state. Safety net against infinite loops. */
@@ -76,6 +78,8 @@ export interface BattleOptions {
 export interface Driver {
   /** Called before `nextUnit`'s turn begins and again after each ultimate. Return ultimates to use now, in order. */
   ults?: (b: Battle, nextUnit: number) => UltCommand[];
+  /** Optional window callback for Assist Skills (`assistMode: 'manual'`), checked when no ultimate cuts in. */
+  assists?: (b: Battle, nextUnit: number) => AssistCommand[];
   /** Called when it is `unit`'s turn. */
   action: (b: Battle, unit: number) => ActionCommand;
 }
@@ -89,6 +93,7 @@ export type Outcome = 'win' | 'lose' | 'limit';
 
 export type StepResult =
   | { kind: 'ult'; unit: number; ability: string; targets: number[] }
+  | { kind: 'assist'; unit: number; owner: number; ability: string; targets: number[] }
   | { kind: 'action'; unit: number; ability: string; targets: number[] }
   | { kind: 'skip'; unit: number; reason: string }
   | { kind: 'done'; outcome: Outcome; reason: string };
@@ -99,6 +104,7 @@ function resolveOptions(options: BattleOptions): ResolvedOptions {
   return {
     seed: options.seed ?? 1,
     critMode: options.critMode ?? 'roll',
+    assistMode: options.assistMode ?? 'auto',
     log: options.log ?? true,
     maxSteps: options.maxSteps ?? 4000,
     maxAv: options.maxAv ?? Number.POSITIVE_INFINITY,
@@ -148,6 +154,7 @@ function createState(defs: UnitDef[], seed: number, firstCycleAv: number): Battl
       nextAdvance: 0,
       turns: 0,
       damageDealt: 0,
+      nonTrueDamageDealt: 0,
     })),
     sp: 0,
     techniquePoints: 0,
@@ -184,14 +191,15 @@ function createState(defs: UnitDef[], seed: number, firstCycleAv: number): Battl
 export function createBattle(defs: UnitDef[], options: BattleOptions = {}, rules: Partial<Rules> = {}): Battle {
   const resolved = resolveOptions(options);
   const mergedRules = mergeRules(DEFAULT_RULES, rules);
+  const copiedDefs = defs.slice();
   const b: Battle = {
-    defs,
-    mods: defs.map((def) => (def.modules ? [def.kit, ...def.modules] : [def.kit])),
+    defs: copiedDefs,
+    mods: copiedDefs.map((def) => (def.modules ? [def.kit, ...def.modules] : [def.kit])),
     options: resolved,
     rules: mergedRules,
-    st: createState(defs, resolved.seed, mergedRules.firstCycleAv ?? 150),
+    st: createState(copiedDefs, resolved.seed, mergedRules.firstCycleAv ?? 150),
     ctx: undefined as unknown as Ctx,
-    trace: { actor: -1, enemiesHit: [], inEmit: false, coalesce: null, toughLog: [] },
+    trace: { actor: -1, effectOwner: -1, enemiesHit: [], inEmit: false, coalesce: null, toughLog: [], inTurnAction: false, statsDepth: [] },
   };
   b.ctx = createContext(b);
   b.refillWave = () => void spawnWaveEnemies(b, b.st.wave, true);
@@ -199,9 +207,16 @@ export function createBattle(defs: UnitDef[], options: BattleOptions = {}, rules
   return b;
 }
 
-/** An independent copy that shares the static definitions. Cheap enough for search to branch on. */
+/**
+ * An independent copy: state is deep-cloned, unit definitions are shared. Dynamic mid-battle spawns
+ * (`spawnDynamicEnemy`) replace `defs` / `mods` copy-on-write, so branches stay isolated.
+ */
 export function cloneBattle(b: Battle): Battle {
-  const clone: Battle = { ...b, st: structuredClone(b.st), trace: { actor: -1, enemiesHit: [], inEmit: false, coalesce: null, toughLog: [] } };
+  const clone: Battle = {
+    ...b,
+    st: structuredClone(b.st),
+    trace: { actor: -1, effectOwner: -1, enemiesHit: [], inEmit: false, coalesce: null, toughLog: [], inTurnAction: false, statsDepth: [] },
+  };
   clone.ctx = createContext(clone);
   clone.refillWave = () => void spawnWaveEnemies(clone, clone.st.wave, true);
   return clone;
@@ -220,7 +235,10 @@ export function tOfBattle(b: Battle): number {
 /** True when the unit's ultimate is ready to use (at or above its minimum threshold). */
 export function ultReady(b: Battle, i: number): boolean {
   if (b.defs[i].side !== 'ally' || !alive(b, i) || (isOffField(b, i) && cannotAct(b, i)) || maxEnergyOf(b, i) <= 0) return false;
-  let need = maxEnergyOf(b, i);
+  const sg = b.defs[i].kit.specialGauge;
+  let need = sg !== undefined
+    ? (typeof sg.ultThreshold === 'function' ? sg.ultThreshold(b.ctx, i) : sg.ultThreshold)
+    : maxEnergyOf(b, i);
   const mods = b.mods[i];
   for (let k = 0; k < mods.length; k++) {
     const t = mods[k].ultThreshold?.(b.ctx, i);
@@ -274,9 +292,11 @@ function drainFua(b: Battle): void {
 
 /** Execute one ability end to end: its effects, queued follow-ups, then skill points and energy. */
 function perform(b: Battle, i: number, ability: Ability, targets: number[], via: 'turn' | 'ult' | 'fua' | 'technique'): void {
-  const outer = { actor: b.trace.actor, enemiesHit: b.trace.enemiesHit };
+  const outer = { actor: b.trace.actor, effectOwner: b.trace.effectOwner, enemiesHit: b.trace.enemiesHit, inTurnAction: b.trace.inTurnAction };
   b.trace.actor = i;
+  b.trace.effectOwner = i;
   b.trace.enemiesHit = [];
+  if (via === 'turn') b.trace.inTurnAction = true;
   const evKind = ability.kind as 'basic' | 'skill' | 'ult' | 'fua' | 'technique';
   const evVia = via as 'turn' | 'ult' | 'fua' | 'technique';
   emit(b, { type: 'abilityStart', unit: i, ability: ability.id, kind: evKind, via: evVia });
@@ -333,7 +353,9 @@ function perform(b: Battle, i: number, ability: Ability, targets: number[], via:
   emit(b, { type: 'abilityEnd', unit: i, ability: ability.id, kind: evKind, via: evVia });
   b.trace.toughLog.length = 0;
   b.trace.actor = outer.actor;
+  b.trace.effectOwner = outer.effectOwner;
   b.trace.enemiesHit = outer.enemiesHit;
+  b.trace.inTurnAction = outer.inTurnAction;
 }
 
 /** Spawn unspawned enemies of `wave` up to `rules.maxEnemiesOnField` (default 5). */
@@ -393,6 +415,12 @@ function deployNextWave(b: Battle): boolean {
       const def = b.defs[i];
       const u = b.st.units[i];
       if (def.side !== 'ally' || !u.deployed || !u.alive) continue;
+      // Clear immediate 0-AV extra turns and stale pre-extra action bars from the previous wave;
+      // speed-spaced extra-turn sequences (e.g. Khaslana's transformation) keep `extraNext`.
+      if (u.extraNext && u.av <= TIE) u.extraNext = false;
+      u.resumeAv = undefined;
+      u.scheduledExtraAv = undefined;
+      u.nextAdvance = 0;
       if (isOffField(b, i)) {
         u.av = Number.POSITIVE_INFINITY;
         continue;
@@ -400,7 +428,6 @@ function deployNextWave(b: Battle): boolean {
       const spd = stats(b, i).SPD ?? 0;
       u.spd = spd;
       u.av = spd > 0 ? b.rules.cycleAv / spd : Number.POSITIVE_INFINITY;
-      u.nextAdvance = 0;
     }
   }
   // Remove previous wave's defeated corpses before deploying the new wave.
@@ -629,10 +656,11 @@ function endTurn(b: Battle, i: number): void {
   st.ticking = false;
 
   const kept: StatusInstance[] = [];
+  const expired: StatusInstance[] = [];
   for (const status of u.statuses) {
     if (status.remaining === undefined) kept.push(status); // permanent
     else if (status.manualTurns) kept.push(status); // kit-owned duration (counts down elsewhere)
-    else if (status.remaining === 0) continue; // "until end of turn": it is the end of the turn
+    else if (status.remaining === 0) expired.push(status); // "until end of turn": it is the end of the turn
     else if (st.currentIsExtra) kept.push(status); // extra turns do not consume turn-based status durations
     else if (status.skipTick) {
       status.skipTick = false;
@@ -640,11 +668,16 @@ function endTurn(b: Battle, i: number): void {
     } else {
       status.remaining -= 1;
       if (status.remaining > 0) kept.push(status);
+      else expired.push(status);
     }
   }
-  if (kept.length !== u.statuses.length) {
+  if (expired.length > 0) {
     u.statuses = kept;
+    syncImplantedWeaknesses(b, i);
     touch(b, i);
+    for (const s of expired) {
+      emit(b, { type: 'statusRemoved', target: i, source: s.source, id: s.id, kind: s.kind, reason: 'expire', prevStacks: s.stacks });
+    }
   }
   if (u.thawing) {
     u.thawing = false;
@@ -663,7 +696,9 @@ function endTurn(b: Battle, i: number): void {
     // advances everyone else's clocks, but must not receive a fresh action bar.
     const elapsed = u.av;
     for (let k = 0; k < st.units.length; k++) {
-      if (k !== i && st.units[k].deployed && !isOffField(b, k)) st.units[k].av = Math.max(0, st.units[k].av - elapsed);
+      if (k === i || !st.units[k].deployed || isOffField(b, k)) continue;
+      st.units[k].av = Math.max(0, st.units[k].av - elapsed);
+      if (st.units[k].resumeAv !== undefined) st.units[k].resumeAv = Math.max(0, st.units[k].resumeAv! - elapsed);
     }
     st.totalAv += elapsed;
     let rem = elapsed;
@@ -681,6 +716,13 @@ function endTurn(b: Battle, i: number): void {
       if (u.extraNext) {
         u.av = u.scheduledExtraAv ?? 0; // the accumulated advance waits for the natural turn after this extra one
         u.scheduledExtraAv = undefined;
+      } else if (st.currentIsExtra && u.resumeAv !== undefined) {
+        // Immediate extra turn over: restore the natural action bar and apply advances/delays from the extra turn.
+        const advance = Math.min(1, Math.max(-1, u.nextAdvance));
+        const fullBar = spd > 0 ? b.rules.cycleAv / spd : Number.POSITIVE_INFINITY;
+        u.av = Number.isFinite(fullBar) ? Math.max(0, u.resumeAv - advance * fullBar) : Number.POSITIVE_INFINITY;
+        u.resumeAv = undefined;
+        u.nextAdvance = 0;
       } else {
         // nextAdvance may be negative (delays applied to the current actor); clamp to one full bar.
         const advance = Math.min(1, Math.max(-1, u.nextAdvance));
@@ -693,6 +735,7 @@ function endTurn(b: Battle, i: number): void {
       // A defeated unit remains deployed for logs/target history, but never acts again.
       u.av = Number.POSITIVE_INFINITY;
       u.extraNext = false;
+      u.resumeAv = undefined;
       u.scheduledExtraAv = undefined;
       u.nextAdvance = 0;
     }
@@ -728,9 +771,33 @@ function finishTurnAction(b: Battle, i: number, ability: Ability): void {
   endTurn(b, i);
 }
 
+function performAssist(b: Battle, cmd: AssistCommand): StepResult {
+  const ownerDef = b.defs[cmd.owner];
+  if (!ownerDef || !alive(b, cmd.owner)) throw new Error(`Assist provider ${cmd.owner} is not active`);
+  if (!alive(b, cmd.unit)) throw new Error(`Assist activator ${cmd.unit} is not on the field`);
+  if (!ownerDef.kit.executeAssist) throw new Error(`${ownerDef.name} does not support executeAssist`);
+  b.st.steps++;
+  const outer = { actor: b.trace.actor, effectOwner: b.trace.effectOwner };
+  b.trace.actor = cmd.unit;
+  b.trace.effectOwner = cmd.owner;
+  try {
+    push(b, 'action', `${b.defs[cmd.unit].name} 發動助戰技【${cmd.ability}】`, {
+      unit: cmd.unit,
+      data: { ability: cmd.ability, kind: 'assist', owner: cmd.owner, targets: cmd.targets, av: b.st.totalAv, cycle: cycleOf(b) },
+    });
+    ownerDef.kit.executeAssist(b.ctx, cmd.owner, cmd);
+    drainFua(b);
+    resync(b);
+  } finally {
+    b.trace.actor = outer.actor;
+    b.trace.effectOwner = outer.effectOwner;
+  }
+  return { kind: 'assist', unit: cmd.unit, owner: cmd.owner, ability: cmd.ability, targets: cmd.targets };
+}
+
 /**
- * Run exactly one decision: an ultimate at a window, a unit's whole turn, or the continuation of
- * a turn whose previous ability did not end it (`keepTurn`).
+ * Run exactly one decision: an ultimate or assist skill at a window, a unit's whole turn, or the
+ * continuation of a turn whose previous ability did not end it (`keepTurn`).
  */
 export function advance(b: Battle, driver: Driver): StepResult {
   const st = b.st;
@@ -750,6 +817,13 @@ export function advance(b: Battle, driver: Driver): StepResult {
       checkOutcome(b);
       if (!st.outcome) st.next = i;
       return { kind: 'ult', unit: cmd.unit, ability: cmd.ability, targets: cmd.targets };
+    }
+    const assists = driver.assists?.(b, i) ?? [];
+    if (assists.length) {
+      const res = performAssist(b, assists[0]);
+      checkOutcome(b);
+      if (!st.outcome) st.next = i;
+      return res;
     }
     st.steps++;
     const cmd = driver.action(b, i);
@@ -772,6 +846,13 @@ export function advance(b: Battle, driver: Driver): StepResult {
     checkOutcome(b);
     chooseNext(b);
     return { kind: 'ult', unit: cmd.unit, ability: cmd.ability, targets: cmd.targets };
+  }
+  const assists = driver.assists?.(b, st.next) ?? [];
+  if (assists.length) {
+    const res = performAssist(b, assists[0]);
+    checkOutcome(b);
+    chooseNext(b);
+    return res;
   }
 
   st.steps++;
@@ -829,6 +910,17 @@ export function legalUlts(b: Battle): UltCommand[] {
       const targets = defaultTargets(b, i, kit.abilities.ult);
       if (targets.length) out.push({ ability: 'ult', targets, unit: i });
     }
+  }
+  return out;
+}
+
+/** Every Assist Skill command that can be activated in the current window. */
+export function legalAssists(b: Battle): AssistCommand[] {
+  const out: AssistCommand[] = [];
+  for (let i = 0; i < b.defs.length; i++) {
+    if (b.defs[i].side !== 'ally' || !alive(b, i)) continue;
+    const list = b.defs[i].kit.assistOptions?.(b.ctx, i);
+    if (list?.length) out.push(...list);
   }
   return out;
 }

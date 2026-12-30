@@ -196,10 +196,7 @@ export function additionalLightConeModules7(lc: LightConeData, superimposition: 
               if (event.source !== self || !event.crit || st.cleared || !ctx.alive(event.target) || !ctx.isEnemy(event.target)) return;
               if (event.kind === 'dot' || event.kind === 'break' || event.kind === 'superBreak') return;
               if (!chance(ctx, sp(1))) return;
-              const buff = ctx.unit(event.target).statuses.find((s) => s.kind === 'buff');
-              if (!buff) return;
-              st.cleared = true;
-              ctx.removeStatus(event.target, buff.id);
+              if (ctx.dispelBuff(event.target, 1) > 0) st.cleared = true;
             } else if (event.type === 'afterAttack' && event.unit === self) {
               st.cleared = false;
             }

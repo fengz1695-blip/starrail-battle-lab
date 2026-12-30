@@ -4,6 +4,14 @@ import { atkHit, cleanseOne, eid, modState, skLevel, sv, type SkillKind } from '
 
 export const DH_PERM_KIT_ID = 'char:1414';
 export const DH_SPIRIT_KIT_ID = 'dhp:spirit';
+const DH_POEM = 'dhp:poem';
+const DH_POEM_DMG = 'dhp:poemDmg';
+const DH_POEM_ATTACKS = 3;
+const DH_POEM_ENH_SHIELD = 1.5;
+const poemNum = (l: number): number => Math.min(10, Math.max(1, l));
+/** 1141525 獻予「大地」之詩: 同袍 DMG bonus / 龍靈 attack shield-based additional ratio per level. */
+const poemCompanionDmg = (l: number): number => 0.12 + 0.024 * (poemNum(l) - 1);
+const poemShieldDamage = (l: number): number => 0.4 + 0.08 * (poemNum(l) - 1);
 
 interface DhpState {
   /** The current 【同袍】 ally (-1 when none). */
@@ -14,9 +22,59 @@ interface DhpState {
   shieldSeq: number;
   /** Technique 141407 地坼 pending: auto-cast Skill for 0 SP at battle start. */
   tech?: boolean;
+  /** 獻予「大地」之詩: 德謬歌's memosprite-skill level (0 = inactive). */
+  poemLv: number;
+  /** 獻予「大地」之詩: 龍靈's next N attacks get the shield-based additional damage. */
+  poemCharges: number;
+  /** 獻予「大地」之詩: 龍靈's next action gets the Ultimate enhanced effect (150% shield, no charge spent). */
+  poemNextEnh: boolean;
 }
 
 const stateOf = (ctx: Ctx, self: number): DhpState => modState<DhpState>(ctx, self, DH_PERM_KIT_ID);
+
+/** Total shield value currently on `target`. */
+function totalShieldOf(ctx: Ctx, target: number): number {
+  return ctx.unit(target).statuses.reduce((sum, s) => sum + (s.shield ?? 0), 0);
+}
+
+/** Keep 【同袍】's +DMG% status in sync with 獻予「大地」之詩 while 丹恆•騰荒 holds it. */
+function syncPoemCompanionBuff(ctx: Ctx, self: number): void {
+  const st = stateOf(ctx, self);
+  const c = st.companion;
+  if (c < 0 || !ctx.alive(c) || st.poemLv <= 0) return;
+  const want = poemCompanionDmg(st.poemLv);
+  const inst = ctx.status(c, DH_POEM_DMG);
+  if (inst) {
+    if (Math.abs((inst.stats?.DMG_P ?? 0) - want) > 1e-12) {
+      inst.stats = { DMG_P: want };
+      ctx.touch(c);
+    }
+  } else {
+    ctx.apply(c, { id: DH_POEM_DMG, name: '獻予「大地」之詩', kind: 'buff', stats: { DMG_P: want }, manualTurns: true, durationLabel: '整場生效' }, self);
+  }
+}
+
+/** 德謬歌's memosprite skill: 丹恆 gains 獻予「大地」之詩 and 龍靈's next 3 attacks gain the shield-based bonus. */
+function applyDanhengPoemPassive(ctx: Ctx, self: number, poemLv: number, source: number): void {
+  const st = stateOf(ctx, self);
+  st.poemLv = poemNum(Math.round(poemLv));
+  st.poemCharges = DH_POEM_ATTACKS;
+  ctx.apply(self, { id: DH_POEM, name: '獻予「大地」之詩', kind: 'buff', manualTurns: true, durationLabel: '整場生效' }, source);
+  ctx.touch(self);
+  syncPoemCompanionBuff(ctx, self);
+}
+
+/** 昔漣 獻予「大地」之詩 cast on 丹恆•騰荒: advance 龍靈 100% and empower its next action (150% shield, no charge spent). */
+export function danhengApplyPoem(ctx: Ctx, target: number, poemLv: number, source = -1): void {
+  if (!ctx.alive(target)) return;
+  const st = stateOf(ctx, target);
+  st.poemNextEnh = true;
+  applyDanhengPoemPassive(ctx, target, poemLv, source);
+  const spirit = spiritOf(ctx, target);
+  if (spirit >= 0) ctx.advance(spirit, 1);
+  ctx.touch(target);
+  ctx.note('獻予「大地」之詩：龍靈行動提前 100%，下次行動獲得終結技強化效果（護盾 150%，不消耗強化次數）');
+}
 
 function spiritOf(ctx: Ctx, master: number): number {
   for (let i = 0; i < ctx.count(); i++) {
@@ -63,7 +121,7 @@ function grantTeamShield(ctx: Ctx, self: number, char: CharacterData, amount: nu
   const effCap = 3 * skillShieldAmount(ctx, self, char) * boost;
   const effAmount = amount * boost;
   const turns = Math.round(sv(char, 'skill', dhpLv(ctx, self, char, 'skill'), 2));
-  for (const a of ctx.alliesOf(self)) {
+  for (const a of ctx.teamTargetsOf(self)) {
     if (!ctx.alive(a)) continue;
     const have = dhpShieldTotal(ctx, a);
     const effAdd = Math.min(effAmount, effCap - have);
@@ -82,7 +140,7 @@ function clearCompanion(ctx: Ctx, self: number, char: CharacterData): void {
   if (spirit >= 0) ctx.setMaster(spirit, -1);
   if (old >= 0) {
     for (const s of ctx.unit(old).statuses) {
-      if (['dhp:companion', 'dhp:a2', 'dhp:e4', 'dhp:e6def', 'dhp:e1'].includes(s.id)) ctx.removeStatus(old, s.id);
+      if (['dhp:companion', 'dhp:a2', 'dhp:e4', 'dhp:e6def', 'dhp:e1', DH_POEM_DMG].includes(s.id)) ctx.removeStatus(old, s.id);
     }
   }
   for (let i = 0; i < ctx.count(); i++) if (ctx.isEnemy(i)) ctx.removeStatus(i, 'dhp:e6');
@@ -117,6 +175,7 @@ function applyCompanion(ctx: Ctx, self: number, char: CharacterData, target: num
     for (const t of ctx.enemiesOf(self)) ctx.apply(t, { id: 'dhp:e6', name: '草木微塵皆入夢中', kind: 'debuff', stats: { VULN: 0.2 }, manualTurns: true, durationLabel: '同袍在場' }, self);
   }
   // E6: the 同袍 deals 330% ATK of its element to all enemies after the Ultimate — handled in ult.
+  syncPoemCompanionBuff(ctx, self);
 }
 
 export function danhengPermansorKit(char: CharacterData): Kit {
@@ -202,11 +261,11 @@ export function danhengPermansorKit(char: CharacterData): Kit {
   return {
     id,
     name: char.name,
-    createState: (): DhpState => ({ companion: -1, spiritEnh: 0, shieldSeq: 0 }),
+    createState: (): DhpState => ({ companion: -1, spiritEnh: 0, shieldSeq: 0, poemLv: 0, poemCharges: 0, poemNextEnh: false }),
     abilities: { basic, skill, ult, technique },
     options: (ctx, self) => {
       const enemies = ctx.enemiesOf(self);
-      return [...enemies.map((t) => ({ ability: 'basic', targets: [t] })), ...(ctx.st.sp >= 1 ? ctx.alliesOf(self).map((t) => ({ ability: 'skill', targets: [t] })) : [])];
+      return [...enemies.map((t) => ({ ability: 'basic', targets: [t] })), ...(ctx.st.sp >= 1 ? ctx.teamTargetsOf(self).map((t) => ({ ability: 'skill', targets: [t] })) : [])];
     },
     ultOptions: (ctx, self) => (ctx.enemiesOf(self).length ? [{ ability: 'ult', targets: ctx.enemiesOf(self) }] : []),
     decide: (ctx, self) => {
@@ -241,6 +300,15 @@ export function danhengPermansorKit(char: CharacterData): Kit {
           ctx.restoreEnergy(self, 6, '行跡·葳蕤');
           const spirit = spiritOf(ctx, self);
           if (spirit >= 0) ctx.advance(spirit, 0.15);
+        }
+      } else if (event.type === 'memospriteSkill' && ctx.alive(self)) {
+        // 獻予「大地」之詩: whenever 德謬歌 casts a memosprite skill, 丹恆 gains the poem and
+        // 龍靈's next 3 attacks gain shield-based additional damage.
+        if (ctx.def(event.unit).kit.id === 'cyrene-demiurge') {
+          const base = ctx.def(event.unit).skillLevels?.skill ?? 6;
+          const master = event.master ?? -1;
+          const lv = Math.min(10, base + (master >= 0 && eid(ctx, master) >= 3 ? 1 : 0));
+          applyDanhengPoemPassive(ctx, self, lv, master >= 0 ? master : event.unit);
         }
       } else if (event.type === 'unitDown') {
         if (event.unit === self) {
@@ -280,19 +348,41 @@ export function danhengPermansorSpiritDef(masterIndex: number, level: number, ch
           const st = stateOf(ctx, master);
           const c = st.companion;
           const tl = dhpLv(ctx, master, char, 'talent');
-          // Talent: dispel 1 debuff from every ally.
-          for (let i = 0; i < ctx.count(); i++) {
-            if (ctx.def(i).side === 'ally' && !ctx.def(i).summon && ctx.alive(i)) cleanseOne(ctx, i);
+          // Talent: dispel 1 debuff from every allied target (including active memosprites).
+          for (const a of ctx.teamTargetsOf(master)) {
+            if (ctx.alive(a)) cleanseOne(ctx, a);
           }
           // Talent shield: ATK × params[0] + params[1], 3 turns, stacking cap 3× the Skill shield.
           const atk = ctx.stats(master).ATK ?? 0;
-          const enhanced = st.spiritEnh > 0;
+          const poemEnh = st.poemNextEnh;
+          const enhanced = st.spiritEnh > 0 || poemEnh;
           const ultLv = dhpLv(ctx, master, char, 'ult');
           const e2 = eid(ctx, master) >= 2;
-          const shieldMul = enhanced && e2 ? 2 : 1;
+          const shieldMul = (enhanced && e2 ? 2 : 1) * (poemEnh ? DH_POEM_ENH_SHIELD : 1);
           grantTeamShield(ctx, master, char, (atk * sv(char, 'talent', tl, 0) + sv(char, 'talent', tl, 1)) * shieldMul);
+          // A6 崢嶸: every 龍靈 action (enhanced or not) additionally shields the ally target with the lowest shield by 5% ATK + 100.
+          let low = -1;
+          let lowShield = Infinity;
+          for (const a of ctx.teamTargetsOf(master)) {
+            const s = ctx.unit(a).statuses.reduce((sum, x) => sum + (x.shield ?? 0), 0);
+            if (s < lowShield) {
+              lowShield = s;
+              low = a;
+            }
+          }
+          if (low >= 0 && ctx.alive(low)) {
+            const boost = 1 + (ctx.stats(master).SHIELD_BOOST ?? 0);
+            const effCap = 3 * skillShieldAmount(ctx, master, char) * boost;
+            const have = dhpShieldTotal(ctx, low);
+            const effAdd = Math.min((atk * 0.05 + 100) * boost, effCap - have);
+            if (effAdd > 1e-9) {
+              st.shieldSeq += 1;
+              ctx.addShield(low, { id: `dhp:shield:${st.shieldSeq}`, name: '崢嶸', amount: effAdd / boost, turns: Math.round(sv(char, 'talent', tl, 2)), source: master });
+            }
+          }
           if (enhanced) {
-            st.spiritEnh -= 1;
+            if (poemEnh) st.poemNextEnh = false;
+            else st.spiritEnh -= 1;
             ctx.touch(master);
             const enemies = ctx.enemiesOf(master);
             if (!enemies.length) return;
@@ -309,28 +399,19 @@ export function danhengPermansorSpiritDef(masterIndex: number, level: number, ch
             }
             // A6 崢嶸: enhanced action also hits the highest-HP enemy for 40% companion ATK of its element.
             if (compAlive && compAtk > 0) {
-              const top = [...ctx.enemiesOf(master)].sort((a, b) => (ctx.stats(b).HP ?? 0) - (ctx.stats(a).HP ?? 0))[0];
+              const top = [...ctx.enemiesOf(master)].sort((a, b) => ctx.unit(b).hp - ctx.unit(a).hp)[0];
               if (top !== undefined && ctx.alive(top)) ctx.hit(c, top, { element: compEl, kind: 'additional', baseOverride: compAtk * 0.4, name: '崢嶸' });
             }
-          } else {
-            // A6 崢嶸: the unenhanced action shields the ally with the lowest shield by 5% ATK + 100.
-            let low = -1;
-            let lowShield = Infinity;
-            for (const a of ctx.alliesOf(master)) {
-              const s = ctx.unit(a).statuses.reduce((sum, x) => sum + (x.shield ?? 0), 0);
-              if (s < lowShield) {
-                lowShield = s;
-                low = a;
-              }
-            }
-            if (low >= 0 && ctx.alive(low)) {
-              const boost = 1 + (ctx.stats(master).SHIELD_BOOST ?? 0);
-              const effCap = 3 * skillShieldAmount(ctx, master, char) * boost;
-              const have = dhpShieldTotal(ctx, low);
-              const effAdd = Math.min((atk * 0.05 + 100) * boost, effCap - have);
-              if (effAdd > 1e-9) {
-                st.shieldSeq += 1;
-                ctx.addShield(low, { id: `dhp:shield:${st.shieldSeq}`, name: '崢嶸', amount: effAdd / boost, turns: Math.round(sv(char, 'talent', tl, 2)), source: master });
+            // 獻予「大地」之詩: 龍靈's next 3 attacks deal additional DMG equal to #4 of the 同袍 shield amount.
+            if (st.poemCharges > 0) {
+              st.poemCharges -= 1;
+              ctx.touch(master);
+              const compShield = compAlive ? totalShieldOf(ctx, c) : 0;
+              if (compShield > 0) {
+                const ratio = poemShieldDamage(st.poemLv);
+                for (const foe of enemies) {
+                  if (ctx.alive(foe)) ctx.hit(c, foe, { element: compEl, kind: 'additional', baseOverride: compShield * ratio, name: '獻予「大地」之詩' });
+                }
               }
             }
           }
@@ -352,6 +433,7 @@ export function danhengPermansorSpiritDef(masterIndex: number, level: number, ch
     equipment: {},
     maxEnergy: 0,
     summon: true,
+    independentControl: true,
     master: masterIndex,
     kit,
   };

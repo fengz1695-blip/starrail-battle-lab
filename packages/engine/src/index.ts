@@ -2,6 +2,7 @@ export * from './battle.ts';
 export * from './damage.ts';
 export * from './events.ts';
 export * from './kit.ts';
+export * from './monteCarlo.ts';
 export * from './rng.ts';
 export * from './state.ts';
 export * from './stats.ts';

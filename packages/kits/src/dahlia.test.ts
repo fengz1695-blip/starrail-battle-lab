@@ -79,6 +79,49 @@ describe('The Dahlia (1321)', () => {
     expect(b.ctx.unit(e).extraWeaknesses).not.toContain('Fire');
   });
 
+  it('Ultimate re-cast refreshes an active 敗謝 to 4 turns; E2 entry-triggered 敗謝 does not shorten it', () => {
+    const b = make([dahlia({ eidolon: 2 }), { characterId: '1102', technique: false }]);
+    const e = 2;
+    const enemyTurn = () => {
+      focus(b, e);
+      advance(b, { ults: () => [], action: () => ({ ability: 'basic', targets: [0] }) });
+    };
+    const ult = () => {
+      b.st.units[0].energy = 130;
+      advance(b, { ults: () => [{ unit: 0, ability: 'ult', targets: [e] }], action: () => { throw new Error('no turn expected'); } });
+    };
+    ult();
+    expect(b.ctx.status(e, 'dahlia:wilt')?.remaining).toBe(4);
+    enemyTurn();
+    enemyTurn();
+    expect(b.ctx.status(e, 'dahlia:wilt')?.remaining).toBe(2);
+    // An enemy entering the field (E2) must not shorten the active debuff to its 3-turn version.
+    b.ctx.emit({ type: 'enemyEnter', unit: e });
+    expect(b.ctx.status(e, 'dahlia:wilt')?.remaining).toBe(2);
+    ult();
+    expect(b.ctx.status(e, 'dahlia:wilt')?.remaining).toBe(4);
+    // The implanted Weakness types are still tied to the refreshed status: they go away when it does.
+    for (let i = 0; i < 4; i++) enemyTurn();
+    focus(b, 0);
+    act(b, 'basic', [e]);
+    expect(b.ctx.status(e, 'dahlia:wilt')).toBeUndefined();
+    expect(b.ctx.unit(e).extraWeaknesses).not.toContain('Fire');
+  });
+
+  it('E4 vulnerability lands on the hit target after each hit: the first hit is not boosted, later hits are', () => {
+    const b = make([dahlia({ eidolon: 4 }), { characterId: '1102', technique: false }], { critMode: 'expectation' });
+    const e = 2;
+    b.st.units[e].toughness = 1e6;
+    expect(b.ctx.status(e, 'dahlia:e4')).toBeUndefined(); // nothing is applied before the follow-up
+    focus(b, 1);
+    act(b, 'basic', [e]);
+    const dmg = hits(b, '誰在害怕康士坦絲？').map((h) => (h.data as { damage: number }).damage);
+    expect(dmg).toHaveLength(10);
+    expect(dmg[1]! / dmg[0]!).toBeCloseTo(1.12, 5);
+    expect(dmg[9]! / dmg[0]!).toBeCloseTo(1.12, 5);
+    expect(b.ctx.status(e, 'dahlia:e4')?.remaining).toBe(2);
+  });
+
   it('every second talent follow-up restores 1 Skill Point; E4 adds five hits and a vulnerability', () => {
     const b = make([dahlia({ eidolon: 4 }), { characterId: '1102', technique: false }], { startSp: 0 });
     const e = 2;

@@ -40,7 +40,8 @@ import { adjacentFoes, eid, modState, pick, skLevel, sv, type SkillKind } from '
  * Approximations / known gaps:
  *   - 死龍's turn dumps every breath at once (the community rotation); the player may also spread them over its
  *     3 turns.
- *   - Only characters (not other memosprites / summons) pay the Skills' HP cost.
+ *   - Non-memosprite summons (e.g. countdown markers) do not pay the Skills' HP cost; every ally target
+ *     (characters and deployed memosprites, 死龍 excluded) does.
  *   - Damage that scales with 遐蝶's Max HP is dealt by 死龍 through `baseOverride` (its own HP pool is the 新蕊
  *     cap), so 死龍's hits use its inherited CRIT / DMG panel.
  *   - E1 is evaluated per target before each hit; hits that carry it are resolved one `ctx.attack` per target.
@@ -54,6 +55,8 @@ import { adjacentFoes, eid, modState, pick, skLevel, sv, type SkillKind } from '
 export const NETHERWING_KIT_ID = 'castorice-netherwing';
 /** 新蕊 cap at Lv80 (Bilibili Wiki infobox 能量上限; the generated `maxSp` is a placeholder). */
 export const NEWBUD_CAP = 34000;
+/** 昔漣 獻予「生死」之詩: allows 新蕊 to overflow to 200% and boosts the next summoned 死龍's 晦翼. */
+export const CASTORICE_POEM = 'castorice:poem';
 
 const TECHNIQUE_NAME = '悲鳴，賜死之先聲';
 
@@ -83,6 +86,10 @@ const BACKUP_RATIO = 5;
 /** 1140705 震徹寂壤的怒嘯: on summon all allies deal +10% DMG for 3 turns (same at every level). */
 const ROAR_DMG = 0.1;
 const ROAR_TURNS = 3;
+/** 1141517 獻予「生死」之詩: [per 1% overflow, extra per 1% overflow when ≤2 enemies], levels 1–10; threshold 2. */
+const POEM_OVERFLOW_RATE: number[] = [0.0012, 0.0014, 0.0017, 0.0019, 0.0022, 0.0024, 0.0026, 0.0029, 0.0031, 0.0034];
+const POEM_OVERFLOW_RATE_LOW_FOE: number[] = [0.0024, 0.0029, 0.0034, 0.0038, 0.0043, 0.0048, 0.0053, 0.0058, 0.0062, 0.0067];
+const POEM_LOW_FOE_THRESHOLD = 2;
 
 /** 140707 悲鳴，賜死之先聲 (technique): [allies' HP cost, 死龍 HP ratio of the cap, seconds, 新蕊 when 死龍 is not summoned]. */
 const TECHNIQUE_PARAMS: number[] = [0.4, 0.5, 20, 0.3];
@@ -140,6 +147,10 @@ interface CastoriceState {
   tech: boolean;
   /** The generic starting-Energy ratio has been cleared (the meter only holds 新蕊). */
   started: boolean;
+  /** 獻予「生死」之詩: 德謬歌's memosprite-skill level when the poem was cast (0 = inactive). */
+  poemLv: number;
+  /** 獻予「生死」之詩: bonus fraction applied to the next summoned 死龍's 晦翼 damage. */
+  poemWingBonus: number;
 }
 
 // Guards kept outside the battle state: the optimizer structured-clones the state, and a guard that happened to
@@ -165,6 +176,23 @@ function dragonOnField(ctx: Ctx, master: number): number {
 /** The kit state lives on 遐蝶. */
 function stateOf(ctx: Ctx, master: number): CastoriceState {
   return modState<CastoriceState>(ctx, master, 'char:1407');
+}
+
+/** 獻予「生死」之詩 1141517: wing multiplier increase for the overflow 新蕊 spent at a summon. */
+function castoricePoemWingBonus(poemLv: number, overflowPct: number, enemiesAtSummon: number): number {
+  if (poemLv <= 0 || overflowPct <= 0) return 0;
+  const idx = Math.min(POEM_OVERFLOW_RATE.length, Math.max(1, Math.round(poemLv))) - 1;
+  const per = POEM_OVERFLOW_RATE[idx] + (enemiesAtSummon <= POEM_LOW_FOE_THRESHOLD ? POEM_OVERFLOW_RATE_LOW_FOE[idx] : 0);
+  return overflowPct * per;
+}
+
+/** 昔漣 獻予「生死」之詩: 新蕊 may overflow to 200% for the rest of the battle. */
+export function castoriceApplyPoem(ctx: Ctx, target: number, poemLv: number, source = -1): void {
+  if (!ctx.alive(target)) return;
+  const st = stateOf(ctx, target);
+  st.poemLv = Math.min(10, Math.max(1, Math.round(poemLv)));
+  ctx.apply(target, { id: CASTORICE_POEM, name: '獻予「生死」之詩', kind: 'buff', manualTurns: true, durationLabel: '整場生效' }, source);
+  ctx.touch(target);
 }
 
 /** SKILL / TALENT / ULTIMATE / BASIC level with the eidolon bumps (E3: ult +2, talent +2; E5: skill +2, basic +1). */
@@ -200,11 +228,13 @@ function e1Boost(ctx: Ctx, master: number, target: number): number {
   return 0;
 }
 
-/** Add 新蕊 (the Energy gauge of this kit); the meter is capped at `maxEnergy`. */
+/** Add 新蕊 (the Energy gauge of this kit); the meter is capped at `maxEnergy` (200% with 獻予「生死」之詩). */
 function addBud(ctx: Ctx, master: number, amount: number): void {
   if (amount <= 0 || !ctx.alive(master)) return;
+  const st = stateOf(ctx, master);
+  const cap = ctx.def(master).maxEnergy * (st.poemLv > 0 ? 2 : 1);
   const u = ctx.unit(master);
-  u.energy = Math.min(ctx.def(master).maxEnergy, u.energy + amount);
+  u.energy = Math.min(cap, u.energy + amount);
   ctx.touch(master);
 }
 
@@ -274,16 +304,16 @@ function syncDomain(ctx: Ctx, master: number, char: CharacterData): void {
   }
 }
 
-/** E4 擁悲憐哀歌安眠: while 遐蝶 is in the team, allies receive 20% more healing. */
+/** E4 擁悲憐哀歌安眠: while 遐蝶 is in the team, ally targets receive 20% more healing. */
 function syncE4(ctx: Ctx, master: number): void {
   if (eid(ctx, master) < 4) return;
-  for (const a of ctx.alliesOf(master)) {
+  for (const a of ctx.teamTargetsOf(master)) {
     if (ctx.alive(a) && !ctx.status(a, E4_HEAL)) ctx.apply(a, { id: E4_HEAL, name: '擁悲憐哀歌安眠', kind: 'buff', stats: { HEAL_RECEIVED: E4_HEAL_RECEIVED }, manualTurns: true, durationLabel: '遐蝶在場' }, master);
   }
 }
 
 /** Bring 死龍 onto the field (or refill it), advance it 100%, open the domain and apply the summon effects. */
-function summonDragon(ctx: Ctx, master: number, char: CharacterData, hpRatio = 1): void {
+function summonDragon(ctx: Ctx, master: number, char: CharacterData, hpRatio = 1, overflowPct = 0): void {
   const st = stateOf(ctx, master);
   const dragon = dragonOf(ctx, master);
   if (dragon < 0) return;
@@ -292,6 +322,8 @@ function summonDragon(ctx: Ctx, master: number, char: CharacterData, hpRatio = 1
   st.breathTier = 0;
   st.a6 = 0;
   st.dragonTurns = 0;
+  // 獻予「生死」之詩: the overflow 新蕊 consumed at this summon raises this 死龍's 晦翼 multiplier.
+  st.poemWingBonus = castoricePoemWingBonus(st.poemLv, overflowPct, ctx.enemiesOf(master).filter((e) => ctx.alive(e)).length);
   let fresh: boolean;
   if (ctx.alive(dragon) && ctx.unit(dragon).deployed) {
     ctx.unit(dragon).hp = ctx.unit(dragon).maxHp;
@@ -305,8 +337,8 @@ function summonDragon(ctx: Ctx, master: number, char: CharacterData, hpRatio = 1
   syncDomain(ctx, master, char);
   if (eid(ctx, master) >= 6) ctx.apply(dragon, { id: E6_DRAGON, name: '待流年奔湧破繭', kind: 'buff', stats: { Quantum_RES_PEN: E6_RES_PEN }, manualTurns: true, durationLabel: '死龍在場' }, master);
   if (fresh) {
-    // 震徹寂壤的怒嘯: 死龍被召喚時，我方全體造成的傷害提高10%，持續3回合.
-    for (const a of ctx.alliesOf(master)) {
+    // 震徹寂壤的怒嘯: 死龍被召喚時，我方全體造成的傷害提高10%，持續3回合（含死龍自身與其他憶靈）.
+    for (const a of ctx.teamTargetsOf(master)) {
       if (ctx.alive(a)) ctx.apply(a, { id: ROAR, name: '震徹寂壤的怒嘯', kind: 'buff', stats: { DMG_P: ROAR_DMG }, turns: ROAR_TURNS }, master);
     }
     // E2 以撲翼繁花加冕: 2 層【熾意】 and 遐蝶 advances 100%.
@@ -325,16 +357,18 @@ function runWing(ctx: Ctx, master: number): void {
   if (!ctx.alive(master)) return;
   const dragon = dragonOf(ctx, master);
   const row = WING[(dragon >= 0 ? memoTalentLv(ctx, master, dragon) : MEMO_BASE_LEVEL) - 1];
+  const wingMult = row[0] * (1 + st.poemWingBonus);
+  st.poemWingBonus = 0;
   const hits = Math.round(row[1]) + (eid(ctx, master) >= 6 ? E6_EXTRA_WING_HITS : 0);
   const name = '灼掠幽墟的晦翼';
   for (let n = 0; n < hits; n++) {
     const t = pick(ctx, ctx.enemiesOf(master));
     if (t === undefined) break;
     const boost = e1Boost(ctx, master, t);
-    ctx.attack(master, t, { element: 'Quantum', kind: 'fua', scaling: { HP: row[0] }, toughness: WING_TOUGHNESS, ...(boost > 0 ? { finalDmg: boost } : {}), name }, 'fua', name);
+    ctx.attack(master, t, { element: 'Quantum', kind: 'fua', scaling: { HP: wingMult }, toughness: WING_TOUGHNESS, ...(boost > 0 ? { finalDmg: boost } : {}), name }, 'fua', name);
   }
   // 同時為我方全體回復等同於遐蝶 #3[i]% 生命上限 + #4[i] 點的生命值.
-  for (const a of ctx.alliesOf(master)) {
+  for (const a of ctx.teamTargetsOf(master)) {
     if (ctx.alive(a)) ctx.heal(master, a, { HP: row[2] }, row[3]);
   }
   ctx.note(`天賦·灼掠幽墟的晦翼：${hits} 次隨機單體傷害，並為全體回復生命`);
@@ -356,11 +390,12 @@ function hurtDragon(ctx: Ctx, master: number, dragon: number, amount: number): v
   void master;
 }
 
-/** Both Skills: consume `ratio` of every ally's current HP (never below 1). Returns the HP lost in total. */
+/** Both Skills: consume `ratio` of every ally target's current HP (never below 1; 死龍 excluded). Returns the HP lost in total. */
 function drainAllies(ctx: Ctx, master: number, ratio: number): number {
+  const dragon = dragonOf(ctx, master);
   let total = 0;
-  for (const a of ctx.alliesOf(master)) {
-    if (!ctx.alive(a)) continue;
+  for (const a of ctx.teamTargetsOf(master)) {
+    if (!ctx.alive(a) || a === dragon) continue;
     total += ctx.consumeHp(a, ctx.unit(a).hp * ratio, master);
   }
   return total;
@@ -404,6 +439,8 @@ function dragonStatsFrom(ctx: Ctx, self: number, pool: Readonly<Stats>): Stats |
   return {
     ATK_C: md.base.ATK * (pool.ATK_P ?? 0),
     DEF_C: md.base.DEF * (pool.DEF_P ?? 0),
+    // base.HP is 0; percentage Max HP buffs (e.g. 風堇's 雨過天晴, 救世主 4pc) scale the 新蕊-based HP.
+    HP_C: ctx.def(master).maxEnergy * (pool.HP_P ?? 0),
   };
 }
 
@@ -545,9 +582,9 @@ export function castoriceKit(char: CharacterData): Kit {
       drainAllies(ctx, self, sv(char, 'skill', l, 0));
       const t = targets[0] ?? ctx.enemiesOf(self)[0];
       if (t === undefined || !ctx.alive(t)) return;
-      ctx.attack(self, t, { element: el, kind: 'skill', scaling: { HP: sv(char, 'skill', l, 1) }, toughness: SKILL_TOUGHNESS / 2, name: char.skills.skill?.name }, 'skill', char.skills.skill?.name);
+      ctx.attack(self, t, { element: el, kind: 'skill', scaling: { HP: sv(char, 'skill', l, 1) }, toughness: SKILL_TOUGHNESS, name: char.skills.skill?.name }, 'skill', char.skills.skill?.name);
       const adjacent = adjacentFoes(ctx, self, t).filter((a) => ctx.alive(a));
-      if (adjacent.length) ctx.attack(self, adjacent, { element: el, kind: 'skill', scaling: { HP: sv(char, 'skill', l, 2) }, toughness: SKILL_TOUGHNESS / 4, name: `${char.skills.skill?.name}·相鄰` }, 'skill', `${char.skills.skill?.name}·相鄰`);
+      if (adjacent.length) ctx.attack(self, adjacent, { element: el, kind: 'skill', scaling: { HP: sv(char, 'skill', l, 2) }, toughness: SKILL_TOUGHNESS / 2, name: `${char.skills.skill?.name}·相鄰` }, 'skill', `${char.skills.skill?.name}·相鄰`);
     },
   };
 
@@ -586,10 +623,23 @@ export function castoriceKit(char: CharacterData): Kit {
     kind: 'ult',
     name: char.skills.ult?.name,
     energy: 0,
+    energyCost: NEWBUD_CAP,
     sp: 0,
     use: (ctx, self) => {
       const st = stateOf(ctx, self);
-      summonDragon(ctx, self, char, sv(char, 'ult', castoriceLv(ctx, self, char, 'ult'), 2));
+      // 獻予「生死」之詩: the Ultimate still costs 100% 新蕊; the remaining meter (the overflow above
+      // 100%, up to another 100%) is consumed when the summon pulls 死龍 in, boosting its 晦翼.
+      let overflowPct = 0;
+      if (st.poemLv > 0) {
+        const u = ctx.unit(self);
+        const overflow = Math.min(NEWBUD_CAP, Math.max(0, u.energy));
+        if (overflow > 0) {
+          u.energy = 0;
+          ctx.touch(self);
+          overflowPct = (overflow / NEWBUD_CAP) * 100;
+        }
+      }
+      summonDragon(ctx, self, char, sv(char, 'ult', castoriceLv(ctx, self, char, 'ult'), 2), overflowPct);
       if (eid(ctx, self) >= 2) st.e2BudPending = true;
       ctx.note(`終結技·亡喉怒哮，甦生之頌鈴：召喚死龍並展開境界【遺世冥域】（敵方全抗 −${(sv(char, 'ult', castoriceLv(ctx, self, char, 'ult'), 3) * 100).toFixed(1)}%）`);
     },
@@ -610,11 +660,21 @@ export function castoriceKit(char: CharacterData): Kit {
   return {
     id,
     name: char.name,
-    createState: (): CastoriceState => ({ zeal: 0, e2BudPending: false, breathTier: 0, a6: 0, dragonTurns: 0, converted: {}, wingPending: false, wingDone: false, moonUsed: {}, moonHp: {}, moonShield: {}, tech: false, started: false }),
+    createState: (): CastoriceState => ({ zeal: 0, e2BudPending: false, breathTier: 0, a6: 0, dragonTurns: 0, converted: {}, wingPending: false, wingDone: false, moonUsed: {}, moonHp: {}, moonShield: {}, tech: false, started: false, poemLv: 0, poemWingBonus: 0 }),
     abilities: { basic, skill, skillEnh, ult, technique },
     // 新蕊 is not ordinary Energy: nothing regenerates through abilities, being hit or kills.
     meterLabel: '新蕊',
+    specialGauge: {
+      label: '新蕊',
+      ultThreshold: NEWBUD_CAP,
+      maxCap: (ctx, self) => NEWBUD_CAP * (stateOf(ctx, self).poemLv > 0 ? 2 : 1),
+      acceptsExternalEnergy: false,
+      activateFillAmount: NEWBUD_CAP,
+    },
     energyGain: () => 0,
+    // 獻予「生死」之詩: 新蕊 may overflow to 200%, while the Ultimate still needs and spends 100%.
+    maxEnergy: (ctx, self) => ctx.def(self).maxEnergy * (stateOf(ctx, self).poemLv > 0 ? 2 : 1),
+    ultThreshold: () => NEWBUD_CAP,
     options: (ctx, self): ActionCommand[] => {
       const skillAbility = dragonReady(ctx, self) ? 'skillEnh' : 'skill';
       const out: ActionCommand[] = ctx.enemiesOf(self).map((t) => ({ ability: 'basic', targets: [t] }));
@@ -675,11 +735,17 @@ export function castoriceKit(char: CharacterData): Kit {
           syncE4(ctx, self);
           syncDomain(ctx, self, char);
           break;
+        case 'memospriteSummon':
+          // E4 covers memosprites summoned mid-battle too.
+          syncE4(ctx, self);
+          break;
         case 'enemyEnter':
           syncDomain(ctx, self, char);
           break;
         case 'hpLoss': {
-          if (ctx.def(event.unit).side !== 'ally' || ctx.def(event.unit).summon) break;
+          const d = ctx.def(event.unit);
+          // 我方全體（含其他憶靈）每損失 1 點生命值：天賦層數 + 新蕊／死龍生命轉化.
+          if (d.side !== 'ally' || (d.summon && !d.memosprite)) break;
           onAllyHpLoss(ctx, self, char, event.unit, event.amount);
           break;
         }
@@ -688,7 +754,7 @@ export function castoriceKit(char: CharacterData): Kit {
           if (event.amount <= 0) break;
           const t = event.target;
           const d = ctx.def(t);
-          if (d.side !== 'ally' || d.memosprite || !ctx.alive(self)) break;
+          if (d.side !== 'ally' || (d.summon && !d.memosprite) || d.kit.id === NETHERWING_KIT_ID || !ctx.alive(self)) break;
           const cap = A2_PARAMS[1] * ctx.def(self).maxEnergy;
           const key = String(t);
           const room = Math.max(0, cap - (st.converted[key] ?? 0));

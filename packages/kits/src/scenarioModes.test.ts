@@ -326,10 +326,15 @@ describe('Apocalyptic Shadow: 堅防守備', () => {
     expect(rules.advance).toBe(1);
     expect(rules.advanceInferred).toBe(false);
     expect(rules.cleanse).toBeUndefined();
-    expect(rules.vuln.map((vuln) => vuln.label)).toEqual(['追加攻擊']);
+    expect(rules.vuln.map((vuln) => vuln.label)).toEqual(['追加攻擊', '反擊']);
+    expect(rules.vuln.map((vuln) => vuln.stat)).toEqual(['FUA_VULN', 'COUNTER_VULN']);
+    expect(rules.vuln.map((vuln) => vuln.value)).toEqual([0.15, 0.25]);
     expect(rules.activateUlt).toBe(true);
-    expect(rules.unmodelled).toEqual(['「敌方全体受到的追加攻击伤害提高15%，反击伤害额外提高25%」中 1 項易傷']);
-    expect(getScenarioEffectSupport({ name: '兵锋仙客', desc: older }, { mode: 'doom' }).status).toBe('partial');
+    expect(rules.unmodelled).toEqual([]);
+    // A vulnerability clause with no damage zone in the engine is still listed as unmodelled.
+    const unknown = resolveDoomRules([{ name: '測試', desc: '敌方全体受到的追加攻击伤害提高15%，附加伤害提高25%。' }], { mode: 'doom' })!;
+    expect(unknown.vuln.map((vuln) => vuln.label)).toEqual(['追加攻擊']);
+    expect(unknown.unmodelled.length).toBe(1);
     const heal = resolveDoomRules([{ name: '支配指挥', desc: '拥有【坚防守备】的敌方单位被弱点击破时，使我方全体解除控制状态、恢复战技点并激活终结技。\n我方全体受到的回复量提高50%。' }], { mode: 'doom' })!;
     expect(heal.skillPoint).toBe(true);
     expect(heal.healReceived).toBe(0.5);

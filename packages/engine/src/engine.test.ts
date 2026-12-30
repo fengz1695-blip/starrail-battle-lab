@@ -129,6 +129,42 @@ describe('stats stacking', () => {
   });
 });
 
+describe('healable HP cap statuses', () => {
+  it('limits healing to a fraction of max HP without reducing current HP', () => {
+    const b = duel();
+    b.st.units[0].hp = 1000;
+    b.ctx.apply(0, { id: 'life-drain', name: '噬命', kind: 'debuff', healableHpCapRatio: 0.6 }, 1);
+    near(b.ctx.heal(1, 0, { HP: 1 }), 3800);
+    near(b.st.units[0].hp, 4800);
+
+    b.ctx.removeStatus(0, 'life-drain');
+    near(b.ctx.heal(1, 0, { HP: 1 }), 3200);
+    near(b.st.units[0].hp, 8000);
+  });
+
+  it('uses the strictest active cap and restores the looser cap when the strict status is removed', () => {
+    const b = duel();
+    b.st.units[0].hp = 1000;
+    b.ctx.apply(0, { id: 'cap-a', kind: 'debuff', healableHpCapRatio: 0.8 }, 1);
+    b.ctx.apply(0, { id: 'cap-b', kind: 'debuff', healableHpCapRatio: 0.5 }, 1);
+    near(b.ctx.heal(1, 0, { HP: 1 }), 3000);
+    near(b.st.units[0].hp, 4000);
+
+    b.ctx.removeStatus(0, 'cap-b');
+    near(b.ctx.heal(1, 0, { HP: 1 }), 2400);
+    near(b.st.units[0].hp, 6400);
+  });
+
+  it('does not lower HP already above the active healing cap', () => {
+    const b = duel();
+    b.st.units[0].hp = 6000;
+    b.ctx.apply(0, { id: 'life-drain', kind: 'debuff', healableHpCapRatio: 0.4 }, 1);
+    expect(b.st.units[0].hp).toBe(6000);
+    expect(b.ctx.heal(1, 0, { HP: 1 })).toBe(0);
+    expect(b.st.units[0].hp).toBe(6000);
+  });
+});
+
 describe('damage formula', () => {
   it('multiplies every zone in order', () => {
     const b = duel({ atk: 1000 }, { def: 1150, enemy: { maxToughness: 1e6 } }, {}, { critMode: 'expectation' });
@@ -224,6 +260,18 @@ describe('action value', () => {
     near(b.st.units[1].av, 10000 / 25); // and it starts a fresh, slower action bar
   });
 
+  it('keeps delays applied to a scheduled extra turn when its AV marker is restored', () => {
+    const b = duel({ modules: [recorder().module] }, { spd: 50, enemy: { maxToughness: 1e6 } });
+    b.ctx.scheduleExtraTurn(1, 40);
+    near(b.st.units[1].av, 40);
+    b.ctx.delay(1, 0.25); // 25% of this unit's 200 AV natural bar (10000 / 50) = 50 AV
+    near(b.st.units[1].av, 90);
+    near(b.st.units[1].scheduledExtraAv ?? -1, 90);
+    b.ctx.advance(1, 0.2); // 20% of 200 AV = 40 AV
+    near(b.st.units[1].av, 50);
+    near(b.st.units[1].scheduledExtraAv ?? -1, 50);
+  });
+
   it('advances, delays and grants extra turns', () => {
     const rec = recorder();
     const b = duel({ modules: [rec.module] }, { spd: 50, enemy: { maxToughness: 1e6 } }); // unbreakable: a break would delay it
@@ -237,6 +285,65 @@ describe('action value', () => {
     expect(advance(b, basics)).toMatchObject({ kind: 'action', unit: 0 });
     expect(rec.events.filter((e) => e.type === 'turnStart').map((e) => (e as { extra: boolean }).extra)).toEqual([false, true]);
     near(b.st.units[1].av, 50); // an extra turn moves nobody else
+  });
+
+  it('preserves the natural action bar when an out-of-turn extra turn ends', () => {
+    const rec = recorder();
+    const b = duel({ spd: 100, modules: [rec.module] }, { spd: 50, enemy: { maxToughness: 1e6 } });
+    advance(b, basics); // ally acts at 100 AV; its next natural bar is 100 AV away
+    b.ctx.advance(0, 0.6); // natural bar 100 -> 40
+    near(b.st.units[0].av, 40);
+    b.ctx.extraTurn(0);
+    near(b.st.units[0].av, 0);
+    expect(advance(b, basics)).toMatchObject({ kind: 'action', unit: 0 });
+    expect(rec.events.filter((e) => e.type === 'turnStart').map((e) => (e as { extra: boolean }).extra)).toEqual([false, true]);
+    near(b.st.units[0].av, 40); // extra turn did not wipe the accumulated bar or reset it to 100
+    near(b.st.units[1].av, 100); // an immediate extra turn moves nobody else
+  });
+
+  it('attributes an action advance to the module owner, not an unrelated current actor', () => {
+    const guest: Module = {
+      id: 'guest-block',
+      preventActionAdvance: (ctx, self, target) => ctx.status(self, 'guest') !== undefined && target !== self,
+    };
+    const selfAdvance: Module = {
+      id: 'self-advance',
+      on: (event, ctx, self) => {
+        if (event.type === 'afterAttack' && event.unit === 0) ctx.advance(self, 0.5);
+      },
+    };
+    const b = createBattle(
+      [
+        unit({ key: 'holder', side: 'ally', spd: 100, modules: [guest] }, 0),
+        unit({ key: 'ally', side: 'ally', spd: 50, modules: [selfAdvance] }, 1),
+        unit({ key: 'enemy', side: 'enemy', spd: 10, hp: 1e9 }, 2),
+      ],
+      { log: false, techniques: false },
+    );
+    b.ctx.apply(0, { id: 'guest', name: 'guest', kind: 'buff' }, 0);
+    advance(b, basics); // holder (unit 0) attacks; ally 1's own passive advances itself during that attack
+    // ally 1's 50% advance = 0.5 × 10000 / 50 = 100 AV
+    // holder's 100 AV turn elapsed → ally 1 had 100 left, and its 100 AV advance brings it to 0.
+    near(b.st.units[1].av, 0);
+  });
+
+  it('leaves off-field units untouched by advance, delay and extra turns', () => {
+    let off = false;
+    const offField: Module = { id: 'off', offField: () => off };
+    const b = duel({ spd: 100, modules: [offField] }, { spd: 50, enemy: { maxToughness: 1e6 } });
+    advance(b, basics); // the ally's own turn, still on the field
+    off = true; // now off the field
+    const av = b.st.units[0].av;
+    b.ctx.advance(0, 0.5);
+    near(b.st.units[0].av, av);
+    b.ctx.delay(0, 0.25);
+    near(b.st.units[0].av, av);
+    b.ctx.extraTurn(0);
+    expect(b.st.units[0].extraNext).toBe(false);
+    near(b.st.units[0].av, av);
+    b.ctx.scheduleExtraTurn(0, 10);
+    expect(b.st.units[0].extraNext).toBe(false);
+    near(b.st.units[0].av, av);
   });
 });
 

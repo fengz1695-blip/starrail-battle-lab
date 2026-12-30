@@ -3,7 +3,7 @@ import { advance, autoDriver, type Battle, type Driver, type StatKey } from '../
 import {
   CHARACTERS, CAVERN_SLOTS, ENEMIES, LIGHT_CONES, MAIN_STATS_5, MODES, RELIC_SETS,
   SCENARIO_MODES, SCENARIO_MODE_LABEL, loadScenarioCatalog,
-  getCharacter, getLightCone, getEnemySkillSet, relicMainValue, relicSetCounts, computeEnemyStats, DATA_VERSION, ENEMY_SKILLS_VERSION, ENEMY_SKILLS_COVERAGE, loadEnemyDataForIds, loadEnemyWikiData, isEnemyDataLoaded,
+  getCharacter, getLightCone, getEnemySkillSet, relicMainValue, relicSetCounts, computeEnemyStats, DATA_VERSION, ENEMY_SKILLS_VERSION, ENEMY_SKILLS_COVERAGE, loadCharacterDataForIds, loadEnemyDataForIds, loadEnemyWikiData, isEnemyDataLoaded,
   type EnemyData, type RelicLoadout, type RelicPiece, type RelicSlot, type ScenarioMode, type ScenarioGroup,
 } from '../../../packages/data/src/index.ts';
 import {
@@ -70,7 +70,11 @@ function formIdsOf(id: string): string[] {
   return SAME_CHARACTER_FORMS.find((group) => group.includes(id)) ?? [id];
 }
 /** Characters whose kit owns a summon / memosprite in battle (countdown timers excluded), for the summon checks of sets 318 / 323. */
-const SUMMON_OWNER_IDS = new Set(['1204', '1112', '1222', '1414', '1402', '1407', '1409', '1413', '1415', '1512', '8007', '8008']);
+const SUMMON_OWNER_IDS = new Set(['1204', '1112', '1222', '1414', '1402', '1407', '1409', '1413', '1415', '1512', '1514', '8007', '8008']);
+/** Characters whose kit specifically summons an allied memosprite (憶靈), for set 323 永恆之地翁法羅斯. */
+const MEMOSPRITE_OWNER_IDS = new Set(['1402', '1407', '1409', '1413', '1415', '1512', '8007', '8008']);
+/** Characters whose Ultimate uses a special meter instead of ordinary Energy (`hasEnergyGauge === false`). */
+const NON_ENERGY_CHAR_IDS = new Set(['1220', '1308', '1407', '1408', '1415', '1506', '1511']);
 
 // ---------------------------------------------------------------------------------------------
 // configuration drafts
@@ -176,11 +180,11 @@ const STANDARD_BUILD: Record<string, { set4: string; set2: string; mains: Partia
   '1314': { set4: '108', set2: '301', mains: { body: 'CR', feet: 'SPD', sphere: 'Quantum_DMG', rope: 'ATK_P' } },
   // Later additions: common community builds (signature cone only where it is unambiguous).
   '1402': { set4: '123', set2: '323', mains: { body: 'CD', feet: 'SPD', sphere: 'Lightning_DMG', rope: 'ERR' }, lightCone: '23036' },
-  '1407': { set4: '124', set2: '319', mains: { body: 'CD', feet: 'SPD', sphere: 'HP_P', rope: 'HP_P' }, lightCone: '23042' },
-  '1409': { set4: '125', set2: '320', mains: { body: 'HP_P', feet: 'SPD', sphere: 'HP_P', rope: 'HP_P' }, lightCone: '23052' },
+  '1407': { set4: '124', set2: '319', mains: { body: 'CD', feet: 'HP_P', sphere: 'HP_P', rope: 'HP_P' }, lightCone: '23040' },
+  '1409': { set4: '125', set2: '320', mains: { body: 'HP_P', feet: 'SPD', sphere: 'HP_P', rope: 'HP_P' }, lightCone: '23042' },
   '1413': { set4: '127', set2: '323', mains: { body: 'CD', feet: 'HP_P', sphere: 'Ice_DMG', rope: 'HP_P' }, lightCone: '23049' },
-  '1415': { set4: '130', set2: '323', mains: { body: 'HP_P', feet: 'SPD', sphere: 'HP_P', rope: 'ERR' }, lightCone: '23063' },
-  '1512': { set4: '121', set2: '323', mains: { body: 'HP_P', feet: 'SPD', sphere: 'HP_P', rope: 'ERR' }, lightCone: '23052' },
+  '1415': { set4: '130', set2: '323', mains: { body: 'HP_P', feet: 'SPD', sphere: 'HP_P', rope: 'HP_P' }, lightCone: '23052' },
+  '1512': { set4: '121', set2: '323', mains: { body: 'HP_P', feet: 'SPD', sphere: 'HP_P', rope: 'ERR' }, lightCone: '23063' },
   '1511': { set4: '129', set2: '325', mains: { body: 'CD', feet: 'SPD', sphere: 'Quantum_DMG', rope: 'ATK_P' } },
   '1502': { set4: '129', set2: '325', mains: { body: 'CD', feet: 'SPD', sphere: 'Physical_DMG', rope: 'ERR' } },
   '1503': { set4: '129', set2: '325', mains: { body: 'DEF_P', feet: 'SPD', sphere: 'DEF_P', rope: 'ERR' } },
@@ -210,6 +214,8 @@ const STANDARD_BUILD: Record<string, { set4: string; set2: string; mains: Partia
   '1508': { set4: '108', set2: '301', mains: { body: 'CD', feet: 'SPD', sphere: 'Quantum_DMG', rope: 'ERR' } },
   '1509': { set4: '120', set2: '301', mains: { body: 'CD', feet: 'SPD', sphere: 'Lightning_DMG', rope: 'ERR' }, lightCone: '23062' },
   '1510': { set4: '131', set2: '301', mains: { body: 'CD', feet: 'SPD', sphere: 'Fire_DMG', rope: 'ERR' }, lightCone: '23060' },
+  '1514': { set4: '134', set2: '301', mains: { body: 'CR', feet: 'SPD', sphere: 'Ice_DMG', rope: 'ATK_P' }, lightCone: '23066' },
+  '1515': { set4: '114', set2: '302', mains: { body: 'ATK_P', feet: 'SPD', sphere: 'ATK_P', rope: 'ERR' }, lightCone: '23067' },
   '8001': { set4: '102', set2: '301', mains: { body: 'CR', feet: 'SPD', sphere: 'Physical_DMG', rope: 'ATK_P' } },
   '8002': { set4: '102', set2: '301', mains: { body: 'CR', feet: 'SPD', sphere: 'Physical_DMG', rope: 'ATK_P' } },
   '8003': { set4: '103', set2: '304', mains: { body: 'DEF_P', feet: 'SPD', sphere: 'Fire_DMG', rope: 'ERR' } },
@@ -617,10 +623,10 @@ function statusStatText(stat: { key: string; value: number }): string {
 // ---------------------------------------------------------------------------------------------
 // team detail editor (basic / relics / stats tabs)
 // ---------------------------------------------------------------------------------------------
-interface TeamInfo { allyCount: number; samePathAllies: number; hasSummon: boolean; position: number; maxEnergy: number; isFellowship?: boolean; otherFellowshipAllies?: number }
+interface TeamInfo { allyCount: number; samePathAllies: number; hasSummon: boolean; hasMemosprite?: boolean; position: number; maxEnergy: number; isFellowship?: boolean; otherFellowshipAllies?: number }
 
 function AllyEditor({
-  draft, onChange, onRemove, onSave, saved, teamInfo, blockedIds,
+  draft, onChange, onRemove, onSave, saved, teamInfo, blockedIds, kitLoadEpoch,
 }: {
   draft: AllyDraft;
   onChange: (d: AllyDraft) => void;
@@ -629,6 +635,7 @@ function AllyEditor({
   saved: boolean;
   teamInfo: TeamInfo;
   blockedIds: Set<string>;
+  kitLoadEpoch: number;
 }) {
   const char = getCharacter(draft.characterId);
   const [tab, setTab] = useState<'basic' | 'relic' | 'stats'>('basic');
@@ -641,7 +648,7 @@ function AllyEditor({
     } catch {
       return undefined;
     }
-  }, [draft]);
+  }, [draft, kitLoadEpoch]);
   const counts = useMemo(() => relicSetCounts(toRelicLoadout(draft)), [draft]);
   const checks = useMemo(() => (stats ? relicThresholdChecks(toRelicLoadout(draft), stats, teamInfo) : []), [draft, stats, teamInfo]);
   const sources = useMemo(() => {
@@ -650,7 +657,7 @@ function AllyEditor({
     } catch {
       return undefined;
     }
-  }, [draft]);
+  }, [draft, kitLoadEpoch]);
   if (!char) return null;
   const cavernSets = Object.values(RELIC_SETS).filter((s) => s.type === 'cavern').map((s) => ({ id: s.id, name: s.name }));
   const planarSets = Object.values(RELIC_SETS).filter((s) => s.type === 'planar').map((s) => ({ id: s.id, name: s.name }));
@@ -1014,7 +1021,7 @@ function RosterPanel({
 }
 
 function TeamSlotCard({
-  draft, index, selected, saved, onSelect, onRemove,
+  draft, index, selected, saved, onSelect, onRemove, kitLoadEpoch,
 }: {
   draft: AllyDraft | null;
   index: number;
@@ -1022,12 +1029,13 @@ function TeamSlotCard({
   saved: boolean;
   onSelect: () => void;
   onRemove: () => void;
+  kitLoadEpoch: number;
 }) {
   const char = draft ? getCharacter(draft.characterId) : undefined;
   const stats = useMemo(() => {
     if (!draft) return undefined;
     try { return previewAllyStats(toAllyConfig(draft)); } catch { return undefined; }
-  }, [draft]);
+  }, [draft, kitLoadEpoch]);
   return (
     <div
       className={`slot-card ${selected ? 'selected' : ''} ${draft ? '' : 'empty'}`}
@@ -1090,15 +1098,15 @@ function Breakdown({ data }: { data: Record<string, unknown> }) {
   );
 }
 
-function BattleUnitCard({ unit, active, onDetail }: { unit: UnitSnap; active: boolean; onDetail: () => void }) {
+function BattleUnitCard({ unit, active, targeted = false, onDetail }: { unit: UnitSnap; active: boolean; targeted?: boolean; onDetail: () => void }) {
   const hpPct = Math.max(0, Math.min(100, (unit.hp / Math.max(1, unit.maxHp)) * 100));
   const enPct = unit.maxEnergy > 0 ? Math.max(0, Math.min(100, (unit.energy / unit.maxEnergy) * 100)) : 0;
   const toughPct = unit.maxToughness > 0 ? Math.max(0, Math.min(100, (unit.toughness / unit.maxToughness) * 100)) : 0;
   return (
-    <div className={`battle-unit ${unit.side} ${unit.alive ? '' : 'dead'} ${active ? 'acting' : ''} ${unit.broken ? 'broken' : ''} ${unit.summon ? 'summon' : ''}`}>
+    <div className={`battle-unit scene-unit ${unit.side} ${unit.alive ? '' : 'dead'} ${active ? 'acting' : ''} ${targeted ? 'targeted' : ''} ${unit.broken ? 'broken' : ''} ${unit.summon ? 'summon' : ''}`}>
       <div className="bu-top">
         <div className="bu-avatar-wrap">
-          <UnitPortrait unit={unit} size={64} />
+          <UnitPortrait unit={unit} size={88} />
           {unit.side === 'ally' && unit.maxEnergy > 0 && (
             <div className="energy-orb" style={{ background: `conic-gradient(#ffd36e ${enPct}%, rgba(10,18,32,.9) 0)` }} title={`${unit.meterLabel ?? '能量'} ${unit.energy.toFixed(1)}/${unit.maxEnergy}`}>
               <span>{Math.round(unit.energy)}</span>
@@ -1374,6 +1382,11 @@ function BattleView({
               <div className="stage-av-chip right"><span>回合</span><b>{frame.cycle}</b><small>SP {frame.sp}</small></div>
             </div>
             <div className="stage-arena">
+              <div className="arena-side enemies-side">
+                {enemies.map((u) => (
+                  <BattleUnitCard key={u.index} unit={u} active={frame.actor === u.index} targeted={frame.targets?.includes(u.index) ?? false} onDetail={() => setDetailUnit(u.index)} />
+                ))}
+              </div>
               <div className="arena-side allies-side">
                 {allies.map((u) => (
                   <BattleUnitCard key={u.index} unit={u} active={frame.actor === u.index} onDetail={() => setDetailUnit(u.index)} />
@@ -1387,15 +1400,6 @@ function BattleView({
                     ))}
                   </div>
                 )}
-              </div>
-              <div className="arena-center">
-                <div className="vs-orb">VS</div>
-                <div className="arena-caption">T {frame.t}・輪次 {frame.cycle}</div>
-              </div>
-              <div className="arena-side enemies-side">
-                {enemies.map((u) => (
-                  <BattleUnitCard key={u.index} unit={u} active={frame.actor === u.index} onDetail={() => setDetailUnit(u.index)} />
-                ))}
               </div>
             </div>
             <div className="stage-bottom-bar">
@@ -1596,11 +1600,18 @@ export function App() {
       setError(cause instanceof Error ? `載入敵人戰鬥資料失敗：${cause.message}` : String(cause));
     });
   }, [enemySkillIdsKey]);
-  const teamCharacterIdsKey = useMemo(() => [...new Set(team.map((member) => member.characterId))].sort().join(','), [team]);
+  const teamCharacterIdsKey = useMemo(
+    () => [...new Set([...team.map((member) => member.characterId), ...Object.keys(savedBuilds)])].sort().join(','),
+    [team, savedBuilds],
+  );
   useEffect(() => {
     if (!teamCharacterIdsKey) return;
     let active = true;
-    void loadCharacterKits(teamCharacterIdsKey.split(',')).then(() => {
+    const ids = teamCharacterIdsKey.split(',');
+    void loadCharacterDataForIds(ids).then(() => {
+      if (active) setKitLoadEpoch((value) => value + 1);
+    });
+    void loadCharacterKits(ids).then(() => {
       if (active) setKitLoadEpoch((value) => value + 1);
     }).catch((cause) => {
       if (active) setError(cause instanceof Error ? `載入角色戰鬥腳本失敗：${cause.message}` : String(cause));
@@ -1900,7 +1911,7 @@ export function App() {
             const res = event.data.result!;
             const b = createSimulation(cfg, { ...simOptions, log: true });
             const fs = runFrames(b, planDriver(res.plan));
-            const s = summarize(b);
+            const s = summarize(b, cfg.scenario);
             setPlan(res);
             setFrames(fs);
             setFrameIdx(0);
@@ -2015,6 +2026,7 @@ export function App() {
                   draft={team[slot] ?? null}
                   selected={activeSlot === slot}
                   saved={!!team[slot] && !!savedBuilds[team[slot].characterId]}
+                  kitLoadEpoch={kitLoadEpoch}
                   onSelect={() => setSelectedSlot(slot)}
                   onRemove={() => removeFromTeam(slot)}
                 />
@@ -2025,6 +2037,7 @@ export function App() {
                 key={activeSlot}
                 draft={selectedDraft}
                 saved={!!savedBuilds[selectedDraft.characterId]}
+                kitLoadEpoch={kitLoadEpoch}
                 blockedIds={new Set(
                   team
                     .filter((_, k) => k !== activeSlot)
@@ -2034,8 +2047,9 @@ export function App() {
                   allyCount: team.length,
                   samePathAllies: team.filter((x) => x !== selectedDraft && getCharacter(x.characterId)?.path === getCharacter(selectedDraft.characterId)?.path).length,
                   hasSummon: SUMMON_OWNER_IDS.has(selectedDraft.characterId),
+                  hasMemosprite: MEMOSPRITE_OWNER_IDS.has(selectedDraft.characterId),
                   position: activeSlot,
-                  maxEnergy: getCharacter(selectedDraft.characterId)?.maxSp ?? 0,
+                  maxEnergy: NON_ENERGY_CHAR_IDS.has(selectedDraft.characterId) ? 0 : (getCharacter(selectedDraft.characterId)?.maxSp ?? 0),
                   isFellowship: isTrailblazeFellowship(selectedDraft.characterId),
                   otherFellowshipAllies: team.filter((x) => x !== selectedDraft && isTrailblazeFellowship(x.characterId)).length,
                 }}

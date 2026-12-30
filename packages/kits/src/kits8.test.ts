@@ -127,6 +127,25 @@ describe('Topaz & Numby kit (負債證明, Numby summon, follow-up advance, 漲�
     expect(bw - bn).toBeCloseTo(0.15, 6);
   });
 
+  it('during 漲幅驚人！ any ally Basic/Skill/Ultimate hitting the 負債證明 target advances Numby 50%', () => {
+    const b = createSimulation({ team: [{ characterId: '1112', technique: false }, { characterId: '1102', technique: false }], enemies: [enemyDef()] }, { log: true });
+    const numby = b.defs.findIndex((d) => d.summon && d.master === 0);
+    const enemyIdx = b.defs.findIndex((d) => d.side === 'enemy');
+    b.defs[0].kit.abilities.skill.use(b.ctx, 0, [enemyIdx]);
+    b.st.units[0].energy = 130;
+    advance(b, { ults: () => [{ ability: 'ult', targets: [], unit: 0 }], action: () => { throw new Error('x'); } });
+    expect((b.st.units[0].mods[0] as { windfall: number }).windfall).toBe(2);
+    b.st.units[numby].av = 5000;
+    // Seele's Basic is a plain attack (not a follow-up): it advances Numby only thanks to 漲幅驚人！.
+    b.defs[1].kit.abilities.basic.use(b.ctx, 1, [enemyIdx]);
+    expect(b.st.units[numby].av).toBeCloseTo(5000 - 0.5 * (10000 / 80), 6);
+    // Outside 漲幅驚人！ the same Basic no longer advances Numby.
+    (b.st.units[0].mods[0] as { windfall: number }).windfall = 0;
+    b.st.units[numby].av = 5000;
+    b.defs[1].kit.abilities.basic.use(b.ctx, 1, [enemyIdx]);
+    expect(b.st.units[numby].av).toBeCloseTo(5000, 6);
+  });
+
   it('technique: after Numby\'s first attack in battle, Topaz recovers 60 Energy', () => {
     const b = createSimulation({ team: [{ characterId: '1112', technique: true }], enemies: [enemyDef()] }, { log: true });
     for (let n = 0; n < 30 && !logText(b).includes('（秘技·討債）'); n++) advance(b, safeBasic());

@@ -108,8 +108,8 @@ export const SET_A: readonly BossScript[] = [
       Skill01: { kind: 'attack', key: 'Skill01', params: [2.5, 1.5], shape: 'blast', main: 2.5, adjacent: 1.5, inferred: '前兩個參數為主目標與相鄰目標的倍率' },
       Skill02: {
         kind: 'attack', key: 'Skill02', params: [2, 1, 0.15, 2, 0.15], shape: 'aoe', main: 2,
-        debuffs: [{ id: 'enemy:madam:def-down', name: '防禦力降低', turns: 2, stats: { DEF_P: -0.15 } }, { id: 'enemy:madam:res-down', name: '全屬性抗性降低', turns: 2, stats: { RES: -0.15 } }],
-        inferred: '第 1 個參數為全體傷害倍率；0.15 為防禦力與全屬性抗性降低比例，2 為持續回合；「大概率」按必定命中',
+        debuffs: [{ id: 'enemy:madam:def-down', name: '防禦力降低', turns: 2, stats: { DEF_P: -0.15 } }, { id: 'enemy:madam:res-down', name: '全屬性抗性降低', turns: 2, stats: { VULN: 0.15 } }],
+        inferred: '第 1 個參數為全體傷害倍率；0.15 為防禦力與全屬性抗性降低比例，2 為持續回合；「大概率」按必定命中。「全屬性抗性降低」是對我方目標的全屬性抗性 −15%（承受傷害 +15%），以 VULN 0.15 表示（引擎的 RES 是效果抵抗）',
       },
       Skill03: { kind: 'skip', key: 'Skill03', params: [0.25], reason: '召唤浪花侍女未建模' },
       Skill04: { kind: 'skip', key: 'Skill04', params: [1, 0.7], reason: '共舞的渴望与在毁灭中狂欢未建模' },

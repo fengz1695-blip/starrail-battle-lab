@@ -61,11 +61,17 @@ describe('Aglaea (1402) and the memosprite 衣匠', () => {
     expect(b.st.units[0].energy - e1).toBeCloseTo(10, 6);
   });
 
-  it('attacks mark the latest target with 【間隙織線】 and deal the Talent Additional DMG once per attack (+10 Energy)', () => {
+  it('attacks mark the latest target with 【間隙織線】 while 衣匠 is on the field and deal the Talent Additional DMG once per attack (+10 Energy)', () => {
     const b = make([aglaea()], [enemy(), enemy()]);
     const f0 = foe(b);
     const f1 = f0 + 1;
     const atkA = b.ctx.stats(0).ATK!;
+    // Without 衣匠 on the field, the Basic neither marks the target nor procs the Talent Additional DMG.
+    act(b, 0, { ability: 'basic', targets: [f0] });
+    expect(b.ctx.status(f0, MARK)).toBeUndefined();
+    expect(hitsSince(b, 0, '金玫之指·附加')).toHaveLength(0);
+    // Summon 衣匠; the next Basic marks the target.
+    act(b, 0, { ability: 'skill', targets: [] });
     const e0 = b.st.units[0].energy;
     act(b, 0, { ability: 'basic', targets: [f0] });
     expect(b.ctx.status(f0, MARK)).toBeDefined();
@@ -85,6 +91,26 @@ describe('Aglaea (1402) and the memosprite 衣匠', () => {
     act(b, 0, { ability: 'basic', targets: [f0] });
     expect(st(b).mark).toBe(f0);
     expect(hitsSince(b, 0, '金玫之指·附加')).toHaveLength(3);
+  });
+
+  it('E3 raises Basic (not the Talent); E5 raises the Talent and Ultimate (Basic stays at its E3 level)', () => {
+    const e3 = make([aglaea({ eidolon: 3 })]);
+    const f3 = foe(e3);
+    act(e3, 0, { ability: 'skill', targets: [] });
+    const atk3 = e3.ctx.stats(0).ATK!;
+    const mark3 = e3.st.log.length;
+    act(e3, 0, { ability: 'basic', targets: [f3] });
+    expect(hitsSince(e3, mark3, '刺紋之蜜')[0].data.base).toBeCloseTo(atk3 * 1.1, 3); // Basic Lv7 (E3 +1)
+    expect(hitsSince(e3, mark3, '金玫之指·附加')[0].data.base).toBeCloseTo(atk3 * 0.3, 3); // Talent still Lv10
+
+    const e5 = make([aglaea({ eidolon: 5 })]);
+    const f5 = foe(e5);
+    act(e5, 0, { ability: 'skill', targets: [] });
+    const atk5 = e5.ctx.stats(0).ATK!;
+    const mark5 = e5.st.log.length;
+    act(e5, 0, { ability: 'basic', targets: [f5] });
+    expect(hitsSince(e5, mark5, '刺紋之蜜')[0].data.base).toBeCloseTo(atk5 * 1.1, 3); // Basic Lv7 (E3, not E5 +1)
+    expect(hitsSince(e5, mark5, '金玫之指·附加')[0].data.base).toBeCloseTo(atk5 * 0.336, 3); // Talent Lv12 (E5 +2)
   });
 
   it('衣匠 hits the marked enemy first and gains a flat-SPD stack (E4: Aglaea attacks also stack, cap 7)', () => {
@@ -167,7 +193,7 @@ describe('Aglaea (1402) and the memosprite 衣匠', () => {
   });
 
   it('the countdown makes 衣匠 self-destruct (至高之姿 ends, +20 Energy, A4 keeps 1 stack) and a new Ultimate resets it', () => {
-    const b = make([aglaea({ eidolon: 4 })]);
+    const b = make([aglaea()]);
     const m = memo(b);
     const c = countdown(b);
     ultNow(b);
@@ -181,12 +207,12 @@ describe('Aglaea (1402) and the memosprite 衣匠', () => {
     expect(b.ctx.status(0, 'aglaea:supreme')).toBeUndefined();
     expect(b.ctx.status(0, 'aglaea:a2')).toBeUndefined();
     expect(b.st.units[0].energy - e0).toBeCloseTo(20, 6); // 枯草之盈
-    expect(st(b).stacks).toBe(1); // A4 織運之竭
+    expect(st(b).stacks).toBe(1); // A4 織運之竭 (bonus ability, independent of eidolons)
     expect(b.st.units[c].av).toBe(Number.POSITIVE_INFINITY);
     // The Skill brings 衣匠 back with the kept stack.
     act(b, 0, { ability: 'skill', targets: [] });
     expect(b.st.units[m].alive).toBe(true);
-    expect(b.ctx.stats(m).SPD).toBeCloseTo(b.ctx.stats(0).SPD! * 0.35 + 57.2, 6); // 憶靈天賦 Lv7 with E3
+    expect(b.ctx.stats(m).SPD).toBeCloseTo(b.ctx.stats(0).SPD! * 0.35 + 55, 6); // 憶靈天賦 Lv6
     // Casting the Ultimate again while the countdown is running resets it.
     ultNow(b);
     b.st.units[c].av = 37;
@@ -213,6 +239,7 @@ describe('Aglaea (1402) and the memosprite 衣匠', () => {
     // E1: the marked enemy takes 15% more DMG and attacks on it restore 20 Energy.
     const e1 = make([aglaea({ eidolon: 1 })]);
     const f1 = foe(e1);
+    act(e1, 0, { ability: 'skill', targets: [] }); // 衣匠 on the field so the Basic applies the mark
     const before = e1.st.units[0].energy;
     act(e1, 0, { ability: 'basic', targets: [f1] });
     expect(e1.ctx.status(f1, MARK)?.stats?.VULN).toBeCloseTo(0.15, 9);

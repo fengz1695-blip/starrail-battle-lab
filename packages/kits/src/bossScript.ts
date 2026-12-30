@@ -1,5 +1,5 @@
 import type { Ability, ActionCommand, Control, Ctx, Element, Kit, Stats, StatusSpec } from '../../engine/src/index.ts';
-import { getEnemySkillSet, type EnemyData, type EnemySkillRecordData } from '../../data/src/index.ts';
+import { getEnemySkillSet, type EnemyData, type EnemySkillRecordData, type EnemySkillSetData } from '../../data/src/index.ts';
 import { adjacentFoes, atkHit, enemyDamageElement, pickAlly, tryDebuff } from './helpers.ts';
 import type { EnemyBuildOptions } from './enemies.ts';
 import { BOSS_SCRIPTS } from './bossScripts/index.ts';
@@ -67,11 +67,15 @@ export type ScriptSkill =
       grant?: ScriptGrant;
       /** Why a number was read the way it was, when the description leaves room for doubt. */
       inferred?: string;
+      /** Enemy summons commanded to perform their dedicated follow-up after this attack. */
+      cooperate?: readonly { summonId: string; ability: string }[];
     }
   /** A charge-up: the unit takes no action now and casts `next` on its following turn. */
   | { kind: 'charge'; key: string; params: readonly number[]; next: string; grant?: ScriptGrant }
   /** A self-buff with the stats the description states. */
   | { kind: 'buff'; key: string; params: readonly number[]; name: string; stats: Stats; turns?: number; maxStacks?: number; grant?: ScriptGrant }
+  /** Deploys predeclared enemy summons by their source-game IDs. */
+  | { kind: 'summon'; key: string; params: readonly number[]; summonIds: readonly string[] }
   /** A skill that only puts negative statuses on the allies. */
   | { kind: 'debuff'; key: string; params: readonly number[]; shape: 'single' | 'aoe'; effects: ScriptDebuff[]; grant?: ScriptGrant }
   /** A skill the script does not model: the turn is spent with a visible note. */
@@ -133,6 +137,13 @@ export function verifyBossScript(script: BossScript, skillSet: ReturnType<typeof
       continue;
     }
     if (!sameNumbers(skill.params, raw.paramList ?? [])) problems.push(`${skill.key}：腳本參數 [${skill.params.join(', ')}] 與資料 ParamList [${(raw.paramList ?? []).join(', ')}] 不符`);
+    if (skill.kind === 'summon') {
+      const sourceIds = [...(skillSet?.summonIds ?? [])].sort();
+      const scriptIds = [...skill.summonIds].sort();
+      if (sourceIds.length !== scriptIds.length || sourceIds.some((id, index) => id !== scriptIds[index])) {
+        problems.push(`${skill.key}：腳本召喚 ID [${scriptIds.join(', ')}] 與原始 summonIds [${sourceIds.join(', ')}] 不符`);
+      }
+    }
   }
   for (const [phase, keys] of Object.entries(script.rotation)) {
     if (keys.length === 0) problems.push(`階段 ${phase}的行動序列是空的`);
@@ -198,7 +209,6 @@ export function scriptedEnemyKit(enemy: EnemyData, _type: 'normal' | 'elite' | '
     if (allies.length === 0) return [];
     if (skill.shape === 'aoe' || skill.shape === 'split') return allies;
     if (skill.shape === 'sweep') return (skill.edge === 'right' ? [...allies].reverse() : allies).slice(0, 3);
-    if (skill.shape === 'bounce') return Array.from({ length: skill.hits ?? 1 }, () => pickAlly(ctx, self)).filter((unit) => unit >= 0);
     return [pickAlly(ctx, self)].filter((unit) => unit >= 0);
   };
 
@@ -227,23 +237,57 @@ export function scriptedEnemyKit(enemy: EnemyData, _type: 'normal' | 'elite' | '
     if (skill.kind === 'attack') {
       const damage = enemyDamageElement(raw.damageType, element);
       const toughness = skill.toughness ?? raw.spHitBase ?? 0;
-      const primary = targetsOf(ctx, self, skill);
-      if (primary.length === 0) return;
-      // A split skill's multiplier is the total over the targets that share it.
-      const main = skill.shape === 'split' ? skill.main / primary.length : skill.main;
-      let hitTargets: number[];
-      if (skill.shape === 'blast') {
-        const target = primary[0];
-        const neighbours = adjacentFoes(ctx, self, target);
-        hitTargets = [target, ...neighbours];
-        ctx.attack(self, hitTargets, [{ ...atkHit(damage, 'skill', main, toughness, { name }) }, ...neighbours.map(() => atkHit(damage, 'skill', skill.adjacent ?? 0, toughness, { name }))], 'skill', name);
+      if (skill.shape === 'bounce') {
+        // Roll each bounce after the previous hit resolves: a target killed mid-bounce is replaced by
+        // a fresh living ally, and repeated hits on one ally are separate single-target attacks so
+        // afterAttack frames never contain duplicate target indices.
+        const hits = skill.hits ?? 1;
+        const hitTargets: number[] = [];
+        for (let n = 0; n < hits; n++) {
+          const target = pickAlly(ctx, self);
+          if (target < 0) break;
+          hitTargets.push(target);
+          ctx.attack(self, [target], atkHit(damage, 'skill', skill.main, toughness, { name }), 'skill', name);
+          putDebuffs(ctx, self, [target], skill.debuffs);
+        }
+        if (hitTargets.length === 0) return;
+        if (skill.delay) for (const target of hitTargets) ctx.delay(target, skill.delay);
       } else {
-        hitTargets = primary;
-        const specs = primary.map(() => atkHit(damage, 'skill', main, toughness, { name }));
-        ctx.attack(self, primary, specs, 'skill', name);
+        const primary = targetsOf(ctx, self, skill);
+        if (primary.length === 0) return;
+        // A split skill's multiplier is the total over the targets that share it.
+        const main = skill.shape === 'split' ? skill.main / primary.length : skill.main;
+        let hitTargets: number[];
+        if (skill.shape === 'blast') {
+          const target = primary[0];
+          const neighbours = adjacentFoes(ctx, self, target);
+          hitTargets = [target, ...neighbours];
+          // Ctx.attack applies every HitSpec to every target, so mixed main/adjacent multipliers need separate
+          // calls; the engine coalesces them into one afterAttack for the ability frame.
+          ctx.attack(self, [target], atkHit(damage, 'skill', main, toughness, { name }), 'skill', name);
+          if (neighbours.length > 0) {
+            ctx.attack(self, neighbours, atkHit(damage, 'skill', skill.adjacent ?? 0, toughness, { name }), 'skill', name);
+          }
+        } else {
+          hitTargets = primary;
+          // A single spec hits each target once (AOE/split/sweep). Passing one spec per target would
+          // multiply the hit count by the number of targets.
+          ctx.attack(self, primary, atkHit(damage, 'skill', main, toughness, { name }), 'skill', name);
+        }
+        // A blast's debuffs apply to both the main target and its neighbours that were hit.
+        putDebuffs(ctx, self, hitTargets, skill.debuffs);
+        if (skill.delay) for (const target of hitTargets) ctx.delay(target, skill.delay);
       }
-      putDebuffs(ctx, self, primary, skill.debuffs);
-      if (skill.delay) for (const target of hitTargets) ctx.delay(target, skill.delay);
+      for (const command of skill.cooperate ?? []) {
+        const ownerKey = ctx.def(self).key;
+        const summon = Array.from({ length: ctx.count() }, (_unused, index) => index).find((index) =>
+          ctx.alive(index) && ctx.def(index).enemySummonOwnerKey === ownerKey && ctx.def(index).key.endsWith(`:lotus:${command.summonId}`),
+        );
+        if (summon !== undefined) {
+          ctx.queueFua(summon, command.ability, []);
+          ctx.note(`【${name}】命令${ctx.def(summon).name}協同攻擊`);
+        }
+      }
     } else if (skill.kind === 'charge') {
       ctx.apply(self, { id: CHARGE_STATUS, name: `${name}（蓄力）`, kind: 'buff', durationLabel: '下次行動' }, self);
       ctx.note(`【${name}】進入蓄力，下次行動施放「${nameOf(skill.next)}」`);
@@ -251,6 +295,20 @@ export function scriptedEnemyKit(enemy: EnemyData, _type: 'normal' | 'elite' | '
     } else if (skill.kind === 'buff') {
       ctx.apply(self, { id: `enemy:script:${skill.key}`, name: skill.name, kind: 'buff', stats: skill.stats, turns: skill.turns, maxStacks: skill.maxStacks }, self);
       ctx.note(`【${name}】獲得「${skill.name}」`);
+    } else if (skill.kind === 'summon') {
+      const ownerKey = ctx.def(self).key;
+      const summonIds = new Set(skill.summonIds);
+      const summons = Array.from({ length: ctx.count() }, (_unused, index) => index).filter((index) => {
+        const def = ctx.def(index);
+        return def.enemySummonOwnerKey === ownerKey
+          && def.enemySummonKind === 'other'
+          && [...summonIds].some((id) => def.key.endsWith(`:lotus:${id}`));
+      });
+      let deployed = 0;
+      for (const unit of summons) {
+        if (!ctx.alive(unit) && ctx.summonEnemyUnit(unit, self)) deployed += 1;
+      }
+      ctx.note(`【${name}】召喚玄蓮：本次登場 ${deployed} 個，場上存活 ${summons.filter((unit) => ctx.alive(unit)).length} 個。`);
     } else if (skill.kind === 'debuff') {
       const targets = skill.shape === 'aoe' ? ctx.enemiesOf(self) : [pickAlly(ctx, self)].filter((unit) => unit >= 0);
       ctx.note(`【${name}】施放負面效果`);
@@ -258,7 +316,7 @@ export function scriptedEnemyKit(enemy: EnemyData, _type: 'normal' | 'elite' | '
     } else {
       ctx.note(`【${name}】未建模（${skill.reason}），本回合不行動`);
     }
-    putGrant(ctx, self, name, skill.grant);
+    if ('grant' in skill) putGrant(ctx, self, name, skill.grant);
   };
 
   const abilities: Record<string, Ability> = {};
@@ -302,17 +360,220 @@ export function scriptedEnemyKit(enemy: EnemyData, _type: 'normal' | 'elite' | '
         state.charged = undefined;
         state.forced = undefined;
         ctx.removeStatus(self, CHARGE_STATUS);
+      } else if (event.type === 'break' && event.target === self && !event.again) {
+        // Weakness Break interrupts a charge-up: the queued skill is cancelled and the rotation
+        // continues after the charge skill once the unit recovers.
+        const state = stateOf(ctx, self);
+        if (state.charged) {
+          const interrupted = state.charged;
+          state.charged = undefined;
+          ctx.removeStatus(self, CHARGE_STATUS);
+          ctx.note(`【${nameOf(interrupted)}】的蓄力被弱點擊破打斷`);
+        }
+      } else if (event.type === 'unitDown' && event.unit === self) {
+        // Enemy summons owned by this boss leave the field when their summoner is defeated.
+        const ownerKey = ctx.def(self).key;
+        for (let index = 0; index < ctx.count(); index++) {
+          const def = ctx.def(index);
+          if (def.enemySummonOwnerKey === ownerKey && def.key.includes(':lotus:')) ctx.dismissEnemySummonUnit(index);
+        }
+      } else if (event.type === 'turnEnd' && event.unit === self) {
+        // Clear any unconsumed forced reaction if the extra turn was skipped while controlled.
+        const state = stateOf(ctx, self);
+        if (state.forced) state.forced = undefined;
       } else if (event.type === 'unitDown' && script.onAllyDown && event.unit !== self && ctx.alive(self) && ctx.def(event.unit).side === ctx.def(self).side && !reactedDefeats.has(event)) {
-        reactedDefeats.add(event);
-        stateOf(ctx, self).forced = script.onAllyDown;
-        ctx.note(`【${nameOf(script.onAllyDown)}】因敵方被消滅而立即行動`);
-        ctx.extraTurn(self);
+        // A controlled unit cannot take the reaction: skip it without marking `reactedDefeats`
+        // so another uncontrolled copy on the field can still react.
+        const control = ctx.unit(self).statuses.some((status) => status.control === 'frozen' || status.control === 'stun');
+        const cannotAct = ctx.isOffField(self)
+          || control
+          || Boolean(ctx.def(self).kit.cannotAct?.(ctx, self))
+          || (ctx.def(self).modules ?? []).some((module) => module.cannotAct?.(ctx, self));
+        if (cannotAct) {
+          ctx.note(`【${nameOf(script.onAllyDown)}】因自身無法行動，未觸發立即行動`);
+        } else {
+          reactedDefeats.add(event);
+          stateOf(ctx, self).forced = script.onAllyDown;
+          ctx.note(`【${nameOf(script.onAllyDown)}】因敵方被消滅而立即行動`);
+          ctx.extraTurn(self);
+        }
       }
     },
     modifyHit: (_ctx, _self, mods) => {
       if (cfg.dmgBoost) mods.dmgBoost += cfg.dmgBoost;
     },
   };
+}
+
+
+/** A read-only comparison between crawled AI metadata and the hand-authored executable script. */
+export interface BossAiCycleAudit {
+  phase: number;
+  sourceSkills: string[];
+  scriptedSkills: string[];
+  matchesScript: boolean;
+  missingFromScript: string[];
+  missingFromCycle: string[];
+  loop: boolean;
+}
+
+export interface BossAiDecisionAxisAudit {
+  decisionName: string;
+  weight: number | null;
+  type: string;
+  skillName: string;
+  initialCd: number | null;
+  cd: number | null;
+  checkScore: number | null;
+  successScore: number | null;
+}
+
+export interface BossAiPhaseMismatch {
+  phase: number;
+  skillKey: string;
+  role: 'rotation' | 'charge-follow-up';
+  rawPhases: number[];
+}
+
+export interface BossAiAudit {
+  id: string;
+  name: string;
+  rotationSource: BossScript['rotationSource'];
+  aiProfileStatus: EnemySkillSetData['aiProfileStatus'] | 'unavailable';
+  aiSkillLinkStatus: EnemySkillSetData['aiSkillLinkStatus'] | 'unavailable';
+  decisionCount: number;
+  decisionSkillNames: string[];
+  unmatchedDecisionSkillNames: string[];
+  decisionAxes: BossAiDecisionAxisAudit[];
+  sequenceSkillIds: string[];
+  sequenceSkills: string[];
+  sequenceBasedDecisionCount: number;
+  cycles: BossAiCycleAudit[];
+  phaseMismatches: BossAiPhaseMismatch[];
+  warnings: string[];
+}
+
+/**
+ * Audits AI metadata without changing battle decisions.
+ *
+ * Decision weights are intentionally not interpreted as probabilities, and decision axes are not
+ * executed here: the crawl preserves their source semantics but does not yet provide a verified
+ * mapping from every axis to an engine predicate.
+ */
+export function auditBossScriptAI(script: BossScript, skillSet: EnemySkillSetData | undefined): BossAiAudit {
+  const warnings: string[] = [];
+  if (!skillSet) {
+    warnings.push('敵人 AI 技能資料尚未載入');
+    return {
+      id: script.ids[0] ?? '',
+      name: script.name,
+      rotationSource: script.rotationSource,
+      aiProfileStatus: 'unavailable',
+      aiSkillLinkStatus: 'unavailable',
+      decisionCount: 0,
+      decisionSkillNames: [],
+      unmatchedDecisionSkillNames: [],
+      decisionAxes: [],
+      sequenceSkillIds: [],
+      sequenceSkills: [],
+      sequenceBasedDecisionCount: 0,
+      cycles: [],
+      phaseMismatches: [],
+      warnings,
+    };
+  }
+
+  const rawOf = (key: string): EnemySkillRecordData | undefined => skillSet.skills.find((skill) => skill.triggerKey === key);
+  const rawSkillNames = new Set(skillSet.skills.flatMap((skill) => [skill.name, skill.triggerKey]).filter(Boolean));
+  const decisionSkillNames = [...new Set(skillSet.aiDecisions.flatMap((decision) => decision.skillNames).filter(Boolean))];
+  const unmatchedDecisionSkillNames = decisionSkillNames.filter((name) => !rawSkillNames.has(name));
+  const decisionAxes: BossAiDecisionAxisAudit[] = skillSet.aiDecisions.flatMap((decision) =>
+    decision.axes.map((axis) => ({
+      decisionName: decision.decisionName,
+      weight: decision.weight,
+      type: axis.type,
+      skillName: axis.skillName,
+      initialCd: axis.initialCd,
+      cd: axis.cd,
+      checkScore: axis.checkScore,
+      successScore: axis.successScore,
+    })),
+  );
+  const phaseMismatches: BossAiPhaseMismatch[] = Object.entries(script.rotation).flatMap(([phaseText, keys]) => {
+    const phase = Number(phaseText);
+    return keys.flatMap((key) => {
+      const scriptedSkill = script.skills[key];
+      const raw = rawOf(key);
+      const mismatches: BossAiPhaseMismatch[] = [];
+      if (raw?.phaseList?.length && !raw.phaseList.includes(phase)) {
+        mismatches.push({ phase, skillKey: key, role: 'rotation', rawPhases: [...raw.phaseList] });
+      }
+      if (scriptedSkill?.kind === 'charge') {
+        const followUp = rawOf(scriptedSkill.next);
+        if (followUp?.phaseList?.length && !followUp.phaseList.includes(phase)) {
+          mismatches.push({ phase, skillKey: scriptedSkill.next, role: 'charge-follow-up', rawPhases: [...followUp.phaseList] });
+        }
+      }
+      return mismatches;
+    });
+  });
+  const sequenceSkillIds = [...skillSet.sequenceSkillIds];
+  const sequenceSkills = sequenceSkillIds.map((id) => skillSet.skills.find((skill) => skill.id === id)?.triggerKey ?? id);
+  const sequenceBasedDecisionCount = skillSet.aiDecisions.filter((decision) => decision.sequenceBased).length;
+  const cycles: BossAiCycleAudit[] = (skillSet.aiSkillCycles ?? []).map((cycle) => {
+    const scriptedSkills = [...(script.rotation[cycle.phase] ?? [])];
+    const sourceSkills = [...cycle.skills];
+    return {
+      phase: cycle.phase,
+      sourceSkills,
+      scriptedSkills,
+      matchesScript: sourceSkills.length === scriptedSkills.length && sourceSkills.every((skill, index) => skill === scriptedSkills[index]),
+      missingFromScript: sourceSkills.filter((skill) => !scriptedSkills.includes(skill)),
+      missingFromCycle: scriptedSkills.filter((skill) => !sourceSkills.includes(skill)),
+      loop: cycle.loop,
+    };
+  });
+
+  if (skillSet.aiProfileStatus !== 'matched') warnings.push(`AI Profile 狀態為 ${skillSet.aiProfileStatus ?? 'missing'}；不應直接將其決策摘要當成已驗證的實體 AI 條件`);
+  warnings.push(...(skillSet.aiProfileWarnings ?? []));
+  if (skillSet.aiSkillLinkStatus !== 'complete') warnings.push(`AI 技能連結狀態為 ${skillSet.aiSkillLinkStatus ?? '未標記'}`);
+  if (decisionSkillNames.length === 0) warnings.push('沒有可稽核的 AI 決策技能名稱');
+  if (unmatchedDecisionSkillNames.length > 0) warnings.push(`有 ${unmatchedDecisionSkillNames.length} 個決策技能名稱無法對應技能記錄`);
+  if (phaseMismatches.length > 0) {
+    warnings.push(...phaseMismatches.map((item) =>
+      `階段 ${item.phase} 的${item.role === 'rotation' ? 'rotation 技能' : '蓄力後續技能'} ${item.skillKey} 不適用於原始 PhaseList [${item.rawPhases.join(', ')}]`,
+    ));
+  }
+  if (script.rotationSource === 'aiCycle' && cycles.length === 0) warnings.push('腳本標記為 aiCycle，但原始資料沒有可用循環');
+  for (const cycle of cycles) {
+    if (!cycle.matchesScript) warnings.push(`階段 ${cycle.phase} 的原始 AI 循環與腳本 rotation 不一致`);
+  }
+
+  return {
+    id: script.ids[0] ?? skillSet.id,
+    name: script.name,
+    rotationSource: script.rotationSource,
+    aiProfileStatus: skillSet.aiProfileStatus ?? 'missing',
+    aiSkillLinkStatus: skillSet.aiSkillLinkStatus ?? 'none',
+    decisionCount: skillSet.aiDecisions.length,
+    decisionSkillNames,
+    unmatchedDecisionSkillNames,
+    decisionAxes,
+    sequenceSkillIds,
+    sequenceSkills,
+    sequenceBasedDecisionCount,
+    cycles,
+    phaseMismatches,
+    warnings,
+  };
+}
+
+/** Read-only AI audit for every scripted enemy; load enemy skill data before calling for full results. */
+export function bossScriptAiAudit(): BossAiAudit[] {
+  return BOSS_SCRIPTS.flatMap((script) => script.ids.map((id) => ({
+    ...auditBossScriptAI(script, getEnemySkillSet(id)),
+    id,
+  })));
 }
 
 /** The ids of every scripted boss. */

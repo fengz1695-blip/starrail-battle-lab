@@ -25,3 +25,30 @@ describe('team auras (Busitu A6)', () => {
     expect((withBusitu.ctx.stats(0).CD ?? 0) - (soloBusitu.ctx.stats(0).CD ?? 0)).toBeCloseTo(0, 9);
   });
 });
+
+describe('team auras and scenario buffs on allied memosprites', () => {
+  it('衣匠 (Aglaea) receives 停雲 軍勢 +10% DMG and the scenario ally buff like the characters do', () => {
+    const withAura = createSimulation({
+      team: [{ characterId: '1402', technique: false }, { characterId: '1101', technique: false }],
+      enemies: [enemy],
+      scenario: { mode: 'peak', allyDmgBoost: 0.25 },
+    }, { log: false, startSp: 3, startEnergyRatio: 0 });
+    const alone = sim([{ characterId: '1402', technique: false }]);
+    const memo = withAura.defs.findIndex((d) => d.memosprite);
+    const memoSolo = alone.defs.findIndex((d) => d.memosprite);
+    expect(memo).toBeGreaterThanOrEqual(0);
+    expect(memoSolo).toBeGreaterThanOrEqual(0);
+    expect(withAura.defs[memo].modules?.some((m) => m.id === 'aura:1101')).toBe(true);
+    expect(withAura.defs[memo].modules?.some((m) => m.id === 'scenario:ally')).toBe(true);
+    expect(alone.defs[memoSolo].modules?.some((m) => m.id === 'aura:1101')).toBe(false);
+    expect(alone.defs[memoSolo].modules?.some((m) => m.id === 'scenario:ally')).toBe(false);
+    expect((withAura.ctx.stats(memo).DMG_P ?? 0) - (alone.ctx.stats(memoSolo).DMG_P ?? 0)).toBeCloseTo(0.1 + 0.25, 9);
+    // The aura is not attached twice to a memosprite that an E6 / 長夜月 special case also targets.
+    const withSunday = createSimulation({
+      team: [{ characterId: '1402', technique: false }, { characterId: '1313', technique: false, eidolon: 6 }],
+      enemies: [enemy],
+    }, { log: false, startSp: 3, startEnergyRatio: 0 });
+    const sundayMemo = withSunday.defs.findIndex((d) => d.memosprite);
+    expect(withSunday.defs[sundayMemo].modules?.filter((m) => m.id === 'aura:1313e6')).toHaveLength(1);
+  });
+});

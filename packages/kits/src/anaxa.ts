@@ -125,10 +125,13 @@ export function anaxaKit(char: CharacterData): Kit {
     const picked = pick(ctx, missing.length ? missing : ELEMENTS);
     if (picked === undefined) return;
     if (!enemy.weaknesses.includes(picked)) {
-      ctx.implantWeakness(target, picked, self);
       const st = stateOf(ctx, self);
       const map = (st.weak[String(target)] ??= {});
-      const rec = (map[picked] ??= { talent: 0, sublime: false });
+      if (!map[picked]) {
+        map[picked] = { talent: 0, sublime: false };
+        ctx.implantWeakness(target, picked, self);
+      }
+      const rec = map[picked]!;
       rec.talent = Math.max(rec.talent, talentDuration(ctx, self));
       ctx.touch(target);
     }
@@ -143,9 +146,11 @@ export function anaxaKit(char: CharacterData): Kit {
     const map = (st.weak[String(target)] ??= {});
     for (const element of ELEMENTS) {
       if (enemy.weaknesses.includes(element)) continue; // Native Weaknesses are never tracked or removed.
-      ctx.implantWeakness(target, element, self);
-      const rec = (map[element] ??= { talent: 0, sublime: false });
-      rec.sublime = true;
+      if (!map[element]) {
+        map[element] = { talent: 0, sublime: false };
+        ctx.implantWeakness(target, element, self);
+      }
+      map[element]!.sublime = true;
     }
     ctx.apply(target, { id: SUBLIME, name: '昇華', kind: 'debuff', manualTurns: true, durationLabel: '持續至目標回合開始' }, self);
     // The engine refuses control statuses on enemies with controlImmune ("控制抵抗"), so the
@@ -160,8 +165,6 @@ export function anaxaKit(char: CharacterData): Kit {
     const st = stateOf(ctx, self);
     const key = String(target);
     const map = st.weak[key];
-    const enemy = ctx.def(target).enemy;
-    const u = ctx.unit(target);
     let changed = false;
     if (map) {
       for (const element of Object.keys(map) as Element[]) {
@@ -170,8 +173,8 @@ export function anaxaKit(char: CharacterData): Kit {
         rec.sublime = false;
         changed = true;
         if (rec.talent <= 0) {
-          if (!enemy?.weaknesses.includes(element)) u.extraWeaknesses = u.extraWeaknesses.filter((e) => e !== element);
           delete map[element];
+          ctx.removeWeaknessImplant(target, element);
         }
       }
       if (Object.keys(map).length === 0) delete st.weak[key];
@@ -183,14 +186,12 @@ export function anaxaKit(char: CharacterData): Kit {
     if (changed) ctx.touch(target);
   };
 
-  /** Decrement Talent Weakness timers at the end of the holder's turn; remove expired extras. */
+  /** Decrement Talent Weakness timers at the end of the holder's turn; drop each expired implant claim. */
   const tickTalentWeaknesses = (ctx: Ctx, self: number, target: number): void => {
     const st = stateOf(ctx, self);
     const key = String(target);
     const map = st.weak[key];
     if (!map) return;
-    const enemy = ctx.def(target).enemy;
-    const u = ctx.unit(target);
     let changed = false;
     for (const element of Object.keys(map) as Element[]) {
       const rec = map[element]!;
@@ -199,8 +200,8 @@ export function anaxaKit(char: CharacterData): Kit {
         changed = true;
       }
       if (rec.talent <= 0 && !rec.sublime) {
-        if (!enemy?.weaknesses.includes(element)) u.extraWeaknesses = u.extraWeaknesses.filter((e) => e !== element);
         delete map[element];
+        ctx.removeWeaknessImplant(target, element);
         changed = true;
       }
     }
@@ -411,9 +412,12 @@ export function anaxaKit(char: CharacterData): Kit {
             for (const t of ctx.enemiesOf(self)) {
               const enemy = ctx.def(t).enemy;
               if (enemy && !enemy.weaknesses.includes(implantEl)) {
-                ctx.implantWeakness(t, implantEl, self);
                 const map = (st.weak[String(t)] ??= {});
-                const rec = (map[implantEl] ??= { talent: 0, sublime: false });
+                if (!map[implantEl]) {
+                  map[implantEl] = { talent: 0, sublime: false };
+                  ctx.implantWeakness(t, implantEl, self);
+                }
+                const rec = map[implantEl]!;
                 rec.talent = Math.max(rec.talent, 3);
                 ctx.touch(t);
               }

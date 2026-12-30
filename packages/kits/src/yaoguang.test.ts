@@ -12,7 +12,7 @@ const f0 = (b: Battle): number => b.defs.findIndex((d) => d.side === 'enemy');
 type St = { fieldTurns: number; spSpent: Record<string, boolean> };
 const st = (b: Battle): St => b.st.units[0].mods[0] as St;
 /** Elation DMG base: 2 × breakBase(80) × scaling × (1 + ELATION) × (1 + MERRYMAKE) × (1 + 5P/(P + 240)). */
-const elation = (b: Battle, scaling: number, el: number, pl = 0, merry = 0): number => 2 * b.rules.breakBase(80) * scaling * (1 + el) * (1 + merry) * (1 + (5 * pl) / (pl + 240));
+const elation = (b: Battle, scaling: number, el: number, pl = 0, merry = 0): number => (b.rules.elationBase?.(80) ?? 2 * b.rules.breakBase(80)) * scaling * (1 + el) * (1 + merry) * (1 + (5 * pl) / (pl + 240));
 
 function onlyTurn(b: Battle, unit: number): void {
   for (let i = 0; i < b.defs.length; i++) b.st.units[i].av = i === unit ? 0 : 50;
@@ -84,12 +84,23 @@ describe('Yao Guang (1502)', () => {
     act(b, 1, { ability: 'basic', targets: [f] });
     const one = hitsSince(b, mark, '大吉大利');
     expect(one).toHaveLength(1);
-    // Talent Lv10: 20% Elation DMG; attacker 1102's 歡愉度 0 < 爻光's 10% → hers is used; P = current 笑點.
-    expect(one[0].data.base).toBeCloseTo(elation(b, 0.2, 0.1, b.st.punchlines), 3);
+    // Talent Lv10: 20% Elation DMG; attacker 1102's 歡愉度 0 < 爻光's 10% → hers is used; P = Certified Banger (5).
+    expect(one[0].data.base).toBeCloseTo(elation(b, 0.2, 0.1, 5), 3);
     // A Skill spends a Skill Point (and the Basic before it gained one): two triggers.
     mark = b.st.log.length;
     act(b, 1, { ability: 'skill', targets: [f] });
     expect(hitsSince(b, mark, '大吉大利')).toHaveLength(2);
+    // E3 keeps Talent at Lv10 (20%); E5 raises Talent to Lv12 (22%).
+    const e3 = make([yg({ eidolon: 3 }), seele]);
+    addCertifiedBanger(e3.ctx, 0, 5, 0);
+    const m3 = e3.st.log.length;
+    act(e3, 1, { ability: 'basic', targets: [f0(e3)] });
+    expect(hitsSince(e3, m3, '大吉大利')[0].data.base).toBeCloseTo(elation(e3, 0.2, 0.1, 5), 3);
+    const e5 = make([yg({ eidolon: 5 }), seele]);
+    addCertifiedBanger(e5.ctx, 0, 5, 0);
+    const m5 = e5.st.log.length;
+    act(e5, 1, { ability: 'basic', targets: [f0(e5)] });
+    expect(hitsSince(e5, m5, '大吉大利')[0].data.base).toBeCloseTo(elation(e5, 0.22, 0.1, 5), 3);
   });
 
   it('Ultimate: +5 笑點, an Aha Instant counting a fixed 20 笑點 without consuming, allies RES PEN +20% (Lv10) for 3 turns', () => {
@@ -141,8 +152,12 @@ describe('Yao Guang (1502)', () => {
     expect(t.st.sp).toBe(3); // no Skill Point spent
     // E1: the team aura makes Elation DMG ignore 20% DEF; E2: field gives allies SPD +12% and another +16% 歡愉度.
     const e2 = make([yg({ eidolon: 2 }), seele]);
+    const spdBefore = e2.ctx.stats(0).SPD!;
     act(e2, 0, { ability: 'skill', targets: [] });
     expect(e2.ctx.stats(1).ELATION).toBeCloseTo(0.1 * 0.2 + 0.16, 9);
+    // E2 「我方全体目标速度提高12%」 includes Yaoguang herself (12% of base SPD).
+    expect(e2.ctx.stats(0).SPD!).toBeGreaterThan(spdBefore);
+    expect(e2.ctx.stats(0).SPD!).toBeCloseTo(spdBefore + 0.12 * 101, 4);
     const spdBuff = e2.ctx.status(1, 'yg:fieldEl')?.stats?.SPD_P ?? 0;
     expect(spdBuff).toBeCloseTo(0.12, 9);
     expect(e2.ctx.stats(0).ELATION).toBeCloseTo(0.1 * 1.2 + 0.16, 9);

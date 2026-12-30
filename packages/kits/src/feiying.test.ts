@@ -25,7 +25,7 @@ type St = {
 };
 const st = (b: Battle, i = 0): St => b.st.units[i].mods[0] as St;
 /** Elation DMG base: 2 × breakBase(80) × scaling × (1 + ELATION) × (1 + MERRYMAKE) × (1 + 5P/(P + 240)). */
-const elation = (b: Battle, scaling: number, el: number, pl = 0, merry = 0): number => 2 * b.rules.breakBase(80) * scaling * (1 + el) * (1 + merry) * (1 + (5 * pl) / (pl + 240));
+const elation = (b: Battle, scaling: number, el: number, pl = 0, merry = 0): number => (b.rules.elationBase?.(80) ?? 2 * b.rules.breakBase(80)) * scaling * (1 + el) * (1 + merry) * (1 + (5 * pl) / (pl + 240));
 
 function onlyTurn(b: Battle, unit: number): void {
   for (let i = 0; i < b.defs.length; i++) b.st.units[i].av = i === unit ? 0 : 50;
@@ -83,7 +83,7 @@ describe('Evanescia (1505)', () => {
     expect(fua[0].data.base).toBeCloseTo(atk * 1.0, 3);
     const elHits = hitsSince(b, mark, '狐狸老師·歡愉');
     expect(elHits).toHaveLength(2);
-    expect(elHits[0].data.base).toBeCloseTo(elation(b, 0.25, 0.28, 0), 3);
+    expect(elHits[0].data.base).toBeCloseTo(elation(b, 0.25, 0.28, 1), 3);
     for (const f of b.ctx.enemiesOf(0)) {
       expect(b.ctx.status(f, 'fy:foxyVuln')?.stats?.VULN).toBeCloseTo(0.12, 9);
       expect(b.ctx.status(f, 'fy:foxyVuln')?.remaining).toBe(3);
@@ -184,7 +184,7 @@ describe('Evanescia (1505)', () => {
     expect(hitsSince(b, mark, '狐狸老師·歡愉')).toHaveLength(1);
     const es = hitsSince(b, mark, '緋色•不樂即斬');
     expect(es).toHaveLength(1);
-    expect(es[0].data.base).toBeCloseTo(elation(b, 1.1, 0.28, 0), 3);
+    expect(es[0].data.base).toBeCloseTo(elation(b, 1.1, 0.28, 11), 3);
     // The Elation Skill's +15 好活當賞 (5 + 10 E1) and 5 Energy, with only the Energy→好活當賞 conversion.
     // Sequence: 1 Energy (→1 好活當賞) → FUA 10 Energy (→+10) → Elation Skill 15 好活當賞 (+15) and 5 Energy (→+5).
     expect(certifiedBangerOf(b.ctx, 0)).toBe(1 + 10 + 15 + 5);

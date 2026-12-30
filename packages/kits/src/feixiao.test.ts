@@ -71,6 +71,42 @@ describe('Feixiao (1220)', () => {
     expect(st.attackCount).toBe(1);
   });
 
+  it('A2 also counts the Skill-forced talent follow-up as "launched a follow-up" for the previous turn', () => {
+    const b = make([{ characterId: '1220', technique: false }]);
+    const e = foeOf(b);
+    const st = b.st.units[0].mods[0] as FeixiaoMods & { launchedTurn: number };
+    b.st.units[0].energy = 0;
+    st.attackCount = 0;
+    b.st.units[0].av = 0;
+    for (let i = 0; i < b.defs.length; i++) if (i !== 0) b.st.units[i].av = 1e6;
+    // Her turn: A2 counts 1 at turn start, then the Skill (attack #2) and its forced talent follow-up
+    // (attack #3 → +1 飛黃) leave one attack counted.
+    advance(b, { ults: () => [], action: () => ({ ability: 'skill', targets: [e] }) });
+    expect(st.attackCount).toBe(1);
+    expect(st.launchedTurn).toBeGreaterThan(0);
+    // An immediate extra turn: the previous turn did launch a talent follow-up, so A2 adds nothing
+    // and her basic completes the pair (→ +1 飛黃). A buggy A2 count would have reset the pair instead.
+    const energyBefore = b.st.units[0].energy;
+    b.ctx.extraTurn(0);
+    advance(b, { ults: () => [], action: () => ({ ability: 'basic', targets: [e] }) });
+    expect(st.attackCount).toBe(0);
+    expect(b.st.units[0].energy).toBe(energyBefore + 1);
+  });
+
+  it('technique: the wave-start hit scales with the enemies pulled in (200% +100% each, capped at 1000%)', () => {
+    const b = createSimulation({ team: [{ characterId: '1220', technique: true }], enemies: [enemy(), enemy(), enemy()] }, { log: true, startSp: 3, startEnergyRatio: 0 });
+    const atk = b.ctx.stats(0).ATK!;
+    const techHits = b.st.log.filter((l) => l.kind === 'hit' && (l.data as { name?: string } | undefined)?.name === '攻擊');
+    expect(techHits).toHaveLength(3);
+    for (const h of techHits) expect((h.data as { base: number }).base).toBeCloseTo(atk * 4, 2);
+    const five = createSimulation({ team: [{ characterId: '1220', technique: true }], enemies: Array.from({ length: 5 }, () => enemy()) }, { log: true, startSp: 3, startEnergyRatio: 0 });
+    const atk5 = five.ctx.stats(0).ATK!;
+    const onField = five.ctx.enemiesOf(0).length;
+    const hits5 = five.st.log.filter((l) => l.kind === 'hit' && (l.data as { name?: string } | undefined)?.name === '攻擊');
+    expect(hits5).toHaveLength(onField);
+    for (const h of hits5) expect((h.data as { base: number }).base).toBeCloseTo(atk5 * (1 + onField), 2); // 200% + (n−1) × 100%
+  });
+
   it('the talent follow-up triggers once per turn on a teammate attack and buffs her DMG for 2 turns', () => {
     const b = make([{ characterId: '1220', technique: false }, { characterId: '1102', technique: false }]);
     const e = foeOf(b);

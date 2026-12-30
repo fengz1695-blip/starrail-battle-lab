@@ -1,8 +1,17 @@
-import type { Ctx, DamageKind, Element, HitSpec, StatusInstance, StatusSpec } from '../../engine/src/index.ts';
+import type { Ctx, DamageKind, Element, HitSpec, StatusInstance, StatusSpec, UnitDef } from '../../engine/src/index.ts';
 import { skillParam, skillLevel, type CharacterData } from '../../data/src/index.ts';
 import { scaleStats } from '../../engine/src/stats.ts';
 
 export type SkillKind = 'basic' | 'skill' | 'ult' | 'talent';
+
+/**
+ * True when the unit's Ultimate is powered by Energy: it has an Energy cap and the kit does not
+ * declare a non-Energy meter (`meterLabel`: 新蕊, 隱藏分, 追憶, 願力, 火種, 飛黃, 殘夢 …). Percentage
+ * Energy effects ("恢復 X% 能量", "能量降低 X%") apply only to these units.
+ */
+export function hasEnergyGauge(def: UnitDef): boolean {
+  return def.maxEnergy > 0 && def.kit.specialGauge === undefined && def.kit.meterLabel === undefined;
+}
 
 /** Configured level of one of a character's skills (clamped to 1..15 / 1..10). */
 export function skLevel(ctx: Ctx, self: number, char: CharacterData, kind: SkillKind): number {
@@ -95,13 +104,14 @@ export function tryDebuff(ctx: Ctx, source: number, target: number, spec: Status
   return true;
 }
 
-/** Remove one debuff-like status (debuff, DOT or control) from `target`; the oldest first. */
+/** Remove one cleanseable debuff-like status (debuff, DOT or control) from `target`; most recently applied (LIFO) first. */
 export function cleanseOne(ctx: Ctx, target: number): boolean {
-  const bad = ctx.unit(target).statuses.find((s) => s.kind === 'debuff' || s.kind === 'dot' || s.kind === 'control');
-  if (!bad) return false;
-  ctx.removeStatus(target, bad.id);
-  ctx.note(`驅散 ${ctx.def(target).name} 的「${bad.name}」`);
-  return true;
+  return ctx.cleanse(target, 1) > 0;
+}
+
+/** Remove one dispelable buff status from `target`; most recently applied (LIFO) first. */
+export function dispelOne(ctx: Ctx, target: number): boolean {
+  return ctx.dispelBuff(target, 1) > 0;
 }
 
 /** True when the enemy `target` is weak to `element` (native or implanted weakness). */

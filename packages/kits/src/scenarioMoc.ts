@@ -2,7 +2,7 @@ import { ELEMENTS, isAttack, type Ctx, type DamageKind, type HitMods, type HitSp
 import type { EndgameBuff } from '../../data/src/index.ts';
 import { getCharacter } from '../../data/src/index.ts';
 import { ahaCountdownDef, triggerAhaInstant } from './elation.ts';
-import { hasWeakness, modState } from './helpers.ts';
+import { hasEnergyGauge, hasWeakness, modState } from './helpers.ts';
 import { isAllyCharacter, isEliteOrAbove, mocTurbulenceBuff, pct, plainDesc, randomEnemy, type ScenarioContext } from './scenarioEndgame.ts';
 import type { ScenarioEffectEntry, ScenarioEffectSupportInfo } from './scenarioEffects.ts';
 
@@ -509,7 +509,7 @@ function randomAllyOfPath(ctx: Ctx, paths: readonly string[]): number | undefine
 
 /** Energy restored past the cap ("該效果恢復的能量可以超出目標的能量上限"). */
 function restoreOvercap(ctx: Ctx, unit: number, amount: number, reason: string): void {
-  if (ctx.def(unit).maxEnergy <= 0 || !ctx.alive(unit)) return;
+  if (!hasEnergyGauge(ctx.def(unit)) || !ctx.alive(unit)) return;
   ctx.unit(unit).energy += amount;
   ctx.touch(unit);
   ctx.emit({ type: 'energy', unit, amount, attempted: amount, reason });

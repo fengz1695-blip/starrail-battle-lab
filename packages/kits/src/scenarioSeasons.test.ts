@@ -482,9 +482,12 @@ describe('Apocalyptic Shadow: the other clauses', () => {
     b.ctx.emit({ type: 'break', target: holder, source: 0, element: 'Quantum' });
     expect(b.st.units[0].extraNext).toBe(true);
     expect(b.st.units[1].extraNext).toBe(true);
-    // The same season's "忆灵技伤害提高15%" has no dedicated stat: partly modelled.
+    // The same season's "忆灵技伤害提高15%" now goes through MEMOSPRITE_VULN: fully modelled.
+    const rules = resolveDoomRules(effects, ctxOf(scenario))!;
+    expect(rules.vuln.find((vuln) => vuln.stat === 'MEMOSPRITE_VULN')?.value).toBeCloseTo(0.15, 9);
+    expect(rules.unmodelled).toEqual([]);
     const info = getScenarioEffectSupport(effects[0], ctxOf(scenario));
-    expect(info.status).toBe('partial');
+    expect(info.status).toBe('full');
     expect(info.note).toContain('我方全體角色立即行動');
   });
 

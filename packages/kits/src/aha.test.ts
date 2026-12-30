@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { advance, autoDriver, type ActionCommand, type Battle } from '../../engine/src/index.ts';
 import { buildTeamDefs, createSimulation, type SimConfig } from './index.ts';
-import { getAhaAscension, invokeElationSkill } from './elation.ts';
+import { getAhaAscension, invokeElationSkill, triggerAhaInstant } from './elation.ts';
 import { ahaDebtOf } from './aha.ts';
 
 const enemy = (over: Record<string, unknown> = {}) => ({ enemyId: '501211002', level: 85, growth: 1, hpMult: 1000, atkMult: 0.02, ...over });
@@ -13,7 +13,7 @@ const f0 = (b: Battle): number => b.defs.findIndex((d) => d.side === 'enemy');
 type St = { envoy: number; cdReady: boolean; a2Used: boolean; facesTurns: number };
 const st = (b: Battle): St => b.st.units[0].mods[0] as St;
 /** Expected Elation DMG base: 2 × breakBase(80) × scaling × (1 + ELATION) × (1 + MERRYMAKE) × (1 + 5P/(P + 240)). */
-const elation = (b: Battle, scaling: number, el: number, merry = 0, p = 0): number => 2 * b.rules.breakBase(80) * scaling * (1 + el) * (1 + merry) * (1 + (5 * p) / (p + 240));
+const elation = (b: Battle, scaling: number, el: number, merry = 0, p = 0): number => (b.rules.elationBase?.(80) ?? 2 * b.rules.breakBase(80)) * scaling * (1 + el) * (1 + merry) * (1 + (5 * p) / (p + 240));
 
 function onlyTurn(b: Battle, unit: number): void {
   for (let i = 0; i < b.defs.length; i++) b.st.units[i].av = i === unit ? 0 : 50;
@@ -77,16 +77,20 @@ describe('Aeon ★ Aha (1511)', () => {
     expect(b.st.units[0].energy).toBe(3);
   });
 
-  it('Ultimate (8 願力): advance 20%, 【歡愉萬相】 3 turns (CR +12%, DEF ignore 30% for him, Elation path elevated), 200% AoE + 5 × 60% hits', () => {
+  it('Ultimate (8 願力): advances 阿哈 (aha-instant) 20%, 【歡愉萬相】 3 turns (CR +12%, DEF ignore 30% for him, Elation path elevated), 200% AoE + 5 × 60% hits', () => {
     const b = make();
-    const spd = b.ctx.stats(0).SPD!;
+    const ahaIdx = b.defs.findIndex((d) => d.kit.id === 'aha-instant');
+    const ahaSpd = b.ctx.stats(ahaIdx).SPD!;
+    expect(ahaSpd).toBeCloseTo(94, 9);
     b.st.units[0].av = 100;
+    b.st.units[ahaIdx].av = 100;
     const mark = b.st.log.length;
     ultNow(b);
     expect(b.ctx.status(0, 'aha:faces')?.durationLabel).toContain('3');
     expect(getAhaAscension(b.ctx)).toBe(1);
     expect(b.st.units[0].energy).toBe(0); // 8 − 8
-    expect(b.st.units[0].av).toBeCloseTo(100 - 0.2 * (b.rules.cycleAv / spd), 6);
+    expect(b.st.units[0].av).toBeCloseTo(100, 6);
+    expect(b.st.units[ahaIdx].av).toBeCloseTo(100 - 0.2 * (b.rules.cycleAv / ahaSpd), 6);
     expect(b.ctx.stats(0).CR).toBeCloseTo(0.05 + 0.12 + 0.12, 9); // base + trace + 歡愉萬相 12%
     const aoe = hitsSince(b, mark, '啊哈！宇宙笑點大爆炸');
     expect(aoe).toHaveLength(2);
@@ -107,7 +111,7 @@ describe('Aeon ★ Aha (1511)', () => {
     expect(getAhaAscension(e2.ctx)).toBe(0);
   });
 
-  it('Talent: the first time 笑點 reaches 40 → +1 願力 and +40% CRIT DMG (3 turns) for all allies; re-armable after his turn ends', () => {
+  it('Talent: the first time 笑點 reaches 40 → +1 願力 and +40% CRIT DMG (3 turns) for all allies; re-armable after 阿哈 turn ends', () => {
     const b = make();
     b.ctx.addPunchlines(20, 1);
     expect(b.st.units[0].energy).toBe(0);
@@ -118,11 +122,13 @@ describe('Aeon ★ Aha (1511)', () => {
     expect(b.ctx.status(1, 'aha:talentCd')?.remaining).toBe(3);
     expect(st(b).cdReady).toBe(false);
     b.ctx.addPunchlines(10, 1);
-    expect(b.st.units[0].energy).toBe(1); // not again before his turn ends
+    expect(b.st.units[0].energy).toBe(1); // not again before 阿哈's turn ends
     act(b, 0, { ability: 'basic', targets: [f0(b)] });
+    expect(st(b).cdReady).toBe(false); // own turn end does NOT re-arm before Aha Instant
+    triggerAhaInstant(b.ctx, { consumePunchlines: true });
     expect(st(b).cdReady).toBe(true);
-    b.ctx.addPunchlines(5, 1); // 55 ≥ 40 → triggers again
-    expect(b.st.units[0].energy).toBe(1 + 1 + 1); // +1 Basic, +1 trigger
+    b.ctx.addPunchlines(40, 1); // 40 ≥ 40 → triggers again
+    expect(b.st.units[0].energy).toBe(1 + 1 + 1 + 1); // +1 first trigger, +1 Basic, +1 Elation Skill in Aha Instant, +1 re-armed trigger
   });
 
   it('A2: the first ally heal / shield after an Ultimate grants 1 願力; E1 / E4 / E6', () => {
@@ -141,18 +147,20 @@ describe('Aeon ★ Aha (1511)', () => {
     const e1 = make([aha({ eidolon: 1 }), seele]);
     expect(e1.st.units[0].energy).toBe(5);
     expect(e1.ctx.status(1, 'aha:e1')?.stats?.MERRYMAKE).toBeCloseTo(0.15, 9);
-    // E4: 滿月's true-DMG ratio ×1.25; E6: enemies keep at least 20% Max HP of 歡愉負債, first Ultimate +100 笑點 and 100% advance.
+    // E4: 滿月's true-DMG ratio ×1.25; E6: enemies keep at least 20% Max HP of 歡愉負債 (suppressing starting HP to 80%), first Ultimate +100 笑點 and 100% advance on 阿哈.
     const e6 = make([aha({ eidolon: 6 }), seele]);
+    const ahaIdx6 = e6.defs.findIndex((d) => d.kit.id === 'aha-instant');
     expect(ahaDebtOf(e6.ctx, 0, f0(e6))).toBeCloseTo(e6.st.units[f0(e6)].maxHp * 0.2, 3);
-    e6.st.units[0].av = 100;
+    expect(e6.st.units[f0(e6)].hp).toBeCloseTo(e6.st.units[f0(e6)].maxHp * 0.8, 3);
+    e6.st.units[ahaIdx6].av = 100;
     const mark = e6.st.log.length;
     ultNow(e6);
     expect(e6.st.punchlines).toBe(100);
-    expect(e6.st.units[0].av).toBeCloseTo(0, 6); // 100% advance
+    expect(e6.st.units[ahaIdx6].av).toBeCloseTo(0, 6); // 100% advance on 阿哈
     expect(hitsSince(e6, mark, '啊哈！宇宙笑點大爆炸').length).toBeGreaterThan(0);
   });
 
-  it('Elation Skill 滿月，是神在的時間: 60% AoE (Lv10) and 20% of the Aha Instant tally as true DMG split among enemies (+1 願力)', () => {
+  it('Elation Skill 滿月，是神在的時間: 60% AoE (Lv10) and 20% of the Aha Instant non-true-DMG tally as true DMG split among enemies (+1 願力)', () => {
     const b = make();
     const mark = b.st.log.length;
     invokeElationSkill(b.ctx, 0, 40, { inAhaInstant: true, extraAhaTurn: false, ahaDamageTally: 10000 });
@@ -163,6 +171,23 @@ describe('Aeon ★ Aha (1511)', () => {
     expect(tr).toHaveLength(2);
     expect(tr[0].data.base).toBeCloseTo((10000 * 0.2) / 2, 3);
     expect(b.st.units[0].energy).toBe(1);
+    // True DMG dealt during Aha Instant is excluded from ahaDamageTally.
+    const nt = make([{ characterId: '1502', technique: false }, aha()]);
+    const origElation = nt.defs[0].kit.elationSkill!;
+    nt.defs[0].kit = {
+      ...nt.defs[0].kit,
+      elationSkill: (ctx, self, p, info) => {
+        const res = origElation(ctx, self, p, info);
+        ctx.hit(self, f0(nt), { element: 'Physical', kind: 'additional', trueDamage: true, baseOverride: 50000, name: '測試真傷' });
+        return res;
+      },
+    };
+    const mNt = nt.st.log.length;
+    triggerAhaInstant(nt.ctx, { fixedPunchlines: 20, consumePunchlines: false });
+    const nonTrueSum = nt.st.units[0].nonTrueDamageDealt;
+    expect(nt.st.units[0].damageDealt).toBeCloseTo(nonTrueSum + 50000, 3);
+    const ahaTrue = hitsSince(nt, mNt, '滿月，是神在的時間·真實傷害');
+    expect(ahaTrue[0].data.base).toBeCloseTo((nonTrueSum * 0.2) / 2, 3);
     // E4: ×1.25 true-DMG ratio → 1250 each.
     const e4 = make([aha({ eidolon: 4 }), seele]);
     const mark4 = e4.st.log.length;

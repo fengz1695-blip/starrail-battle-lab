@@ -1,4 +1,5 @@
 import type { Ctx, Element, HitResult, Kit, UnitDef } from '../../engine/src/index.ts';
+import { getCharacter } from '../../data/src/index.ts';
 import { modState } from './helpers.ts';
 
 /** Extract base character ID from `UnitDef.key` (`"1502:0"` → `"1502"`). */
@@ -207,7 +208,8 @@ export function triggerAhaInstant(
 ): void {
   const extra = Boolean(opts?.extraTurn);
   const consume = opts?.consumePunchlines !== false;
-  const counted = Math.max(0, Math.floor(opts?.fixedPunchlines ?? ctx.st.punchlines));
+  const hasFixed = opts?.fixedPunchlines !== undefined;
+  const initialCounted = Math.max(0, Math.floor(opts?.fixedPunchlines ?? ctx.st.punchlines));
 
   const participants: number[] = [];
   let ahaUnit = -1;
@@ -224,19 +226,22 @@ export function triggerAhaInstant(
   ctx.st.ahaInstantActive = true;
   for (let i = 0; i < ctx.count(); i++) if (ctx.def(i).side === 'ally') ctx.touch(i);
 
+  ctx.emit({ type: 'ahaInstantStart', punchlines: initialCounted, extra });
+  // Stage buffs listening to `ahaInstantStart` (e.g. 捧腹大笑 / 奇思狂想 +10 笑點) add Punchlines for this Aha Instant
+  // unless the caller locked a fixed Punchline count (e.g. Yao Guang Ultimate / Aha Technique).
+  const counted = hasFixed ? initialCounted : Math.max(0, Math.floor(ctx.st.punchlines));
   ctx.note(`【阿哈時刻】開始（計入笑點 ${counted}${extra ? '，額外回合' : ''}）`);
-  ctx.emit({ type: 'ahaInstantStart', punchlines: counted, extra });
 
-  // Track total damage dealt by allies during this Aha Instant for Aeon ★ Aha's True DMG finisher.
+  // Track non-true damage dealt by allies during this Aha Instant for Aeon ★ Aha's True DMG finisher.
   const dmgBefore = new Map<number, number>();
   for (let i = 0; i < ctx.count(); i++) {
-    if (ctx.def(i).side === 'ally') dmgBefore.set(i, ctx.unit(i).damageDealt);
+    if (ctx.def(i).side === 'ally') dmgBefore.set(i, ctx.unit(i).nonTrueDamageDealt ?? 0);
   }
 
   for (const u of participants) {
     if (!ctx.alive(u)) continue;
     let tally = 0;
-    for (const [idx, before] of dmgBefore.entries()) tally += Math.max(0, ctx.unit(idx).damageDealt - before);
+    for (const [idx, before] of dmgBefore.entries()) tally += Math.max(0, (ctx.unit(idx).nonTrueDamageDealt ?? 0) - before);
     invokeElationSkill(ctx, u, counted, { inAhaInstant: true, extraAhaTurn: extra, ahaDamageTally: tally });
   }
 
@@ -259,10 +264,11 @@ export function triggerAhaInstant(
 
 /**
  * Shared `阿哈` action-bar unit spawned when at least one Elation character is in the party.
- * Base SPD is 80, raised to Aeon ★ Aha's base SPD (107) when Aeon ★ Aha (`1511`) is on the team.
+ * Base SPD is 80, raised to Aeon ★ Aha's base SPD (94, his level-80 stat without traces) when
+ * Aeon ★ Aha (`1511`) is on the team.
  */
 export function ahaCountdownDef(order: number, hasAeonAha: boolean): UnitDef {
-  const baseSpd = hasAeonAha ? 107 : 80;
+  const baseSpd = hasAeonAha ? (getCharacter('1511')?.stats.SPD ?? 94) : 80;
   const kit: Kit = {
     id: 'aha-instant',
     name: '阿哈',

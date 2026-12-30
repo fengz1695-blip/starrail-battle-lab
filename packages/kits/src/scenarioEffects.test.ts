@@ -144,8 +144,50 @@ describe('endgame environment effects', () => {
     expect(getScenarioEffectSupport(effect).status).toBe('full');
   });
 
+  it('grants 捧腹大笑 10 Punchlines at every Aha Instant start (no per-battle limit)', () => {
+    const b = createSimulation(peak([
+      { name: '捧腹大笑', desc: '我方全体目标欢愉度提高50%，阿哈时刻开始时，我方额外获得10个笑点。' },
+    ]), { log: false, techniques: false, battleStart: false });
+    b.ctx.emit({ type: 'ahaInstantStart', punchlines: 0, extra: false });
+    expect(b.st.punchlines).toBe(10);
+    b.st.punchlines = 0;
+    b.ctx.emit({ type: 'ahaInstantStart', punchlines: 0, extra: false });
+    expect(b.st.punchlines).toBe(10);
+  });
+
+  it('percentage Energy effects skip non-Energy meters: Final Kiss leaves 銀狼LV.999 隱藏分 untouched', () => {
+    const b = createSimulation(peak([
+      { name: '终结之吻', desc: '我方任意目标回合开始时，我方全体目标固定恢复25%能量，全场仅触发1次。我方全体目标造成的战技和终结技伤害提高40%。' },
+    ], ['1102', '1506']), { log: false, techniques: false, battleStart: false, startEnergyRatio: 0 });
+    expect(b.defs[1].kit.meterLabel).toBe('隱藏分');
+    const before = b.st.units[1].energy;
+    b.ctx.emit({ type: 'turnStart', unit: 0, extra: false });
+    expect(b.st.units[0].energy).toBeCloseTo(b.defs[0].maxEnergy * 0.25, 9);
+    expect(b.st.units[1].energy).toBe(before);
+  });
+
   it('reports unknown effects as unmodeled rather than guessing from their descriptions', () => {
     expect(getScenarioEffectSupport({ name: '完全未知', desc: '造成伤害提高999%。' }).status).toBe('none');
     expect(getScenarioEffectSupport({ name: '清扫时间', desc: '普攻提高。' }).status).toBe('none');
+  });
+
+  it('出奇制胜 counts characters and active memosprites, excluding non-memosprite summons and off-field units', () => {
+    const effect = { name: '出奇制胜', desc: '当前在场的我方目标数量不等于4时，我方全体造成的伤害提高60%。' };
+    // A four-character team with Jing Yuan's Lightning-Lord still has four targets on the field.
+    const withSummon = createSimulation(peak([effect], ['1102', '1101', '1103', '1204']), { log: false, techniques: false, battleStart: false });
+    const lord = withSummon.defs.findIndex((def) => def.side === 'ally' && def.summon && !def.memosprite);
+    expect(lord).toBeGreaterThanOrEqual(0);
+    expect(withSummon.ctx.alive(lord)).toBe(true);
+    const plainFour = createSimulation(peak([effect], ['1102', '1101', '1103', '1104']), { log: false, techniques: false, battleStart: false });
+    expect(getStats(withSummon, 0).DMG_P ?? 0).toBeCloseTo(getStats(plainFour, 0).DMG_P ?? 0, 9);
+    // A three-character team with Cyrene's off-field Demiurge still counts as three and keeps +60%.
+    const plainThree = createSimulation(peak([effect], ['1415', '1102', '1101']), { log: false, techniques: false, battleStart: false });
+    const withDemiurge = createSimulation(peak([effect], ['1415', '1102', '1101']), { log: false, techniques: false, battleStart: false });
+    const demiurge = withDemiurge.defs.findIndex((def) => def.kit.id === 'cyrene-demiurge');
+    expect(demiurge).toBeGreaterThanOrEqual(0);
+    expect(withDemiurge.ctx.summonMemosprite(demiurge)).toBe(true);
+    expect(withDemiurge.ctx.isOffField(demiurge)).toBe(true);
+    expect(getStats(withDemiurge, 1).DMG_P ?? 0).toBeCloseTo(getStats(plainThree, 1).DMG_P ?? 0, 9);
+    expect(getStats(withDemiurge, 1).DMG_P ?? 0).toBeGreaterThanOrEqual(0.6 - 1e-9);
   });
 });

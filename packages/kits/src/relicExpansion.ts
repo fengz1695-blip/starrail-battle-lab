@@ -2,19 +2,10 @@ import type { Ctx, Module, Stats } from '../../engine/src/index.ts';
 import { relicSetCounts, type RelicLoadout } from '../../data/src/index.ts';
 import { modState } from './helpers.ts';
 import { certifiedBangerOf } from './elation.ts';
-import { hasOwnSummon, isActiveSummon } from './relicConditions.ts';
-
-function activeOwnSummons(ctx: Ctx, self: number): number[] {
-  const out: number[] = [];
-  for (let i = 0; i < ctx.count(); i++) {
-    const d = ctx.def(i);
-    if (d.summon && ctx.masterOf(i) === self && isActiveSummon(ctx, i)) out.push(i);
-  }
-  return out;
-}
+import { hasOwnMemosprite, isActiveSummon } from './relicConditions.ts';
 
 function applyAllies(ctx: Ctx, self: number, id: string, name: string, stats: Stats | undefined, turns?: number, unique = false): void {
-  for (const a of ctx.alliesOf(self)) {
+  for (const a of ctx.teamTargetsOf(self)) {
     if (!ctx.alive(a)) continue;
     ctx.apply(a, { id, name, kind: 'buff', stats, turns, unique }, self);
   }
@@ -275,15 +266,16 @@ export function extraRelicModules(loadout: RelicLoadout): Module[] {
     mods.push({
       id: 'set:123:4',
       name: '凱歌祝捷的英豪 4件套',
-      stats: (ctx, self) => (hasOwnSummon(ctx, self) ? { SPD_P: 0.06 } : undefined),
+      stats: (ctx, self) => (hasOwnMemosprite(ctx, self) ? { SPD_P: 0.06 } : undefined),
       on: (event, ctx, self) => {
         if (event.type !== 'afterAttack') return;
-        if (!hasOwnSummon(ctx, self)) return;
+        if (!hasOwnMemosprite(ctx, self)) return;
         const unitDef = ctx.def(event.unit);
         const isSummonAttack = (unitDef.summon && ctx.masterOf(event.unit) === self) || (event.unit === self && event.kind === 'fua');
         if (!isSummonAttack) return;
         ctx.apply(self, { id: 'set:123:cd', name: '英豪 4件套', kind: 'buff', stats: { CD: 0.3 }, turns: 2 }, self);
-        for (const s of activeOwnSummons(ctx, self)) {
+        for (const s of ctx.memospritesOf(self)) {
+          if (!isActiveSummon(ctx, s)) continue;
           ctx.apply(s, { id: 'set:123:cd', name: '英豪 4件套', kind: 'buff', stats: { CD: 0.3 }, turns: 2 }, self);
         }
       },
@@ -303,7 +295,8 @@ export function extraRelicModules(loadout: RelicLoadout): Module[] {
           modState<{ cr: number }>(ctx, self, 'set:124:4').cr = cr;
           if (cr <= 0) return;
           ctx.apply(self, { id: 'set:124:cr', name: '詩人 4件套', kind: 'buff', stats: { CR: cr } }, self);
-          for (const s of activeOwnSummons(ctx, self)) {
+          for (const s of ctx.memospritesOf(self)) {
+            if (!isActiveSummon(ctx, s)) continue;
             ctx.apply(s, { id: 'set:124:cr', name: '詩人 4件套', kind: 'buff', stats: { CR: cr } }, self);
           }
         } else if (event.type === 'memospriteSummon' && event.master === self) {
@@ -405,9 +398,10 @@ export function extraRelicModules(loadout: RelicLoadout): Module[] {
         for (let i = 0; i < ctx.count(); i++) {
           if (ctx.def(i).side === 'ally') ctx.removeStatus(i, 'set:127:hp');
         }
-        if (!hasOwnSummon(ctx, self)) return;
+        if (!hasOwnMemosprite(ctx, self)) return;
         ctx.apply(self, { id: 'set:127:hp', name: '救世主', kind: 'buff', stats: { HP_P: 0.24 }, durationLabel: '至下次普攻或戰技後' }, self);
-        for (const s of activeOwnSummons(ctx, self)) {
+        for (const s of ctx.memospritesOf(self)) {
+          if (!isActiveSummon(ctx, s)) continue;
           ctx.apply(s, { id: 'set:127:hp', name: '救世主', kind: 'buff', stats: { HP_P: 0.24 }, durationLabel: '至下次普攻或戰技後' }, self);
         }
         applyAllies(ctx, self, 'set:127:dmg', '救世主 4件套', { DMG_P: 0.15 });

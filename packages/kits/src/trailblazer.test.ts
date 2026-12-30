@@ -78,6 +78,12 @@ describe('Trailblazer · Destruction (8001/8002)', () => {
     // 5 (ult) + 10 (standard defeat energy) + 10 (E1).
     expect(b.st.units[0].energy).toBeCloseTo(25, 6);
     expect(b.ctx.status(0, 'tb:destruction:talent')?.stacks).toBe(1);
+    // E6 only triggers when Trailblazer herself lands the kill.
+    const ally = make([tb({ eidolon: 6 }), { characterId: '1102', technique: false }], {}, 1);
+    const ae = ally.defs.findIndex((d) => d.side === 'enemy');
+    ally.ctx.hit(1, ae, { element: 'Quantum', kind: 'basic', baseOverride: 1e9 });
+    expect(ally.ctx.alive(ae)).toBe(false);
+    expect(ally.ctx.status(0, 'tb:destruction:talent')).toBeUndefined();
   });
 
   it('E2 heals 5% ATK after attacking a Physical-weak enemy; E4 adds +25% CRIT Rate against broken targets', () => {
@@ -169,12 +175,20 @@ describe('Trailblazer · Preservation (8003/8004)', () => {
 });
 
 describe('Trailblazer · Harmony (8005/8006)', () => {
-  it('Ultimate grants 伴舞 (BE +30%) to all allies and converts attacks on broken enemies into Super Break', () => {
+  it('Ultimate grants 伴舞 (BE +30%) to all allies, including memosprites, and converts attacks on broken enemies into Super Break', () => {
     const b = make([harm(), { characterId: '1102', technique: false }], {}, 1);
     const e = b.defs.findIndex((d) => d.side === 'enemy');
     b.st.units[0].energy = 140;
     advance(b, { ults: () => [{ unit: 0, ability: 'ult', targets: [] }], action: () => { throw new Error('no turn'); } });
     expect(b.ctx.status(1, 'tb:harmony:dance')?.stats?.BE).toBeCloseTo(0.3, 9);
+    // 我方全體 also covers deployed memosprites (衣匠).
+    const m = make([harm(), { characterId: '1402', technique: false }], {}, 1);
+    const garment = m.defs.findIndex((d) => d.kit.id === 'aglaea-garmentmaker');
+    expect(garment).toBeGreaterThan(0);
+    expect(m.ctx.summonMemosprite(garment)).toBe(true);
+    m.st.units[0].energy = 140;
+    advance(m, { ults: () => [{ unit: 0, ability: 'ult', targets: [] }], action: () => { throw new Error('no turn'); } });
+    expect(m.ctx.status(garment, 'tb:harmony:dance')?.stats?.BE).toBeCloseTo(0.3, 9);
     b.st.units[e].broken = true;
     b.st.units[e].toughness = 0;
     const tBefore = b.st.units[e].toughness;
@@ -250,8 +264,10 @@ describe('Trailblazer · Harmony (8005/8006)', () => {
     const mark = d.st.log.length;
     focus(d, 0);
     act(d, 'skill', [de]);
-    const skHit = d.st.log.slice(mark).find((l) => l.kind === 'hit')!;
-    expect((skHit.data as { dmgBoost: number }).dmgBoost).toBeCloseTo(0.25, 6);
+    const skillHits = d.st.log.slice(mark).filter((l) => l.kind === 'hit');
+    expect(skillHits).toHaveLength(2);
+    expect((skillHits[0].data as { dmgBoost: number }).dmgBoost).toBeCloseTo(0.25, 6);
+    expect((skillHits[1].data as { dmgBoost: number }).dmgBoost).toBeCloseTo(0, 6); // adjacent hit gets no A6 bonus
     // A6 covers the designated target only: the Blast Ultimate's adjacent hit gets no bonus.
     d.st.units[0].energy = d.defs[0].maxEnergy;
     focus(d, 0);

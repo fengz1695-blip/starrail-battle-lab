@@ -278,7 +278,7 @@ export function shajinKit(char: CharacterData): Kit {
       if (foes.length) {
         ctx.attack(self, foes, { element: el, kind: 'skill', scaling: { ATK: sv(char, 'skill', l, 0) }, toughness: 10, name }, 'skill', name);
         if (certifiedBangerOf(ctx, self) > 0) {
-          const p = Math.max(0, ctx.st.punchlines);
+          const p = certifiedBangerOf(ctx, self);
           for (const t of foes) {
             if (ctx.alive(t)) ctx.hit(self, t, { element: el, kind: 'elation', elationScaling: sv(char, 'talent', tl, 1), punchlines: p, name: '拋注，聽深淵回響·戰技' });
           }
@@ -311,7 +311,7 @@ export function shajinKit(char: CharacterData): Kit {
       if (foes.length) {
         ctx.attack(self, foes, { element: el, kind: 'ult', scaling: { ATK: sv(char, 'ult', l, 0) }, toughness: 20, name }, 'ult', name);
         if (certifiedBangerOf(ctx, self) > 0) {
-          const p = Math.max(0, ctx.st.punchlines);
+          const p = certifiedBangerOf(ctx, self);
           for (const t of foes) {
             if (ctx.alive(t)) ctx.hit(self, t, { element: el, kind: 'elation', elationScaling: sv(char, 'talent', tl, 2), punchlines: p, name: '拋注，聽深淵回響·終結技' });
           }
@@ -547,7 +547,8 @@ export function shajinTeamAura(): Module {
         out.ELATION = A2_PARAMS[4] + (self === s ? A2_PARAMS[0] : 0);
       }
       const tier = getAhaAscension(ctx);
-      if (tier > 0 && others.length === 1 && ctx.def(others[0]).kit.id === 'char:1511') {
+      const selfDef = ctx.def(self);
+      if (tier > 0 && others.length === 1 && ctx.def(others[0]).kit.id === 'char:1511' && (!selfDef.summon || selfDef.memosprite)) {
         out.SPD_P = (out.SPD_P ?? 0) + ASCEND[tier - 1][1];
       }
       return Object.keys(out).length ? out : undefined;

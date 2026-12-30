@@ -1,6 +1,6 @@
 import type { HitMods, HitSpec } from '../../engine/src/index.ts';
 import type { Ctx, GameEvent, Module, Stats, UnitDef } from '../../engine/src/index.ts';
-import { modState } from './helpers.ts';
+import { hasEnergyGauge, modState } from './helpers.ts';
 import { buildDoomModule, doomEffectSupport, resolveDoomRules } from './scenarioDoom.ts';
 import type { ScenarioContext } from './scenarioEndgame.ts';
 import { buildFictionExtrasModule, fictionExtraSupport } from './scenarioFictionExtras.ts';
@@ -30,7 +30,6 @@ export interface ScenarioEnvironmentConfig extends Partial<Omit<ScenarioContext,
 
 interface EnvironmentState {
   energyRestored?: boolean;
-  ahaPunchlinesGranted?: boolean;
   usedUltimateUnits?: number[];
   /** 步骑协同: an ultimate has landed, so the next Skill ignores DEF. */
   skillPierceArmed?: boolean;
@@ -102,12 +101,19 @@ function isCharacter(ctx: Ctx, index: number): boolean {
   return def.side === 'ally' && !def.summon && !def.countdown;
 }
 
-/** Allies currently on the field, summons and memosprites included ("当前在场的我方目标"). */
+/**
+ * Allies currently on the field ("当前在场的我方目标"): living characters plus active deployed
+ * memosprites. Non-memosprite summons (神君, 帳帳, 浮元, 龍靈, 鯊牙布 …) and off-field units
+ * (e.g. 德謬歌) are not counted.
+ */
 function onFieldAllies(ctx: Ctx): number {
   let count = 0;
   for (let i = 0; i < ctx.count(); i++) {
     const def = ctx.def(i);
-    if (def.side === 'ally' && !def.countdown && ctx.alive(i)) count += 1;
+    if (def.side !== 'ally' || def.countdown || !ctx.alive(i)) continue;
+    if (def.summon && !def.memosprite) continue;
+    if (ctx.isOffField(i)) continue;
+    count += 1;
   }
   return count;
 }
@@ -130,7 +136,7 @@ function buildScenarioEnvironmentModule(effects: readonly ScenarioEffectEntry[])
   return {
     id: 'scenario:environment',
     name: '终局环境效果',
-    createState: (): EnvironmentState => ({ energyRestored: false, ahaPunchlinesGranted: false, usedUltimateUnits: [] }),
+    createState: (): EnvironmentState => ({ energyRestored: false, usedUltimateUnits: [] }),
     stats: (ctx, self): Stats | undefined => {
       const def = ctx.def(self);
       if (def.side !== 'ally' || def.countdown) return undefined;
@@ -158,8 +164,8 @@ function buildScenarioEnvironmentModule(effects: readonly ScenarioEffectEntry[])
       if (self !== 0) return;
       const state = modState<EnvironmentState>(ctx, self, 'scenario:environment');
 
-      if (event.type === 'ahaInstantStart' && laughingOutLoud && !state.ahaPunchlinesGranted) {
-        state.ahaPunchlinesGranted = true;
+      if (event.type === 'ahaInstantStart' && laughingOutLoud) {
+        // 「阿哈時刻開始時，我方額外獲得 10 個笑點」— every Aha Instant, no per-battle limit.
         ctx.addPunchlines(10, self);
       }
 
@@ -180,8 +186,8 @@ function buildScenarioEnvironmentModule(effects: readonly ScenarioEffectEntry[])
       ) {
         state.energyRestored = true;
         for (const ally of ctx.teamTargetsOf(self)) {
-          const maxEnergy = ctx.def(ally).maxEnergy;
-          if (maxEnergy > 0) ctx.restoreEnergy(ally, maxEnergy * 0.25, '終結之吻：首次回合開始');
+          const def = ctx.def(ally);
+          if (hasEnergyGauge(def)) ctx.restoreEnergy(ally, def.maxEnergy * 0.25, '終結之吻：首次回合開始');
         }
       }
 

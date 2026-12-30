@@ -518,3 +518,115 @@ tr:hover > td { background: rgba(255, 255, 255, 0.016); }
   .battle-unit { padding: 6px; }
   .bu-avatar-wrap .portrait, .bu-avatar-wrap .enemy-portrait { width: 48px !important; height: 48px !important; }
 }
+
+
+/* Star Rail-style vertical battlefield formation: enemies above, allies below */
+.battle-stage {
+  background:
+    radial-gradient(ellipse at 50% 30%, rgba(177, 69, 76, 0.16), transparent 38%),
+    radial-gradient(ellipse at 50% 82%, rgba(48, 126, 176, 0.2), transparent 34%),
+    linear-gradient(180deg, rgba(6, 13, 28, 0.18) 0%, rgba(3, 8, 20, 0.58) 68%, rgba(2, 6, 15, 0.88) 100%),
+    url('/assets/astral-express.jpg') center 58% / cover no-repeat;
+}
+.stage-arena {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(170px, auto) minmax(190px, auto);
+  gap: 22px;
+  align-items: stretch;
+  min-height: 430px;
+  padding: 28px 14px 12px;
+  isolation: isolate;
+}
+.stage-arena::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 38% 2% 4%;
+  border-radius: 50%;
+  background: radial-gradient(ellipse at center, rgba(131, 166, 205, 0.15), rgba(27, 52, 82, 0.06) 48%, transparent 72%);
+  border-bottom: 1px solid rgba(190, 210, 238, 0.16);
+  transform: perspective(500px) rotateX(58deg) scaleX(1.02);
+}
+.arena-side {
+  position: relative;
+  display: grid;
+  gap: 10px;
+  align-content: center;
+  align-items: stretch;
+  min-width: 0;
+  padding: 14px 8px 8px;
+}
+.arena-side::before {
+  position: absolute;
+  top: -5px;
+  left: 10px;
+  font-size: 10px;
+  letter-spacing: 2px;
+  font-weight: 700;
+  color: rgba(220, 235, 255, 0.7);
+  text-shadow: 0 2px 8px #000;
+}
+.enemies-side {
+  grid-template-columns: repeat(auto-fit, minmax(118px, 1fr));
+  align-content: start;
+  padding-top: 18px;
+}
+.enemies-side::before { content: '敵方目標'; color: rgba(255, 166, 166, 0.9); }
+.allies-side {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  align-content: end;
+  border-top: 1px solid rgba(127, 227, 255, 0.18);
+  padding-top: 20px;
+}
+.allies-side::before { content: '我方隊伍'; color: rgba(142, 225, 255, 0.9); }
+.scene-unit {
+  min-width: 0;
+  padding: 8px 8px 6px;
+  border-radius: 13px;
+  background: linear-gradient(180deg, rgba(10, 20, 38, 0.78), rgba(4, 9, 20, 0.92));
+  backdrop-filter: blur(5px);
+  box-shadow: 0 12px 22px rgba(0, 0, 0, 0.3);
+}
+.scene-unit.ally { border-color: rgba(117, 218, 255, 0.42); }
+.scene-unit.enemy { border-color: rgba(255, 133, 143, 0.38); }
+.scene-unit .bu-top { flex-direction: column; align-items: center; gap: 7px; }
+.scene-unit .bu-avatar-wrap { width: 100%; display: flex; justify-content: center; }
+.scene-unit .bu-avatar-wrap .portrait,
+.scene-unit .bu-avatar-wrap .enemy-portrait {
+  width: min(100%, 104px) !important;
+  height: 112px !important;
+  border-radius: 12px 12px 7px 7px;
+  object-fit: cover;
+  object-position: center 24%;
+  box-shadow: 0 7px 18px rgba(0, 0, 0, 0.34);
+}
+.scene-unit .bu-meta { width: 100%; text-align: center; }
+.scene-unit .bu-name { justify-content: center; white-space: normal; min-height: 30px; line-height: 1.25; flex-wrap: wrap; }
+.scene-unit .bu-element { justify-content: center; }
+.scene-unit .bar-label { justify-content: space-between; }
+.scene-unit .bu-status-row { justify-content: center; min-height: 22px; }
+.scene-unit .detail-btn { display: block; margin: 5px auto 0; }
+.scene-unit.acting { transform: translateY(-5px) scale(1.02); z-index: 3; }
+.scene-unit.ally.acting { box-shadow: 0 0 0 1px rgba(127, 227, 255, 0.72), 0 0 30px rgba(90, 205, 255, 0.34), 0 14px 24px rgba(0, 0, 0, 0.38); }
+.scene-unit.enemy.acting { box-shadow: 0 0 0 1px rgba(255, 139, 148, 0.72), 0 0 30px rgba(255, 94, 112, 0.28), 0 14px 24px rgba(0, 0, 0, 0.38); }
+.scene-unit.targeted { border-color: rgba(255, 100, 111, 0.95); box-shadow: 0 0 0 2px rgba(255, 89, 106, 0.48), 0 0 22px rgba(255, 75, 95, 0.32); }
+.scene-unit.targeted::after { content: '鎖定目標'; position: absolute; top: 5px; right: 5px; padding: 2px 5px; border-radius: 5px; background: rgba(113, 20, 32, 0.88); color: #ffe1e4; font-size: 9px; letter-spacing: 1px; }
+.scene-unit.dead { filter: grayscale(0.85); opacity: 0.3; }
+.scene-unit.summon { padding: 6px; }
+.summon-strip { grid-column: 1 / -1; justify-content: center; padding-top: 5px; border-top: 1px solid rgba(127, 227, 255, 0.16); }
+@media (max-width: 1250px) {
+  .stage-arena { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto; min-height: 390px; }
+  .enemies-side { grid-template-columns: repeat(auto-fit, minmax(112px, 1fr)); }
+  .allies-side { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@media (max-width: 760px) {
+  .stage-arena { gap: 20px; padding: 28px 8px 10px; }
+  .arena-side { padding-left: 2px; padding-right: 2px; }
+  .enemies-side { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .allies-side { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .scene-unit .bu-avatar-wrap .portrait,
+  .scene-unit .bu-avatar-wrap .enemy-portrait { height: 100px !important; }
+}

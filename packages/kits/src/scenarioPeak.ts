@@ -1,7 +1,7 @@
 import { ENDGAME, getEndgameBuff, type EndgamePeakBoss, type EndgamePeakGroup, type EndgamePeakLevel } from '../../data/src/index.ts';
 import type { ScenarioEffectEntry, ScenarioEffectSupportInfo } from './scenarioEffects.ts';
 import { isAttack, type BattleState, type Ctx, type DamageKind, type Element, type HitMods, type HitSpec, type Module, type StatKey, type Stats, type StatusSpec } from '../../engine/src/index.ts';
-import { hasAnyShield, modState } from './helpers.ts';
+import { hasAnyShield, hasEnergyGauge, modState } from './helpers.ts';
 import { fillParams, plainDesc, type ScenarioContext } from './scenarioEndgame.ts';
 
 /**
@@ -437,9 +437,9 @@ function layerCount(current: number | undefined, mechanic: PeakMechanic): number
 
 /** The ally that holds the Energy an attack of `unit` draws on (a summon's master). */
 function energyHolderOf(ctx: Ctx, unit: number): number {
-  if (ctx.def(unit).maxEnergy > 0) return unit;
+  if (hasEnergyGauge(ctx.def(unit))) return unit;
   const master = ctx.masterOf(unit);
-  return master !== undefined && master >= 0 ? master : -1;
+  return master !== undefined && master >= 0 && hasEnergyGauge(ctx.def(master)) ? master : -1;
 }
 
 /** The first character of the lineup ("編隊中的第一位角色"). */
@@ -524,12 +524,12 @@ export function buildPeakModule(mechanics: readonly PeakMechanic[], id: string =
   const implant = one('implant');
   const elationGifts = of('elationGift');
   const statRows = mechanics.filter((mechanic) => mechanic.mods.length > 0);
-  const armorSpec = (mechanic: PeakMechanic) => ({ id: ARMOR_STATUS, name: mechanic.name, kind: 'buff' as const, maxStacks: mechanic.params[0], durationLabel: '韌性歸零時 −1 層' });
+  const armorSpec = (mechanic: PeakMechanic) => ({ id: ARMOR_STATUS, name: mechanic.name, kind: 'buff' as const, dispelable: false, maxStacks: mechanic.params[0], durationLabel: '韌性歸零時 −1 層' });
   const crackSpec = (mechanic: PeakMechanic) => ({ id: CRACK_STATUS, name: mechanic.name, kind: 'debuff' as const, maxStacks: 99999, durationLabel: '不可驅散' });
   const ultSpec = (mechanic: PeakMechanic) => ({ id: DAMP_STATUS, name: mechanic.name, kind: 'debuff' as const, maxStacks: mechanic.params[0], stats: { DMG_P: -mechanic.params[1] } });
-  const hasteSpec = (mechanic: PeakMechanic) => ({ id: HASTE_STATUS, name: mechanic.name, kind: 'buff' as const, maxStacks: mechanic.params[1], stats: { SPD_P: mechanic.params[0] } });
-  const guardSpec = (mechanic: PeakMechanic) => ({ id: GUARD_STATUS, name: mechanic.name, kind: 'buff' as const, maxStacks: mechanic.params[1], stats: { DMG_REDUCTION: mechanic.params[0], CD_TAKEN: -mechanic.params[2] }, durationLabel: '回合開始或被擊破時清空' });
-  const breakGuardSpec = (mechanic: PeakMechanic) => ({ id: BREAK_GUARD_STATUS, name: mechanic.name, kind: 'buff' as const, maxStacks: mechanic.params[2], stats: { DMG_REDUCTION: mechanic.params[0], CD_TAKEN: -mechanic.params[1] } });
+  const hasteSpec = (mechanic: PeakMechanic) => ({ id: HASTE_STATUS, name: mechanic.name, kind: 'buff' as const, dispelable: false, maxStacks: mechanic.params[1], stats: { SPD_P: mechanic.params[0] } });
+  const guardSpec = (mechanic: PeakMechanic) => ({ id: GUARD_STATUS, name: mechanic.name, kind: 'buff' as const, dispelable: false, maxStacks: mechanic.params[1], stats: { DMG_REDUCTION: mechanic.params[0], CD_TAKEN: -mechanic.params[2] }, durationLabel: '回合開始或被擊破時清空' });
+  const breakGuardSpec = (mechanic: PeakMechanic) => ({ id: BREAK_GUARD_STATUS, name: mechanic.name, kind: 'buff' as const, dispelable: false, maxStacks: mechanic.params[2], stats: { DMG_REDUCTION: mechanic.params[0], CD_TAKEN: -mechanic.params[1] } });
   /** 破勢: a follow-up attack (or the end of an Aha Instant) strips layers instead of adding one. */
   const stripBreakGuard = (ctx: Ctx, target: number, mechanic: PeakMechanic): void => {
     const stacks = ctx.status(target, BREAK_GUARD_STATUS)?.stacks ?? 0;
@@ -666,7 +666,7 @@ export function buildPeakModule(mechanics: readonly PeakMechanic[], id: string =
           for (const mechanic of openingDrain) {
             for (let i = 0; i < ctx.count(); i++) {
               const def = ctx.def(i);
-              if (def.side !== 'ally' || def.countdown || def.maxEnergy <= 0 || !ctx.alive(i)) continue;
+              if (def.side !== 'ally' || def.countdown || !hasEnergyGauge(def) || !ctx.alive(i)) continue;
               ctx.unit(i).energy = Math.max(0, ctx.unit(i).energy - mechanic.params[0] * def.maxEnergy);
               ctx.apply(i, { id: DRAIN_STATUS, name: mechanic.name, kind: 'debuff', turns: mechanic.params[2] }, -1);
               ctx.touch(i);
@@ -716,7 +716,10 @@ export function buildPeakModule(mechanics: readonly PeakMechanic[], id: string =
               for (const mechanic of fuaVuln) if (event.kind === 'fua') ctx.apply(target, { id: FUA_VULN_STATUS, name: mechanic.name, kind: 'debuff', maxStacks: mechanic.params[2], turns: mechanic.params[1], stats: { VULN: mechanic.params[0] } }, -1);
               if (implant) {
                 const element = ctx.def(event.unit).element;
-                if (ctx.implantWeakness(target, element)) state.implanted = element;
+                if (!(ctx.def(target).enemy?.weaknesses.includes(element) ?? false)) {
+                  ctx.implantWeakness(target, element);
+                  state.implanted = element;
+                }
               }
             }
             if (shackleSpec && shackle && isAllyCharacter(ctx, event.unit)) {
@@ -725,7 +728,7 @@ export function buildPeakModule(mechanics: readonly PeakMechanic[], id: string =
               if (stacks >= shackle.params[0]) {
                 ctx.removeStatus(event.unit, SHACKLE_STATUS);
                 ctx.apply(event.unit, { id: 'scenario:peakLock', name: '禁錮', kind: 'control', control: 'imprison', turns: 1 }, -1);
-                ctx.unit(event.unit).energy = Math.max(0, ctx.unit(event.unit).energy - shackle.params[1] * ctx.def(event.unit).maxEnergy);
+                if (hasEnergyGauge(ctx.def(event.unit))) ctx.unit(event.unit).energy = Math.max(0, ctx.unit(event.unit).energy - shackle.params[1] * ctx.def(event.unit).maxEnergy);
                 ctx.touch(event.unit);
                 ctx.note(`【${shackle.name}】${ctx.def(event.unit).name} 疊至 ${shackle.params[0]} 層：陷入禁錮 1 回合，能量固定降低 ${Math.round(shackle.params[1] * 100)}%`);
               }
@@ -778,9 +781,7 @@ export function buildPeakModule(mechanics: readonly PeakMechanic[], id: string =
             if (implant && state.wasBroken) {
               state.wasBroken = false;
               if (state.implanted) {
-                const list = ctx.unit(event.unit).extraWeaknesses;
-                const at = list.indexOf(state.implanted);
-                if (at >= 0) list.splice(at, 1);
+                ctx.removeWeaknessImplant(event.unit, state.implanted);
                 delete state.implanted;
                 ctx.touch(event.unit);
               }
@@ -793,7 +794,7 @@ export function buildPeakModule(mechanics: readonly PeakMechanic[], id: string =
             if (firstEnergy && isAllyCharacter(ctx, event.unit) && !lead.firstEnergyUsed) {
               lead.firstEnergyUsed = true;
               for (let i = 0; i < ctx.count(); i++) {
-                if (ctx.def(i).side !== 'ally' || ctx.def(i).countdown || ctx.def(i).maxEnergy <= 0 || !ctx.alive(i)) continue;
+                if (ctx.def(i).side !== 'ally' || ctx.def(i).countdown || !hasEnergyGauge(ctx.def(i)) || !ctx.alive(i)) continue;
                 ctx.restoreEnergy(i, firstEnergy.params[0] * ctx.def(i).maxEnergy, firstEnergy.name);
               }
               ctx.note(`【${firstEnergy.name}】首個我方回合開始：我方全體固定恢復 ${Math.round(firstEnergy.params[0] * 100)}% 能量`);
@@ -862,7 +863,7 @@ export function buildPeakModule(mechanics: readonly PeakMechanic[], id: string =
           for (const mechanic of elationGifts) {
             for (let i = 0; i < ctx.count(); i++) {
               if (!isAllyCharacter(ctx, i) || !ctx.alive(i)) continue;
-              if (mechanic.data.ahaEndEnergy && ctx.def(i).maxEnergy > 0) ctx.restoreEnergy(i, mechanic.data.ahaEndEnergy * ctx.def(i).maxEnergy, mechanic.name);
+              if (mechanic.data.ahaEndEnergy && hasEnergyGauge(ctx.def(i))) ctx.restoreEnergy(i, mechanic.data.ahaEndEnergy * ctx.def(i).maxEnergy, mechanic.name);
               if (mechanic.data.ahaEndPierce) ctx.apply(i, { id: GIFT_STATUS, name: mechanic.name, kind: 'buff', turns: mechanic.data.ahaEndTurns, stats: { RES_PEN: mechanic.data.ahaEndPierce } }, -1);
             }
           }

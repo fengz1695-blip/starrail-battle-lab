@@ -43,9 +43,14 @@ describe('Trailblazer • Elation (8009/8010)', () => {
     const e = b.defs.findIndex((d) => d.side === 'enemy');
     b.st.units[0].energy = 160;
     b.ctx.apply(0, { id: 'test:stun', name: '暈眩', kind: 'control', control: 'stun', turns: 1 }, e);
+    b.ctx.apply(0, { id: 'test:frozen', name: '凍結', kind: 'control', control: 'frozen', turns: 1 }, e);
+    b.ctx.apply(0, { id: 'test:def', name: '防禦降低', kind: 'debuff', stats: { DEF_P: -0.1 }, turns: 1 }, e);
     const spBefore = b.st.sp;
     advance(b, { ults: () => [{ unit: 0, ability: 'ult', targets: [0] }], action: () => { throw new Error('x'); } });
+    // All control debuffs are cleansed; a non-control debuff is left untouched.
     expect(b.ctx.status(0, 'test:stun')).toBeUndefined();
+    expect(b.ctx.status(0, 'test:frozen')).toBeUndefined();
+    expect(b.ctx.status(0, 'test:def')).toBeDefined();
     expect(b.ctx.status(0, 'tb:ult')?.stats?.CD).toBeGreaterThan(0.29);
     expect(b.st.sp).toBe(spBefore + 1);
     expect(b.st.log.some((l) => l.kind === 'hit' && l.text.includes('我說歡愉，你耳朵聾嗎？'))).toBe(true);

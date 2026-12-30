@@ -2,6 +2,7 @@ import type { Ability, ActionCommand, Ctx, Element, Kit, Stats, UnitDef } from '
 import { addStats } from '../../engine/src/index.ts';
 import type { CharacterData } from '../../data/src/index.ts';
 import { cleanseOne, eid, modState, skLevel, sv, type SkillKind } from './helpers.ts';
+import { DEMIURGE_KIT_ID } from './cyrene.ts';
 
 /**
  * 風堇 Hyacine (1409, Remembrance, Wind) and her memosprite (憖靈) 小伊卡 (Ica).
@@ -169,9 +170,9 @@ function healFrom(ctx: Ctx, src: number, master: number, target: number, hpRatio
   ctx.heal(src, target, {}, ctx.unit(master).maxHp * hpRatio + flat, healBonus(ctx, master, target));
 }
 
-/** 雷雨輕柔 (A4): the Skill and the Ultimate cleanse one debuff from every ally. */
+/** 雷雨輕柔 (A4): the Skill and the Ultimate cleanse one debuff from every ally target. */
 function cleanseTeam(ctx: Ctx, master: number): void {
-  for (const a of ctx.alliesOf(master)) if (ctx.alive(a)) cleanseOne(ctx, a);
+  for (const a of ctx.teamTargetsOf(master)) if (ctx.alive(a)) cleanseOne(ctx, a);
 }
 
 /** Bring 小伊卡 onto the field; 展翼，奔向日輝 restores 15 Energy (+30 the first time). */
@@ -218,11 +219,11 @@ function castIcaSkill(ctx: Ctx, master: number, ica: number): void {
   ctx.gainEnergy(master, ICA_SKILL_ENERGY, '憖靈技·烏雲烏雲快走開！');
 }
 
-/** 牽起晴空的手: heal every ally whose HP went down, paying 4% of 小伊卡's Max HP. */
+/** 牽起晴空的手: heal every ally target whose HP went down, paying 4% of 小伊卡's Max HP. */
 function icaTalentHeal(ctx: Ctx, master: number, ica: number): void {
   const st = stateOf(ctx, master);
   if (!ctx.unit(ica).alive) return;
-  const hurt = ctx.alliesOf(master).filter((a) => ctx.alive(a) && st.hurt[String(a)]);
+  const hurt = ctx.teamTargetsOf(master).filter((a) => a !== ica && ctx.alive(a) && st.hurt[String(a)]);
   if (!hurt.length) return;
   const row = ICA_TALENT[memoTalentLv(ctx, master, ica) - 1];
   ctx.consumeHp(ica, ctx.unit(ica).maxHp * row[0], master);
@@ -232,7 +233,7 @@ function icaTalentHeal(ctx: Ctx, master: number, ica: number): void {
   }
   // During 【雨過天晴】 the talent also heals everyone else.
   if (ctx.status(master, SKY)) {
-    for (const a of ctx.alliesOf(master)) {
+    for (const a of ctx.teamTargetsOf(master)) {
       if (ctx.alive(a) && !hurt.includes(a)) healFrom(ctx, ica, master, a, row[3], row[4]);
     }
   }
@@ -275,14 +276,19 @@ function icaStats(ctx: Ctx, self: number, char: CharacterData): Stats | undefine
   return out;
 }
 
-/** E4 送你一顆橙暉琥珀: 小伊卡's CRIT DMG rises with 風堇's SPD above 200. */
-function icaStatsFrom(ctx: Ctx, self: number, pool: Readonly<Stats>): Stats | undefined {
+/** Second half of 小伊卡's inheritance: percent zones scale 風堇's base ATK / DEF and the derived Max HP. */
+function icaStatsFrom(ctx: Ctx, self: number, pool: Readonly<Stats>, char: CharacterData): Stats | undefined {
   const master = ctx.def(self).master ?? -1;
-  if (master < 0 || eid(ctx, master) < 4) return undefined;
+  if (master < 0) return undefined;
+  const md = ctx.def(master);
+  const hpBase = (ctx.unit(master).maxHp ?? 0) * sv(char, 'talent', hyacineLv(ctx, master, char, 'talent'), 0);
   return {
-    ATK_C: ctx.def(master).base.ATK * (pool.ATK_P ?? 0),
-    DEF_C: ctx.def(master).base.DEF * (pool.DEF_P ?? 0),
-    CD: E4_CD_PER_SPD * spdOver(ctx.stats(master).SPD ?? 0),
+    ATK_C: md.base.ATK * (pool.ATK_P ?? 0),
+    DEF_C: md.base.DEF * (pool.DEF_P ?? 0),
+    // 小伊卡's base.HP is 0: HP_P buffs on it must scale the derived Max HP instead.
+    HP_C: hpBase * (pool.HP_P ?? 0),
+    // E4 送你一顆橙暉琥珀: 小伊卡's CRIT DMG rises with 風堇's SPD above 200.
+    CD: eid(ctx, master) >= 4 ? E4_CD_PER_SPD * spdOver(ctx.stats(master).SPD ?? 0) : 0,
   };
 }
 
@@ -311,7 +317,7 @@ export function hyacineIcaDef(masterIndex: number, level: number, char: Characte
     id: ICA_KIT_ID,
     name: '小伊卡',
     stats: (ctx, self) => icaStats(ctx, self, char),
-    statsFrom: (ctx, self, pool) => icaStatsFrom(ctx, self, pool),
+    statsFrom: (ctx, self, pool) => icaStatsFrom(ctx, self, pool, char),
     // 小伊卡的速度保持為0，免疫負面效果.
     immune: (_ctx, _self, spec) => spec.kind !== 'buff',
     abilities: { cloud },
@@ -373,8 +379,10 @@ export function hyacineKit(char: CharacterData): Kit {
       const l = hyacineLv(ctx, self, char, 'skill');
       summonIca(ctx, self);
       cleanseTeam(ctx, self);
-      for (const a of ctx.alliesOf(self)) healFrom(ctx, self, self, a, sv(char, 'skill', l, 0), sv(char, 'skill', l, 1));
       const ica = icaOnField(ctx, self);
+      for (const a of ctx.teamTargetsOf(self)) {
+        if (a !== ica) healFrom(ctx, self, self, a, sv(char, 'skill', l, 0), sv(char, 'skill', l, 1));
+      }
       if (ica >= 0) healFrom(ctx, self, self, ica, sv(char, 'skill', l, 2), sv(char, 'skill', l, 3));
       requestIcaTurn(ctx, self);
     },
@@ -391,8 +399,10 @@ export function hyacineKit(char: CharacterData): Kit {
       const l = hyacineLv(ctx, self, char, 'ult');
       summonIca(ctx, self);
       cleanseTeam(ctx, self);
-      for (const a of ctx.alliesOf(self)) healFrom(ctx, self, self, a, sv(char, 'ult', l, 0), sv(char, 'ult', l, 1));
       const ica = icaOnField(ctx, self);
+      for (const a of ctx.teamTargetsOf(self)) {
+        if (a !== ica) healFrom(ctx, self, self, a, sv(char, 'ult', l, 0), sv(char, 'ult', l, 1));
+      }
       if (ica >= 0) healFrom(ctx, self, self, ica, sv(char, 'ult', l, 5), sv(char, 'ult', l, 6));
       enterSky(ctx, self, char);
       requestIcaTurn(ctx, self);
@@ -450,8 +460,8 @@ export function hyacineKit(char: CharacterData): Kit {
           break;
         case 'memospriteSummon':
           if (event.unit === icaOf(ctx, self) && eid(ctx, self) >= 6) {
-            // E6: while 小伊卡 is on the field, allies gain 20% all-type RES PEN.
-            for (const a of ctx.alliesOf(self)) {
+            // E6: while 小伊卡 is on the field, every ally target gains 20% all-type RES PEN.
+            for (const a of ctx.teamTargetsOf(self)) {
               if (ctx.alive(a)) ctx.apply(a, { id: E6_AURA, name: '天空…應我的祈願', kind: 'buff', stats: { RES_PEN: E6_RES_PEN }, manualTurns: true, durationLabel: '小伊卡在場' }, self);
             }
           }
@@ -465,7 +475,7 @@ export function hyacineKit(char: CharacterData): Kit {
           break;
         case 'hpLoss': {
           const d = ctx.def(event.unit);
-          if (d.side !== 'ally' || d.memosprite || event.amount <= 0) break;
+          if (d.side !== 'ally' || event.unit === icaOf(ctx, self) || event.amount <= 0) break;
           // E2 請來我的庭院坐坐: 我方目標生命值降低時，速度提高 30%，持續 2 回合.
           if (eid(ctx, self) >= 2) ctx.apply(self, { id: E2_SPD, name: '請來我的庭院坐坐', kind: 'buff', stats: { SPD_P: E2_SPD_P }, turns: E2_TURNS }, self);
           if (ctx.alive(self)) st.hurt[String(event.unit)] = true;
@@ -478,11 +488,13 @@ export function hyacineKit(char: CharacterData): Kit {
           // (from Cyrene's 德謬歌), the share counted toward 小伊卡's skill rises by 36–100.8% of this heal.
           let counted = event.amount;
           if (ctx.status(self, 'cyrene:skyPoem')) {
+            // 獻予「天空」之詩's ratio sits on 德謬歌's memosprite skill 1141519 (Lv6 = 72%; E3 raises it to Lv7).
             let l = 6;
             for (let k = 0; k < ctx.count(); k++) {
               const dk = ctx.def(k);
-              if (dk.kit.id !== 'char:1415' || !ctx.alive(k)) continue;
-              l = Math.min(10, (dk.skillLevels?.skill ?? 6) + ((dk.eidolon ?? 0) >= 3 ? 1 : 0));
+              if (dk.kit.id !== DEMIURGE_KIT_ID) continue;
+              const owner = dk.master ?? -1;
+              l = Math.min(10, (dk.skillLevels?.skill ?? 6) + (owner >= 0 && (ctx.def(owner).eidolon ?? 0) >= 3 ? 1 : 0));
               break;
             }
             counted += event.amount * (0.36 + 0.072 * (l - 1));

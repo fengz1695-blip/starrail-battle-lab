@@ -175,7 +175,8 @@ describe('character and equipment regressions', () => {
     const edef = b.defs[e].enemy!;
     edef.weaknesses.length = 0;
     const u = b.st.units[e];
-    u.extraWeaknesses = ['Fire', 'Ice'];
+    b.ctx.implantWeakness(e, 'Fire', 1);
+    u.extraWeaknesses.push('Ice');
     b.ctx.apply(e, { id: 'ff:weak', name: '火屬性弱點', kind: 'debuff', turns: 2 }, 1);
     b.st.units[0].mods[0] = { implanted: { [String(e)]: 'Ice' } };
     b.defs[0].kit.abilities.skill.use(b.ctx, 0, [e]);
@@ -251,7 +252,7 @@ describe('character and equipment regressions', () => {
     );
     const ae = a.defs.findIndex((d) => d.side === 'enemy');
     a.defs[ae].enemy!.weaknesses.length = 0;
-    a.st.units[ae].extraWeaknesses = ['Fire'];
+    a.ctx.implantWeakness(ae, 'Fire', 0);
     a.ctx.attack(0, ae, { element: 'Quantum', kind: 'basic', scaling: { ATK: 1 } }, 'basic', 'test');
     expect(a.ctx.status(0, 'set:316:be')?.stats?.BE).toBeCloseTo(0.4, 9);
   });
@@ -290,6 +291,52 @@ describe('character and equipment regressions', () => {
     const dBonus = w.ctx.hit(0, we, { element: 'Lightning', kind: 'skill', scaling: { ATK: 1 } })[0].breakdown.dmgBoost;
     const dBase = wo.ctx.hit(0, woe, { element: 'Lightning', kind: 'skill', scaling: { ATK: 1 } })[0].breakdown.dmgBoost;
     expect(dBonus - dBase).toBeCloseTo(0.09, 6);
+  });
+
+  it('memosprite HP_P/SPD_P scale derived panels and team buffs include memosprites but not non-memosprite summons', () => {
+    // Tribbie's 神啟 and 知更鳥's skill buff cover a summoned memosprite (Ruan Mei skill with 衣匠).
+    const b = createSimulation(
+      {
+        team: [
+          { characterId: '1303', technique: false },
+          { characterId: '1402', technique: false },
+          { characterId: '1102', technique: false },
+        ],
+        enemies: [enemyDef()],
+      },
+      { log: false, startEnergyRatio: 0 },
+    );
+    // Ruan Mei's skill applies 弦外音 to allies including any active memosprite; manually summon Aglaea's 衣匠.
+    const rm = b.defs.findIndex((d) => d.kit.id === 'char:1303');
+    const garment = b.defs.findIndex((d) => d.memosprite && d.kit.id.includes('garment'));
+    const seele = b.defs.findIndex((d) => d.kit.id === 'char:1102');
+    b.defs[rm].kit.abilities.skill!.use(b.ctx, rm, []);
+    expect(b.ctx.status(seele, 'rm:aura')).toBeTruthy();
+    // 衣匠 is not yet on field at battle start: the mask/skill is applied after summon through memospriteSummon.
+    b.ctx.summonMemosprite(garment);
+    expect(b.ctx.status(garment, 'rm:aura')).toBeTruthy();
+    // 衣匠's SPD_P buffs must scale its derived SPD (base.SPD = 0).
+    const memoState = b.st.units[garment].mods[0] as { baseSpd: number };
+    memoState.baseSpd = 100;
+    b.ctx.touch(garment);
+    const baseSpd = b.ctx.stats(garment).SPD ?? 0;
+    expect(baseSpd).toBeGreaterThan(0);
+    b.ctx.apply(garment, { id: 'test:spd', name: '測試速度', kind: 'buff', stats: { SPD_P: 0.5 } }, garment);
+    expect((b.ctx.stats(garment).SPD ?? 0) - baseSpd).toBeCloseTo(memoState.baseSpd * 0.5, 3);
+    // Non-memosprite summon (Jing Yuan's Lightning-Lord) must not receive Huohuo E1's team SPD aura.
+    const jy = createSimulation(
+      { team: [{ characterId: '1217', technique: false, eidolon: 1 }, { characterId: '1204', technique: false }], enemies: [enemyDef()] },
+      { log: false, startEnergyRatio: 0 },
+    );
+    const lord = jy.defs.findIndex((d) => d.summon && !d.memosprite && d.side === 'ally');
+    const huo = jy.defs.findIndex((d) => d.kit.id === 'char:1217');
+    expect(jy.ctx.status(huo, 'huo:renling')).toBeTruthy();
+    const jyNoE1 = createSimulation(
+      { team: [{ characterId: '1217', technique: false }, { characterId: '1204', technique: false }], enemies: [enemyDef()] },
+      { log: false, startEnergyRatio: 0 },
+    );
+    const lordNoE1 = jyNoE1.defs.findIndex((d) => d.summon && !d.memosprite && d.side === 'ally');
+    expect(jy.ctx.stats(lord).SPD).toBeCloseTo(jyNoE1.ctx.stats(lordNoE1).SPD ?? 0, 6);
   });
 
   it('301 threshold applies dynamically when SPD crosses 120 during battle', () => {
@@ -396,8 +443,8 @@ describe('character and equipment regressions', () => {
     const [e0, e1] = b.defs.map((d, i) => (d.side === 'enemy' ? i : -1)).filter((i) => i >= 0);
     b.defs[e0].enemy!.weaknesses.length = 0;
     b.defs[e1].enemy!.weaknesses.length = 0;
-    b.st.units[e0].extraWeaknesses = ['Fire'];
-    b.st.units[e1].extraWeaknesses = ['Fire'];
+    b.ctx.implantWeakness(e0, 'Fire', 1);
+    b.ctx.implantWeakness(e1, 'Fire', 1);
     b.defs[0].kit.abilities.skill.use(b.ctx, 0, [e0]);
     expect(b.st.units[e0].extraWeaknesses).toContain('Quantum');
     b.ctx.hit(0, e0, { element: 'Quantum', kind: 'skill', baseOverride: 1e12 });

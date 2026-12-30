@@ -1,9 +1,9 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { advance, autoDriver } from '../../engine/src/index.ts';
-import { loadAllEnemyData, loadScenarioCatalog } from '../../data/src/index.ts';
+import { loadAllEnemyData, loadScenarioCatalog, type EnemySkillSetData } from '../../data/src/index.ts';
 import { loadAllEnemySkillData } from '../../data/src/enemySkills-loader.ts';
 import { loadAllCharacterKits } from './registry.ts';
-import { BOSS_SCRIPT_IDS, bossScriptFor, bossScriptReport, bossScriptStatus, buildEnemyUnit, createSimulation, verifyBossScript, type BossScript } from './index.ts';
+import { BOSS_SCRIPT_IDS, auditBossScriptAI, bossScriptAiAudit, bossScriptFor, bossScriptReport, bossScriptStatus, buildEnemyUnit, createSimulation, verifyBossScript, type BossScript } from './index.ts';
 import { getEnemySkillSet } from '../../data/src/index.ts';
 
 /**
@@ -69,12 +69,169 @@ describe('boss behaviour scripts', () => {
     expect(verifyBossScript(drifted, getEnemySkillSet('5013010'))).toEqual(['Skill01：腳本參數 [2.9] 與資料 ParamList [2.8] 不符']);
     const broken: BossScript = { ...script, rotation: { 1: ['Skill09'] } };
     expect(verifyBossScript(broken, getEnemySkillSet('5013010'))).toEqual(['階段 1的行動序列引用了未定義的技能 Skill09']);
+    const lotusScript = bossScriptFor('801502204')!;
+    const lotusSummon = lotusScript.skills.Skill08;
+    if (lotusSummon.kind !== 'summon') throw new Error('Skill08 should be a summon command');
+    const driftedSummon: BossScript = {
+      ...lotusScript,
+      skills: { ...lotusScript.skills, Skill08: { ...lotusSummon, summonIds: ['8012204', '9999999'] } },
+    };
+    expect(verifyBossScript(driftedSummon, getEnemySkillSet('801502204'))).toContain(
+      'Skill08：腳本召喚 ID [8012204, 9999999] 與原始 summonIds [8012204, 8012214] 不符',
+    );
     expect(bossScriptStatus('1002011').state).toBe('none');
+  });
+
+  it('audits source AI decisions and verifies each recorded cycle against the executable rotation', () => {
+    const source = {
+      id: 'audit-fixture',
+      skills: [
+        { id: 'audit-fixture-01', name: 'Attack', triggerKey: 'Skill01' },
+        { id: 'audit-fixture-02', name: 'Blast', triggerKey: 'Skill02' },
+      ],
+      aiProfileStatus: 'matched',
+      aiSkillLinkStatus: 'complete',
+      aiDecisions: [{
+        decisionName: 'fixture decision',
+        weight: 99,
+        skillNames: ['Attack', 'Missing'],
+        taskTypes: [],
+        targetSelectors: [],
+        axes: [],
+        sequenceBased: true,
+      }],
+      sequenceSkillIds: ['audit-fixture-01', 'audit-fixture-02'],
+      aiSkillCycles: [{ phase: 1, skills: ['Skill01', 'Skill02'], transitions: [], loop: true }],
+    } as unknown as EnemySkillSetData;
+    const script: BossScript = {
+      ...bossScriptFor('5013010')!,
+      rotationSource: 'aiCycle',
+      rotation: { 1: ['Skill01', 'Skill02'] },
+    };
+    const audit = auditBossScriptAI(script, source);
+    expect(audit.decisionCount).toBe(1);
+    expect(audit.decisionSkillNames).toEqual(['Attack', 'Missing']);
+    expect(audit.unmatchedDecisionSkillNames).toEqual(['Missing']);
+    expect(audit.sequenceSkillIds).toEqual(['audit-fixture-01', 'audit-fixture-02']);
+    expect(audit.sequenceSkills).toEqual(['Skill01', 'Skill02']);
+    expect(audit.sequenceBasedDecisionCount).toBe(1);
+    expect(audit.cycles).toEqual([{
+      phase: 1,
+      sourceSkills: ['Skill01', 'Skill02'],
+      scriptedSkills: ['Skill01', 'Skill02'],
+      matchesScript: true,
+      missingFromScript: [],
+      missingFromCycle: [],
+      loop: true,
+    }]);
+    expect(audit.warnings).toContain('有 1 個決策技能名稱無法對應技能記錄');
+    // A decision weight is reported nowhere as a probability or execution chance.
+  });
+
+  it('exposes raw decision axes and flags phase-ineligible rotation and charge follow-up skills', () => {
+    const source = {
+      id: 'phase-audit-fixture',
+      skills: [
+        { id: 'phase-skill-02', name: 'Phase Two', triggerKey: 'Skill02', phaseList: [2] },
+        { id: 'phase-skill-03', name: 'Charge', triggerKey: 'Skill03', phaseList: [1] },
+        { id: 'phase-skill-04', name: 'Charged Attack', triggerKey: 'Skill04', phaseList: [2] },
+      ],
+      sequenceSkillIds: [],
+      aiProfileStatus: 'matched',
+      aiSkillLinkStatus: 'complete',
+      aiDecisions: [{
+        decisionName: 'Conditional fixture',
+        weight: 100,
+        skillNames: ['Phase Two', 'Charge'],
+        taskTypes: ['UseSkill'],
+        targetSelectors: [],
+        axes: [{ type: 'HasStatusAxis', skillName: 'Skill03', initialCd: 2, cd: 1, checkScore: 3, successScore: 7 }],
+        sequenceBased: false,
+      }],
+      aiSkillCycles: [],
+    } as unknown as EnemySkillSetData;
+    const script: BossScript = {
+      ...bossScriptFor('5013010')!,
+      rotationSource: 'inferred',
+      rotation: { 1: ['Skill02', 'Skill03'] },
+    };
+    const audit = auditBossScriptAI(script, source);
+    expect(audit.decisionAxes).toEqual([{
+      decisionName: 'Conditional fixture',
+      weight: 100,
+      type: 'HasStatusAxis',
+      skillName: 'Skill03',
+      initialCd: 2,
+      cd: 1,
+      checkScore: 3,
+      successScore: 7,
+    }]);
+    expect(audit.phaseMismatches).toEqual([
+      { phase: 1, skillKey: 'Skill02', role: 'rotation', rawPhases: [2] },
+      { phase: 1, skillKey: 'Skill04', role: 'charge-follow-up', rawPhases: [2] },
+    ]);
+    expect(audit.warnings).toContain('階段 1 的rotation 技能 Skill02 不適用於原始 PhaseList [2]');
+    expect(audit.warnings).toContain('階段 1 的蓄力後續技能 Skill04 不適用於原始 PhaseList [2]');
+  });
+
+  it('flags a source AI cycle that diverges from the scripted rotation', () => {
+    const source = {
+      id: 'audit-fixture',
+      skills: [{ id: 'audit-fixture-01', name: 'Attack', triggerKey: 'Skill01' }, { id: 'audit-fixture-02', name: 'Blast', triggerKey: 'Skill02' }],
+      sequenceSkillIds: [],
+      aiProfileStatus: 'matched',
+      aiSkillLinkStatus: 'complete',
+      aiDecisions: [],
+      aiSkillCycles: [{ phase: 1, skills: ['Skill02', 'Skill01'], transitions: [], loop: true }],
+    } as unknown as EnemySkillSetData;
+    const script: BossScript = { ...bossScriptFor('5013010')!, rotationSource: 'aiCycle', rotation: { 1: ['Skill01', 'Skill02'] } };
+    const audit = auditBossScriptAI(script, source);
+    expect(audit.cycles[0].matchesScript).toBe(false);
+    expect(audit.warnings).toContain('階段 1 的原始 AI 循環與腳本 rotation 不一致');
+  });
+
+  it('returns an AI audit row for every scripted enemy after source data is loaded', () => {
+    const audit = bossScriptAiAudit();
+    expect(audit).toHaveLength(BOSS_SCRIPT_IDS.length);
+    expect(audit.map((row) => row.id)).toEqual(BOSS_SCRIPT_IDS);
+    expect(audit.some((row) => row.warnings.some((warning) => warning.includes('AI Profile 狀態')))).toBe(true);
   });
 
   it('a scripted enemy gets the script kit; any other enemy keeps the generic AI', () => {
     expect(buildEnemyUnit({ enemyId: '5013010' }, 4).kit.id).toBe('enemy-script');
     expect(buildEnemyUnit({ enemyId: '1002011' }, 4).kit.id).not.toBe('enemy-script');
+  });
+
+
+  it('Fengrao Lotus Skill01 drains the source-defined five ordinary Energy from its selected target', () => {
+    const b = battleWithTeam('8012204', ['1102']);
+    const lotus = enemyOf(b, '8012204');
+    const ally = b.defs.findIndex((def) => def.side === 'ally');
+    expect(ally).toBeGreaterThanOrEqual(0);
+    b.st.units[ally]!.energy = 50;
+    b.defs[lotus].kit.abilities['lotus-cooperate']!.use(b.ctx, lotus, []);
+    expect(b.st.units[ally]!.energy).toBe(45);
+  });
+
+  it('Lotus dedicated kits expose only cooperation and wait abilities without inventing attacks', () => {
+    for (const id of ['8012204', '8012214']) {
+      const b = battleWith(id);
+      const lotus = enemyOf(b, id);
+      const attacks: { kind: string }[] = [];
+      const ctx = b.ctx as { attack: typeof b.ctx.attack };
+      const original = ctx.attack;
+      ctx.attack = (src, targets, specs, kind, name) => {
+        attacks.push({ kind });
+        return original(src, targets, specs, kind, name);
+      };
+      try {
+        expect(Object.keys(b.defs[lotus].kit.abilities).sort()).toEqual(['lotus-cooperate', 'lotus-wait']);
+        b.defs[lotus].kit.abilities['lotus-wait']!.use(b.ctx, lotus, []);
+      } finally {
+        ctx.attack = original;
+      }
+      expect(attacks, `${id} wait ability`).toEqual([]);
+    }
   });
 
   it('摇滚狂徒: sweeps three allies from each edge, charges, then lands 摇滚时刻 on everyone', () => {
@@ -103,12 +260,30 @@ describe('boss behaviour scripts', () => {
     const b = battleWith('5013040');
     const enemy = enemyOf(b, '5013040');
     const wheel = castRecording(b, enemy, 'Skill02');
-    expect(wheel).toHaveLength(1);
-    // The target and its neighbours: one neighbour fewer when the target stands at an edge.
-    expect(wheel[0].targets.length).toBeGreaterThanOrEqual(2);
-    expect(wheel[0].targets.length).toBeLessThanOrEqual(3);
+    // Two calls (main target, then neighbours); the engine coalesces them into one afterAttack frame.
+    expect(wheel).toHaveLength(2);
+    expect(wheel[0].targets).toHaveLength(1);
+    expect(wheel[0].specs).toHaveLength(1);
     expect(wheel[0].specs[0].atk).toBe(6);
-    expect(wheel[0].specs.slice(1).map((spec) => spec.atk)).toEqual(wheel[0].targets.slice(1).map(() => 3));
+    expect(wheel[1].targets.length).toBeGreaterThanOrEqual(1);
+    expect(wheel[1].targets.length).toBeLessThanOrEqual(2);
+    expect(wheel[1].specs).toHaveLength(1);
+    expect(wheel[1].specs[0].atk).toBe(3);
+  });
+
+  it('黑日狮鹫: 黑光透射 hits each ally exactly once at 3×', () => {
+    const b = battleWith('4033030');
+    const enemy = enemyOf(b, '4033030');
+    const before = b.st.log.length;
+    const splash = castRecording(b, enemy, 'Skill01');
+    expect(splash).toHaveLength(1);
+    expect(splash[0].targets).toHaveLength(4);
+    expect(splash[0].specs).toHaveLength(1);
+    expect(splash[0].specs[0].atk).toBe(3);
+    const hits = b.st.log.slice(before).filter((entry) => entry.kind === 'hit' && (entry.data as { name?: string } | undefined)?.name === '黑光透射');
+    expect(hits).toHaveLength(4);
+    const atk = b.ctx.stats(enemy).ATK!;
+    for (const h of hits) expect((h.data as { base: number }).base).toBeCloseTo(atk * 3, 4);
   });
 
   it('波涛夫人: the AoE lowers DEF and all-type RES of everyone for two turns', () => {
@@ -132,7 +307,7 @@ describe('boss behaviour scripts', () => {
       if (res) {
         landed++;
         expect(res.remaining).toBe(2);
-        expect(res.stats?.RES).toBeCloseTo(-0.15, 9);
+        expect(res.stats?.VULN).toBeCloseTo(0.15, 9);
       }
     }
     expect(landed).toBeGreaterThan(0);
@@ -145,8 +320,10 @@ describe('boss behaviour scripts', () => {
     const b = battleWith('2023030');
     const enemy = enemyOf(b, '2023030');
     const bounce = castRecording(b, enemy, 'Skill01');
-    expect(bounce[0].targets).toHaveLength(3);
-    expect(bounce[0].specs.every((spec) => spec.atk === 1 && spec.toughness === 5)).toBe(true);
+    expect(bounce).toHaveLength(3);
+    expect(bounce.flatMap((hit) => hit.targets)).toHaveLength(3);
+    expect(bounce.every((hit) => hit.targets.length === 1)).toBe(true);
+    expect(bounce.every((hit) => hit.specs.every((spec) => spec.atk === 1 && spec.toughness === 5))).toBe(true);
     const hitsBefore = b.st.log.length;
     castRecording(b, enemy, 'Skill04');
     scriptState(b, enemy).charged = 'Skill05';
@@ -227,9 +404,9 @@ describe('boss behaviour scripts', () => {
     const b = battleWith('5023010');
     const enemy = enemyOf(b, '5023010');
     const joke = castRecording(b, enemy, 'Skill02');
-    expect(joke).toHaveLength(1);
-    expect(joke[0].targets).toHaveLength(4);
-    expect(joke[0].specs.every((spec) => spec.atk === 3 && spec.toughness === 5)).toBe(true);
+    expect(joke).toHaveLength(4);
+    expect(joke.every((hit) => hit.targets.length === 1)).toBe(true);
+    expect(joke.every((hit) => hit.specs.every((spec) => spec.atk === 3 && spec.toughness === 5))).toBe(true);
     expect(castRecording(b, enemy, 'Skill03')).toEqual([]);
     expect(scriptState(b, enemy).charged).toBe('Skill04');
     const spiral = castRecording(b, enemy, 'Skill04');
@@ -264,9 +441,13 @@ describe('boss behaviour scripts', () => {
     const b = battleWith('4034010');
     const enemy = enemyOf(b, '4034010');
     const cloud = castRecording(b, enemy, 'Skill01');
-    expect(cloud).toHaveLength(1);
+    expect(cloud).toHaveLength(2);
+    expect(cloud[0].targets).toHaveLength(1);
+    expect(cloud[0].specs).toHaveLength(1);
     expect(cloud[0].specs[0]).toMatchObject({ atk: 4, toughness: 10 });
-    expect(cloud[0].specs.slice(1).map((spec) => spec.atk)).toEqual(cloud[0].targets.slice(1).map(() => 2));
+    expect(cloud[1].specs).toHaveLength(1);
+    expect(cloud[1].specs[0]).toMatchObject({ atk: 2, toughness: 10 });
+    expect(cloud[1].targets.length).toBeGreaterThanOrEqual(1);
     const fate = castRecording(b, enemy, 'Skill02');
     expect(fate[0].targets).toHaveLength(4);
     expect(fate[0].specs.every((spec) => spec.atk === 3 && spec.toughness === 10)).toBe(true);
@@ -296,8 +477,11 @@ describe('boss behaviour scripts', () => {
     const c = battleWith('3024030');
     const locust = enemyOf(c, '3024030');
     const wing = castRecording(c, locust, 'Skill02');
+    expect(wing).toHaveLength(2);
     expect(wing[0].specs[0]).toMatchObject({ atk: 2.4, toughness: 10 });
-    expect(wing[0].specs.slice(1).map((spec) => spec.atk)).toEqual(wing[0].targets.slice(1).map(() => 1.8));
+    expect(wing[0].targets).toHaveLength(1);
+    expect(wing[1].specs[0]).toMatchObject({ atk: 1.8, toughness: 10 });
+    expect(wing[1].targets.length).toBeGreaterThanOrEqual(1);
     expect(castRecording(c, locust, 'Skill05')[0].specs.every((spec) => spec.atk === 3 && spec.toughness === 10)).toBe(true);
     const d = battleWith('5014010');
     const tok = enemyOf(d, '5014010');
@@ -330,8 +514,11 @@ describe('boss behaviour scripts', () => {
     const a = battleWith('8013010');
     const antimatter = enemyOf(a, '8013010');
     const blast = castRecording(a, antimatter, 'Skill03');
+    expect(blast).toHaveLength(2);
+    expect(blast[0].targets).toHaveLength(1);
     expect(blast[0].specs[0]).toMatchObject({ atk: 2.5, toughness: 10 });
-    expect(blast[0].specs.slice(1).map((spec) => spec.atk)).toEqual(blast[0].targets.slice(1).map(() => 1.25));
+    expect(blast[1].specs[0]).toMatchObject({ atk: 1.25, toughness: 10 });
+    expect(blast[1].targets.length).toBeGreaterThanOrEqual(1);
     expect(castRecording(a, antimatter, 'Skill04')).toEqual([]);
     expect(scriptState(a, antimatter).charged).toBe('Skill05');
     const finisher = castRecording(a, antimatter, 'Skill05');
@@ -344,8 +531,9 @@ describe('boss behaviour scripts', () => {
     expect(burns.length).toBe(1); // 咆哮之火 is single-target
     expect(burns[0]?.remaining).toBe(2);
     const rain = castRecording(b, starflame, 'Skill05');
-    expect(rain[0].targets).toHaveLength(5);
-    expect(rain[0].specs.every((spec) => spec.atk === 1 && spec.toughness === 10)).toBe(true);
+    expect(rain).toHaveLength(5);
+    expect(rain.every((hit) => hit.targets.length === 1)).toBe(true);
+    expect(rain.every((hit) => hit.specs.every((spec) => spec.atk === 1 && spec.toughness === 10))).toBe(true);
     // 兴风者: 风化 on Skill01, charge Skill04 → 风落暴矢 4.5× AoE (Toughness 15).
     const c = battleWith('8003050');
     const windmaker = enemyOf(c, '8003050');
@@ -361,8 +549,9 @@ describe('boss behaviour scripts', () => {
     const d = battleWith('8003040');
     const echo = enemyOf(d, '8003040');
     const volley = castRecording(d, echo, 'Skill04');
-    expect(volley[0].targets).toHaveLength(9);
-    expect(volley[0].specs.every((spec) => spec.atk === 2.25 && spec.toughness === 5)).toBe(true);
+    expect(volley).toHaveLength(9);
+    expect(volley.every((hit) => hit.targets.length === 1)).toBe(true);
+    expect(volley.every((hit) => hit.specs.every((spec) => spec.atk === 2.25 && spec.toughness === 5))).toBe(true);
     // 金人司阍: 儆惧 AoE 1.5× with 虚弱; 缚束 5× single with 禁锢.
     const e = battleWith('2013010');
     const goldman = enemyOf(e, '2013010');
@@ -376,6 +565,210 @@ describe('boss behaviour scripts', () => {
     expect(bind[0].specs[0]).toMatchObject({ atk: 5, toughness: 15 });
   });
 
+  it('set G — 乘間抵隙的煽動者 uses phase-eligible attacks and explicit delay while keeping lotus and lock mechanics unmodelled', () => {
+    const id = '801502204';
+    expect(bossScriptStatus(id).state).toBe('scripted');
+    expect(buildEnemyUnit({ enemyId: id }, 4).kit.id).toBe('enemy-script');
+
+    const b = battleWith(id);
+    const foe = enemyOf(b, id);
+    const beforeFirst = b.st.units.map((unit) => unit.av);
+    const first = castRecording(b, foe, 'Skill03');
+    expect(first[0].specs[0]).toMatchObject({ atk: 3, toughness: 0 });
+    const target = first[0].targets[0];
+    expect(b.st.units[target].av).toBeGreaterThan(beforeFirst[target]!);
+
+    // Phase two opens its own rotation; the first action is the blast skill, not a phase-one key.
+    b.ctx.unit(foe).phase = 1;
+    scriptState(b, foe).step = 0;
+    expect(b.defs[foe].kit.decide!(b.ctx, foe).ability).toBe('s_Skill09');
+    const beforePhaseTwo = b.st.units.map((unit) => unit.av);
+    const phaseTwo = castRecording(b, foe, 'Skill12');
+    expect(phaseTwo[0].targets).toHaveLength(4);
+    expect(phaseTwo[0].specs.every((spec) => spec.atk === 2.5 && spec.toughness === 0)).toBe(true);
+
+    const delayed = phaseTwo[0].targets;
+    for (const unit of delayed) {
+      expect(b.st.units[unit].av).toBeGreaterThan(beforePhaseTwo[unit]!);
+    }
+
+    const summonLog = b.st.log.length;
+    castRecording(b, foe, 'Skill08');
+    castRecording(b, foe, 'Skill11');
+    expect(b.st.log.slice(summonLog).some((entry) => entry.text.includes('召喚玄蓮'))).toBe(true);
+    expect(b.defs.some((def, index) => def.key.startsWith('enemy:801502204:lotus:') && b.ctx.alive(index))).toBe(true);
+    const lockLog = b.st.log.length;
+    castRecording(b, foe, 'Skill13');
+    castRecording(b, foe, 'Skill14');
+    expect(b.st.log.slice(lockLog).filter((entry) => entry.text.includes('未建模')).length).toBe(2);
+
+    // The current source snapshot has no direct status/modifier links for either skill.
+    // Keep both mechanics explicitly unmodelled until the lock lifecycle and target-count formula are sourced.
+    const lockSkills = getEnemySkillSet(id)!.skills.filter((skill) => skill.triggerKey === 'Skill13' || skill.triggerKey === 'Skill14');
+    expect(lockSkills).toHaveLength(2);
+    expect(lockSkills.every((skill) => skill.extraEffectIds.length === 0 && skill.modifierList.length === 0)).toBe(true);
+    expect(bossScriptFor(id)!.skills.Skill13).toMatchObject({ kind: 'skip' });
+    expect(bossScriptFor(id)!.skills.Skill14).toMatchObject({ kind: 'skip' });
+  });
+
+  it('set G — Skill08 and Skill11 deploy the source-defined Abundance and Destruction Lotuses as owned enemy summons', () => {
+    const id = '801502204';
+    const b = battleWith(id);
+    const foe = enemyOf(b, id);
+    const ownerKey = b.defs[foe]!.key;
+    const lotuses = b.defs.map((def, index) => ({ def, index }))
+      .filter(({ def }) => def.enemySummonOwnerKey === ownerKey && def.key.includes(':lotus:'));
+    expect(lotuses.map(({ def }) => def.key.split(':').at(-1)).sort()).toEqual(['8012204', '8012214']);
+    expect(lotuses.every(({ def }) => def.enemySummon && def.initiallyDormant)).toBe(true);
+    expect(lotuses.every(({ index }) => !b.ctx.alive(index))).toBe(true);
+
+    castRecording(b, foe, 'Skill08');
+    expect(lotuses.every(({ index }) => b.ctx.alive(index) && b.st.units[index]!.deployed)).toBe(true);
+    const deployedCount = lotuses.filter(({ index }) => b.ctx.alive(index)).length;
+    expect(deployedCount).toBe(2);
+
+    b.ctx.unit(foe).phase = 1;
+    scriptState(b, foe).step = 0;
+    castRecording(b, foe, 'Skill11');
+    expect(lotuses.filter(({ index }) => b.ctx.alive(index))).toHaveLength(2);
+    expect(b.st.log.filter((entry) => entry.text.includes('召喚玄蓮')).length).toBe(2);
+
+    b.ctx.emit({ type: 'unitDown', unit: foe, source: 0 });
+    expect(lotuses.every(({ index }) => !b.ctx.alive(index) && !b.st.units[index]!.deployed)).toBe(true);
+  });
+
+  it('set G — Boss Skill03/04/12 queue the matching living Lotus cooperation ability', () => {
+    const b = battleWith('801502204');
+    const boss = enemyOf(b, '801502204');
+    castRecording(b, boss, 'Skill08');
+    const summons = b.defs.map((def, index) => ({ def, index }))
+      .filter(({ def }) => def.enemySummonOwnerKey === b.defs[boss]!.key && def.key.includes(':lotus:'));
+    const abundance = summons.find(({ def }) => def.key.endsWith(':lotus:8012204'))!.index;
+    const destruction = summons.find(({ def }) => def.key.endsWith(':lotus:8012214'))!.index;
+    const queued: { unit: number; ability: string }[] = [];
+    const original = b.ctx.queueFua;
+    b.ctx.queueFua = (unit, ability) => { queued.push({ unit, ability }); };
+    try {
+      castRecording(b, boss, 'Skill03');
+      expect(queued).toEqual([{ unit: abundance, ability: 'lotus-cooperate' }]);
+      queued.length = 0;
+      castRecording(b, boss, 'Skill04');
+      expect(queued).toEqual([{ unit: destruction, ability: 'lotus-cooperate' }]);
+      queued.length = 0;
+      castRecording(b, boss, 'Skill12');
+      expect(queued).toEqual([
+        { unit: abundance, ability: 'lotus-cooperate' },
+        { unit: destruction, ability: 'lotus-cooperate' },
+      ]);
+    } finally {
+      b.ctx.queueFua = original;
+    }
+  });
+
+  it('set G — a real Boss turn resolves Lotus cooperation through the engine FUA queue', () => {
+    const b = battleWith('801502204');
+    const boss = enemyOf(b, '801502204');
+    castRecording(b, boss, 'Skill08');
+    const abundance = b.defs.findIndex((def) => def.key.endsWith(':lotus:8012204'));
+    expect(abundance).toBeGreaterThanOrEqual(0);
+
+    // Make the Boss the next actor, then let advance() run the real scripted turn.
+    for (let i = 0; i < b.st.units.length; i++) if (i !== boss) b.st.units[i]!.av = 1e6;
+    b.st.units[boss]!.av = 0;
+    scriptState(b, boss).step = bossScriptFor('801502204')!.rotation[1].indexOf('Skill03');
+
+    const driver = autoDriver();
+    let result: ReturnType<typeof advance> | undefined;
+    for (let n = 0; n < 5; n++) {
+      result = advance(b, driver);
+      if (b.st.log.some((entry) => entry.kind === 'action' && entry.unit === abundance && (entry.data as { via?: string; ability?: string } | undefined)?.via === 'fua')) break;
+    }
+
+    const fua = b.st.log.find((entry) => entry.kind === 'action' && entry.unit === abundance
+      && (entry.data as { via?: string; ability?: string } | undefined)?.via === 'fua');
+    expect(result?.kind).toBe('action');
+    expect(fua?.data).toMatchObject({ via: 'fua', ability: 'lotus-cooperate' });
+    expect(b.st.log.some((entry) => entry.text.includes('豐饒玄蓮「不生」'))).toBe(true);
+    // A FUA is an ability, not a natural turn: it must not emit turn lifecycle events.
+    expect(b.st.log.some((entry) => entry.kind === 'action' && entry.unit === abundance
+      && (entry.data as { via?: string } | undefined)?.via === 'turn')).toBe(false);
+  });
+
+  it('set G — a dormant Lotus cannot be queued for cooperation before it is summoned', () => {
+    const b = battleWith('801502204');
+    const boss = enemyOf(b, '801502204');
+    castRecording(b, boss, 'Skill03');
+    expect(b.st.fuaQueue).toHaveLength(0);
+    expect(b.st.log.some((entry) => entry.kind === 'action'
+      && (entry.data as { via?: string } | undefined)?.via === 'fua')).toBe(false);
+  });
+
+  it('set G — a dismissed Lotus cannot receive a cooperation FUA', () => {
+    const b = battleWith('801502204');
+    const boss = enemyOf(b, '801502204');
+    castRecording(b, boss, 'Skill08');
+    const abundance = b.defs.findIndex((def) => def.key.endsWith(':lotus:8012204'));
+    expect(abundance).toBeGreaterThanOrEqual(0);
+    expect(b.ctx.alive(abundance)).toBe(true);
+
+    b.ctx.dismissEnemySummonUnit(abundance);
+    expect(b.ctx.alive(abundance)).toBe(false);
+    castRecording(b, boss, 'Skill03');
+
+    expect(b.st.fuaQueue).toHaveLength(0);
+    expect(b.st.log.some((entry) => entry.kind === 'action' && entry.unit === abundance
+      && (entry.data as { via?: string } | undefined)?.via === 'fua')).toBe(false);
+  });
+
+  it('Destruction Lotus applies a dispellable 40% healable-HP cap through its cooperation ability', () => {
+    const b = battleWith('801502204');
+    const boss = enemyOf(b, '801502204');
+    castRecording(b, boss, 'Skill08');
+    const lotus = b.defs.findIndex((def) => def.key.endsWith(':lotus:8012214'));
+    expect(lotus).toBeGreaterThanOrEqual(0);
+    const target = b.ctx.enemiesOf(lotus)[0]!;
+    const originalRandom = b.ctx.random;
+    b.ctx.random = () => 0;
+    try {
+      b.defs[lotus]!.kit.abilities['lotus-cooperate']!.use(b.ctx, lotus, []);
+    } finally {
+      b.ctx.random = originalRandom;
+    }
+
+    expect(b.ctx.status(target, 'enemy:lotus:life-curse')).toMatchObject({
+      name: '噬命',
+      kind: 'debuff',
+      healableHpCapRatio: 0.6,
+      uncleanseable: undefined,
+    });
+    b.ctx.unit(target).hp = 1000;
+    b.ctx.heal(lotus, target, { HP: 1 });
+    expect(b.ctx.unit(target).hp).toBeCloseTo(b.ctx.unit(target).maxHp * 0.6, 5);
+
+    expect(b.ctx.cleanse(target, 1)).toBe(1);
+    expect(b.ctx.status(target, 'enemy:lotus:life-curse')).toBeUndefined();
+    b.ctx.heal(lotus, target, { HP: 1 });
+    expect(b.ctx.unit(target).hp).toBeCloseTo(b.ctx.unit(target).maxHp, 5);
+  });
+
+  it('Abundance Lotus cooperation uses the source-defined five-point ordinary Energy drain', () => {
+    const b = battleWith('801502204');
+    const boss = enemyOf(b, '801502204');
+    castRecording(b, boss, 'Skill08');
+    const lotus = b.defs.findIndex((def) => def.key.endsWith(':lotus:8012204'));
+    const drained: { target: number; amount: number }[] = [];
+    const original = b.ctx.drainEnergy;
+    b.ctx.drainEnergy = (target, amount) => { drained.push({ target, amount }); return amount; };
+    try {
+      b.defs[lotus]!.kit.abilities['lotus-cooperate']!.use(b.ctx, lotus, []);
+    } finally {
+      b.ctx.drainEnergy = original;
+    }
+    expect(drained).toHaveLength(1);
+    expect(drained[0]!.amount).toBe(5);
+    expect(b.ctx.def(drained[0]!.target).side).toBe('ally');
+  });
+
   it('set F — the endgame minions are scripted with their own records (王下一桶, 器元士, 银鬃炮手, 灯昼龙鱼, 魔仙棒, 永冬灾影, 气泡锂犬, 阅读物, 基层员工, 我心支离破碎)', () => {
     for (const id of ['300205006', '1002030', '2012010', '2022060', '4032050', '5012010', '4032030', '3002030', '1022010', '3012020', '8032020', '5012030', '302401204', '100402014', '100401012', '1003010']) {
       expect(buildEnemyUnit({ enemyId: id }, 4).kit.id, id).toBe('enemy-script');
@@ -385,8 +778,9 @@ describe('boss behaviour scripts', () => {
     expect(hit[0].specs[0]).toMatchObject({ atk: 4, toughness: 0 });
     const crossbow = battleWith('2022060');
     const bolts = castRecording(crossbow, enemyOf(crossbow, '2022060'), 'Skill01');
-    expect(bolts[0].targets).toHaveLength(6);
-    expect(bolts[0].specs.every((spec) => spec.atk === 1 && spec.toughness === 15)).toBe(true);
+    expect(bolts).toHaveLength(6);
+    expect(bolts.every((hit) => hit.targets.length === 1)).toBe(true);
+    expect(bolts.every((hit) => hit.specs.every((spec) => spec.atk === 1 && spec.toughness === 15))).toBe(true);
     const gunner = battleWith('1002030');
     const shot = castRecording(gunner, enemyOf(gunner, '1002030'), 'Skill01');
     expect(shot[0].specs[0]).toMatchObject({ atk: 1.3, toughness: 10 });
@@ -436,13 +830,13 @@ describe('boss behaviour scripts', () => {
     const snap = () => army.st.units.map((u) => u.av);
     for (const [key, delay] of [['Skill11', 0.1], ['Skill12', 0.15], ['Skill13', 0.1]] as const) {
       const prior = snap();
-      const struck = castRecording(army, foe, key)[0].targets;
+      const struck = castRecording(army, foe, key).flatMap((record) => record.targets);
       for (const unit of new Set(struck)) expect(army.st.units[unit].av).toBeCloseTo(prior[unit] + (delay * army.rules.cycleAv) / army.st.units[unit].spd, 6);
       for (let ally = 0; ally < 4; ally++) if (!struck.includes(ally)) expect(army.st.units[ally].av).toBeCloseTo(prior[ally], 6);
     }
     // A bounce delays per hit: an ally struck twice is pushed back twice.
     const prior = snap();
-    const hits = castRecording(army, foe, 'Skill14')[0].targets;
+    const hits = castRecording(army, foe, 'Skill14').flatMap((record) => record.targets);
     const struck = new Map<number, number>();
     for (const unit of hits) struck.set(unit, (struck.get(unit) ?? 0) + 1);
     for (let ally = 0; ally < 4; ally++) expect(army.st.units[ally].av).toBeCloseTo(prior[ally] + (((struck.get(ally) ?? 0) * 0.1 * army.rules.cycleAv) / army.st.units[ally].spd), 6);
@@ -460,6 +854,49 @@ describe('boss behaviour scripts', () => {
       castRecording(b, king, 'Skill06');
       expect(b.st.punchlines, `${id} Skill06`).toBe(start + 11);
     }
+  });
+
+  it('blast debuffs apply to the main target and every adjacent target hit', () => {
+    const b = battleWith('2023030');
+    const enemy = enemyOf(b, '2023030');
+    // Remove the allies' Effect RES so the 70% WIND_SHEAR roll is deterministic.
+    for (let ally = 0; ally < 4; ally++) b.ctx.apply(ally, { id: 'test:no-res', name: '測試', kind: 'buff', stats: { RES: -10 } }, ally);
+    const wave = castRecording(b, enemy, 'Skill02');
+    const main = wave[0].targets[0];
+    const neighbours = wave[1].targets;
+    expect(neighbours.length).toBeGreaterThanOrEqual(1);
+    for (const target of [main, ...neighbours]) expect(b.ctx.status(target, 'enemy:windshear'), `target ${target}`).toBeDefined();
+  });
+
+  it('weakness break interrupts a scripted charge-up and leaves the rotation after the charge skill', () => {
+    const b = battleWith('5013010');
+    const enemy = enemyOf(b, '5013010');
+    castRecording(b, enemy, 'Skill03');
+    expect(scriptState(b, enemy).charged).toBe('Skill04');
+    expect(b.ctx.status(enemy, 'enemy:script:charge')).toBeDefined();
+    b.ctx.emit({ type: 'break', target: enemy, source: 0, element: 'Wind' });
+    expect(scriptState(b, enemy).charged).toBeUndefined();
+    expect(b.ctx.status(enemy, 'enemy:script:charge')).toBeUndefined();
+    expect(b.st.log.some((entry) => entry.text.includes('打斷'))).toBe(true);
+    expect(b.defs[enemy].kit.decide!(b.ctx, enemy).ability).toBe('s_Skill05');
+  });
+
+  it('onAllyDown is skipped while the reacting enemy is controlled, keeping its action bar intact', () => {
+    const b = createSimulation({ team, enemies: [{ enemyId: '4032030', level: 80, atkMult: 0.02 }, { enemyId: '4032030', level: 80, atkMult: 0.02 }, { enemyId: '501211002', level: 80, atkMult: 0.02 }], scenario: { mode: 'peak' } }, { ...IDLE, seed: 1, maxAv: 400 });
+    const axes = b.defs.map((def, i) => (def.key.startsWith('enemy:4032030:') ? i : -1)).filter((i) => i >= 0);
+    for (const axe of axes) {
+      if (b.defs[axe].enemy) b.defs[axe].enemy!.controlImmune = false;
+      b.ctx.apply(axe, { id: 'test:frozen', name: '凍結', kind: 'control', control: 'frozen', turns: 2 }, 0);
+    }
+    const avBefore = axes.map((axe) => b.st.units[axe].av);
+    b.ctx.emit({ type: 'unitDown', unit: enemyOf(b, '501211002'), source: 0 });
+    for (let i = 0; i < axes.length; i++) {
+      const axe = axes[i]!;
+      expect(scriptState(b, axe).forced).toBeUndefined();
+      expect(b.st.units[axe].extraNext).toBe(false);
+      expect(b.st.units[axe].av).toBeCloseTo(avBefore[i]!, 6);
+    }
+    expect(b.st.log.some((entry) => entry.text.includes('自身無法行動'))).toBe(true);
   });
 
   it('黑潮蚀斧: another enemy falling makes it act at once with 仇心忿火; one reaction per defeat, rotation untouched', () => {
@@ -482,5 +919,123 @@ describe('boss behaviour scripts', () => {
     expect(scriptState(b, axe).forced).toBeUndefined();
     expect(scriptState(b, axe).step).toBe(step);
     expect(b.st.log.some((entry) => entry.text.includes('因敵方被消滅而立即行動'))).toBe(true);
+  });
+
+  it('Abundance Lotus death grants the exclusive 20% all-damage blessing and stacks repeated defeats', () => {
+    const b = battleWith('801502204');
+    const boss = enemyOf(b, '801502204');
+    castRecording(b, boss, 'Skill08');
+    const lotus = b.defs.findIndex((def) => def.key.endsWith(':lotus:8012204'));
+    const allies = b.ctx.enemiesOf(lotus);
+    expect(allies.length).toBeGreaterThan(0);
+
+    b.ctx.environmentHit(lotus, b.ctx.unit(lotus).hp + 1, { name: '測試致命傷害' });
+    for (const target of allies) {
+      expect(b.ctx.status(target, 'enemy:lotus:abundance-blessing')).toMatchObject({
+        name: '豐饒增益',
+        stacks: 1,
+        remaining: 8,
+        stats: { DMG_P: 0.2 },
+      });
+    }
+    expect(b.ctx.unit(boss).mods[1]).toBe('abundance');
+
+    // Cross a real multi-phase HP-bar transition: this clears statuses and emits phaseChange,
+    // so the encounter-level path lock must survive without relying on a manually edited phase index.
+    expect(b.defs[boss]!.enemy!.phases!.length).toBeGreaterThan(1);
+    b.ctx.environmentHit(boss, b.ctx.unit(boss).hp + 1, { name: '測試觸發本體換階段' });
+    expect(b.ctx.alive(boss)).toBe(true);
+    expect(b.ctx.unit(boss).phase).toBe(1);
+    expect(b.ctx.unit(boss).mods[1]).toBe('abundance');
+
+    // The opposing Lotus may still die, but this encounter only allows one blessing path.
+    const destruction = b.defs.findIndex((def) => def.key.endsWith(':lotus:8012214'));
+    b.ctx.environmentHit(destruction, b.ctx.unit(destruction).hp + 1, { name: '測試致命傷害' });
+    for (const target of allies) expect(b.ctx.status(target, 'enemy:lotus:destruction-blessing')).toBeUndefined();
+
+    // Re-summoning and defeating the same Lotus after the real phase transition raises the selected blessing.
+    castRecording(b, boss, 'Skill11');
+    expect(b.ctx.alive(lotus)).toBe(true);
+    b.ctx.environmentHit(lotus, b.ctx.unit(lotus).hp + 1, { name: '再次測試致命傷害' });
+    for (const target of allies) {
+      expect(b.ctx.status(target, 'enemy:lotus:abundance-blessing')).toMatchObject({
+        stacks: 2,
+        remaining: 8,
+        stats: { DMG_P: 0.2 },
+      });
+    }
+  });
+
+  it('Destruction Lotus death passive cleanses all living player-team debuffs', () => {
+    const b = battleWith('801502204');
+    const boss = enemyOf(b, '801502204');
+    castRecording(b, boss, 'Skill08');
+    const lotus = b.defs.findIndex((def) => def.key.endsWith(':lotus:8012214'));
+    const allies = b.defs.map((def, index) => ({ def, index }))
+      .filter(({ def, index }) => def.side === 'ally' && b.ctx.unit(index).alive)
+      .map(({ index }) => index);
+    expect(allies.length).toBeGreaterThan(0);
+    for (const target of allies) {
+      b.ctx.apply(target, { id: `test:lotus-death:${target}`, name: '測試負面效果', kind: 'debuff', turns: 3 }, lotus);
+    }
+    b.ctx.environmentHit(lotus, b.ctx.unit(lotus).hp + 1, { name: '測試致命傷害' });
+    for (const target of allies) expect(b.ctx.status(target, `test:lotus-death:${target}`)).toBeUndefined();
+    expect(b.st.log.some((entry) => entry.text.includes('玄氣歸身') && entry.text.includes('驅散我方全隊'))).toBe(true);
+    for (const target of allies) {
+      expect(b.ctx.status(target, 'enemy:lotus:destruction-blessing')).toMatchObject({
+        name: '毀滅增益',
+        stacks: 1,
+        remaining: 8,
+        stats: { BE: 0.25 },
+      });
+    }
+    expect(b.ctx.unit(boss).mods[1]).toBe('destruction');
+  });
+
+  it('Apocalyptic Shadow difficulty-four Lotus max HP bonus activates in phase two and applies to re-summons', () => {
+    const b = createSimulation({
+      team,
+      enemies: [{ enemyId: '801502204', level: 80 }],
+      scenario: { mode: 'doom', stageId: 30034 },
+    }, { ...IDLE, seed: 1, maxAv: 400 });
+    const boss = enemyOf(b, '801502204');
+    castRecording(b, boss, 'Skill08');
+    const lotus = b.defs.findIndex((def) => def.key.endsWith(':lotus:8012204'));
+    expect(b.ctx.alive(lotus)).toBe(true);
+    const phaseOneMaxHp = b.ctx.unit(lotus).maxHp;
+    expect(b.ctx.stats(lotus).HP).toBeCloseTo(phaseOneMaxHp);
+
+    // A real HP-bar transition activates the stage-specific 20% Max HP increase.
+    b.ctx.environmentHit(boss, b.ctx.unit(boss).hp + 1, { name: '測試觸發本體換階段' });
+    expect(b.ctx.unit(boss).phase).toBe(1);
+    expect(b.ctx.stats(lotus).HP).toBeCloseTo(phaseOneMaxHp * 1.2);
+    expect(b.ctx.unit(lotus).maxHp).toBeCloseTo(phaseOneMaxHp * 1.2);
+
+    // A Lotus summoned after the phase transition receives the same Max HP modifier.
+    b.ctx.environmentHit(lotus, b.ctx.unit(lotus).hp + 1, { name: '測試移除玄蓮' });
+    castRecording(b, boss, 'Skill11');
+    expect(b.ctx.alive(lotus)).toBe(true);
+    expect(b.ctx.stats(lotus).HP).toBeCloseTo(phaseOneMaxHp * 1.2);
+  });
+
+  it('Destruction Lotus guard reduces damage before break, delays on break, and increases damage taken after break', () => {
+    const b = battleWith('801502204');
+    const boss = enemyOf(b, '801502204');
+    castRecording(b, boss, 'Skill08');
+    const lotus = b.defs.findIndex((def) => def.key.endsWith(':lotus:8012214'));
+    const attacker = b.defs.findIndex((def, index) => def.side === 'ally' && b.ctx.alive(index));
+    expect(lotus).toBeGreaterThanOrEqual(0);
+    expect(attacker).toBeGreaterThanOrEqual(0);
+    const element = b.defs[lotus]!.enemy!.weaknesses[0]!;
+    const beforeAv = b.st.units[lotus].av;
+    const preBreak = b.ctx.hit(attacker, lotus, { kind: 'skill', element, flat: 1000 })[0]!.damage;
+    expect(b.st.units[lotus].broken).toBe(false);
+    expect(preBreak).toBeGreaterThan(0);
+    const broken = b.ctx.toughness(attacker, lotus, 9999, element);
+    expect(broken).toBe(true);
+    expect(b.st.units[lotus].broken).toBe(true);
+    expect(b.st.units[lotus].av).toBeGreaterThan(beforeAv);
+    const postBreak = b.ctx.hit(attacker, lotus, { kind: 'skill', element, flat: 1000 })[0]!.damage;
+    expect(postBreak).toBeGreaterThan(preBreak);
   });
 });

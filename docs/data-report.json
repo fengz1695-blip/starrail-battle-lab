@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-27T07:10:50.456Z",
+  "generatedAt": "2026-12-30T06:15:32.858Z",
   "integrity": {
     "mar7th": {
       "ok": 48,
@@ -8,10 +8,10 @@
       "files": 48
     },
     "miyoushe": {
-      "ok": 578,
+      "ok": 577,
       "bad": 0,
       "missing": 0,
-      "files": 578
+      "files": 577
     },
     "biligame": {
       "ok": 684,
@@ -30,6 +30,12 @@
       "bad": 0,
       "missing": 0,
       "files": 103
+    },
+    "dimbreath": {
+      "ok": 444,
+      "bad": 0,
+      "missing": 0,
+      "files": 444
     }
   },
   "coverage": {
@@ -42,11 +48,17 @@
       "黃泉(1308)：奇緣星魂「虚隙一顾…枯骨眠霜」"
     ],
     "lightCones": 174,
-    "lightConesWithPassive": 172,
+    "lightConesWithPassive": 174,
     "relicSets": 64,
     "enemies": 2791,
     "enemyWikiTitles": 245,
-    "enemiesWithWikiEntry": 2251
+    "enemiesWithWikiEntry": 2251,
+    "servants": 7,
+    "charactersWithServant": 8,
+    "elationLevels": 101,
+    "characterPromotionCurves": 95,
+    "lightConePromotionCurves": 174,
+    "statusMetaEntries": 3630
   },
   "crossChecks": {
     "skillMultiplierLevel1": {
@@ -114,9 +126,96 @@
         "喰云之首(2032042): config=Fire,Physical,Quantum,Wind wiki=Fire,Quantum,Wind",
         "裂维之爪(2032052): config=Fire,Lightning,Physical,Wind wiki=Fire,Wind"
       ]
+    },
+    "characterSkillParams": {
+      "compared": 5233,
+      "matched": 5225,
+      "rate": 0.9984712402063826,
+      "mismatches": [
+        "1005 technique 100506 Lv1: Dimbreath [] vs generated [0.5,1]",
+        "1006 technique 100606 Lv1: Dimbreath [] vs generated [0,0]",
+        "1204 technique 120406 Lv1: Dimbreath [] vs generated [0,0]",
+        "1218 technique 121806 Lv1: Dimbreath [] vs generated [0,0]",
+        "1304 technique 130406 Lv1: Dimbreath [] vs generated [0,0]",
+        "1306 technique 130606 Lv1: Dimbreath [] vs generated [0,0]",
+        "1317 technique 131706 Lv1: Dimbreath [] vs generated [0,0]",
+        "1409 technique 140906 Lv1: Dimbreath [] vs generated [0,0]"
+      ]
+    },
+    "elationBasicLevelDamage80": {
+      "compared": 1,
+      "matched": 1,
+      "rate": 1,
+      "official": 7535.107,
+      "formula": 7535.1066
+    },
+    "HardLevelGroup": {
+      "compared": 787,
+      "matched": 787,
+      "rate": 1,
+      "mismatches": []
+    },
+    "EliteGroup": {
+      "compared": 1462,
+      "matched": 1462,
+      "rate": 1,
+      "mismatches": []
+    },
+    "characterBaseLv80": {
+      "compared": 95,
+      "matched": 95,
+      "rate": 1,
+      "mismatches": []
+    },
+    "lightConeBaseLv80": {
+      "compared": 174,
+      "matched": 174,
+      "rate": 1,
+      "mismatches": []
+    },
+    "relicMainAffix5star": {
+      "compared": 56,
+      "matched": 56,
+      "rate": 1,
+      "mismatches": []
+    },
+    "relicSubAffix5star": {
+      "compared": 36,
+      "matched": 36,
+      "rate": 1,
+      "mismatches": []
     }
   },
   "gaps": [],
+  "dimbreathSupplementaryTables": {
+    "tables": 22,
+    "loaded": 22,
+    "missing": [],
+    "rows": {
+      "ElationSkill": 73,
+      "ElationBattleConstCommon": 5,
+      "ElationBasicLevelDamage": 101,
+      "ElationBattleLevel": 7,
+      "ElationBattleModifiedAvatar": 6,
+      "MonsterStatusConfig": 754,
+      "MonsterStatusResistanceType": 11,
+      "MonsterDamageResistanceType": 7,
+      "MonsterUniqueConfig": 35,
+      "MonsterSkillUniqueConfig": 103,
+      "MonsterTemplateUniqueConfig": 29,
+      "MonsterAtlasExtraPhase": 9,
+      "MonsterAtlasExtraPhases": 13,
+      "MonsterGuideSkillText": 59,
+      "HardLevelGroup": 787,
+      "EliteGroup": 1462,
+      "DifficultyAdjustmentStage": 44,
+      "StageConfig": 29875,
+      "MazeSkill": 210,
+      "AvatarMazeBuff": 152,
+      "AvatarDefaultMazeBuff": 95,
+      "StageInvasionConfig": 33
+    }
+  },
   "knownValues": {
     "Seele Lv80 base ATK (fribbels)": 640.332,
     "Seele skill Lv10 multiplier (StarRailRes)": 2.2,

@@ -18,6 +18,7 @@ import { PINNED_DATA_VERSION } from '../lib/version.ts';
 import { buildScenarios } from './scenarios.ts';
 import { buildEnemySkillsDatabase } from './enemy-skills.ts';
 import { buildEndgame, type EndgameData } from './endgame.ts';
+import { buildDimbreathOfficialTables, emptyDimbreathOfficialBuildResult, type ServantBuildData } from './dimbreath-tables.ts';
 
 const outDir = path.join(ROOT, 'packages', 'data', 'src', 'generated');
 mkdirSync(outDir, { recursive: true });
@@ -81,11 +82,12 @@ function writeCharacterData(characters: JsonObj): { indexBytes: number; detailBy
       eidolons: character.eidolons ?? [],
       extraEidolon: character.extraEidolon ?? null,
       enhanced: character.enhanced ?? null,
+      servant: character.servant ?? null,
     };
     index[id] = {
       ...character,
       skills: compactSkills,
-      bonusAbilities: [], eidolons: [], extraEidolon: null, enhanced: null,
+      bonusAbilities: [], eidolons: [], extraEidolon: null, enhanced: null, servant: null,
     };
   }
   const detailBytes = writeHashedDataShards('characterDetailShards', 'characters', details, CHARACTER_DETAIL_SHARD_COUNT);
@@ -208,7 +210,7 @@ interface MiyoEnhancedSkill {
 interface MiyoParse {
   roleId: string | null;
   title: string;
-  points: { name: string; kind: string; tag: string; subTags: string[]; desc: string }[];
+  points: { name: string; kind: string; tag: string; subTags: string[]; desc: string; tableData?: { headers?: unknown[]; rows?: unknown[][] } }[];
   rich: string;
   /** 角色加強 (enhanced) data from the official wiki's 加強後 section, when present. */
   enhanced: {
@@ -232,17 +234,23 @@ function htmlToPlain(html: string): string {
 function parseMiyoTable(tableData: { headers?: unknown[]; rows?: unknown[][] } | undefined): number[][] {
   const cols = Math.max(0, (tableData?.headers?.length ?? 1) - 1);
   const rows = tableData?.rows ?? [];
+  if (cols <= 0) return [];
+  // Some rows omit the unit on repeated values (e.g. basic ATK 50 / 60 / 70 / 80 then 90%): a column that
+  // ever carries "%" is a percentage column, so its unit-less cells are divided by 100 as well.
+  const pctCol: boolean[] = [];
+  for (const row of rows) {
+    for (let c = 1; c <= cols; c++) if (String(row?.[c] ?? '').includes('%')) pctCol[c] = true;
+  }
   return rows.map((row) => {
     const out: number[] = [];
     for (let c = 1; c <= cols; c++) {
-      const raw = row[c];
+      const raw = row?.[c];
       if (raw == null) {
         out.push(0);
         continue;
       }
-      const text = String(raw).trim();
-      const n = parseFloat(text);
-      out.push(Number.isNaN(n) ? 0 : text.includes('%') ? n / 100 : n);
+      const n = parseFloat(String(raw).trim());
+      out.push(Number.isNaN(n) ? 0 : pctCol[c] ? n / 100 : n);
     }
     return out;
   });
@@ -293,6 +301,7 @@ function parseMiyoChar(entry: JsonObj): MiyoParse {
               tag: p.tag ?? '',
               subTags: sub?.subTag ?? [],
               desc: String(sub?.subDesc ?? '').replace(/<[^>]+>/g, '').trim(),
+              tableData: p.tableData as { headers?: unknown[]; rows?: unknown[][] } | undefined,
             });
           }
           out.enhanced = parseMiyoEnhanced(data);
@@ -317,11 +326,11 @@ function parseSkillTags(tags: string[]): { energy?: number; sp?: number; toughne
   for (const tag of tags) {
     let m = tag.match(/^回能\s*(-?\d+)/);
     if (m) out.energy = Number(m[1]);
-    m = tag.match(/^战技点\s*([+-]?\d+)/);
+    m = tag.match(/^(?:战技点|技能点)\s*([+-]?\d+)/);
     if (m) out.sp = Number(m[1]);
-    m = tag.match(/^削韧\s*(\d+)/);
+    m = tag.match(/^削韧值?\s*(\d+)/);
     if (m) out.toughness = Number(m[1]);
-    m = tag.match(/^能量\s*(\d+)/);
+    m = tag.match(/^(?:消耗)?能量\s*(\d+)/);
     if (m) out.maxEnergy = Number(m[1]);
   }
   return out;
@@ -402,6 +411,7 @@ for (const [id, c] of Object.entries<any>(fb.characters)) {
     const srSkill = srByKind.get(kind);
     const tagInfo = parseSkillTags(point?.subTags ?? []);
     if (!point && !srSkill) continue;
+    const miyoParams = parseMiyoTable(point?.tableData);
     skills[kind] = {
       id: srSkill?.sid ?? null,
       name: srSkill?.name ?? point?.name ?? kind,
@@ -409,8 +419,8 @@ for (const [id, c] of Object.entries<any>(fb.characters)) {
       desc: point?.desc || srSkill?.desc || '',
       descZhTw: srSkill?.desc ?? '',
       ...tagInfo,
-      params: srSkill?.params ?? [],
-      maxLevel: srSkill?.max_level ?? (kind === 'basic' ? 10 : kind === 'talent' ? 15 : 15),
+      params: srSkill?.params?.length ? srSkill.params : miyoParams,
+      maxLevel: srSkill?.max_level ?? (kind === 'basic' ? 10 : 15),
     };
   }
   const bonusAbilities = miyoPoints.filter((p) => p.tag === '额外能力').map((p) => ({ name: p.name, desc: p.desc, req: p.subTags[0] ?? '' }));
@@ -456,7 +466,7 @@ for (const [id, c] of Object.entries<any>(fb.characters)) {
   characters[id] = {
     id,
     techniqueType,
-    name: srChar?.name ?? c.name,
+    name: srChar?.name ?? miyo?.title ?? c.name,
     nameEn: c.name,
     rarity: c.rarity,
     path: c.path,
@@ -477,18 +487,51 @@ measures.checks.push({ check: 'characters: biligame page matched by name', value
 // ---------------------------------------------------------------------------------------------
 // 2. light cones
 // ---------------------------------------------------------------------------------------------
+// 4.8 collab cones 23066 / 23067 are not in mar7th's index_min yet; their passive text and S1–S5
+// parameters are transcribed from the cached Bilibili wiki pages (44166 / 44167.json).
+const MANUAL_LIGHT_CONES: Record<string, { name: string; skill: { name: string; desc: string; params: number[][] } }> = {
+  '23066': {
+    name: '雨天請勿排班',
+    skill: {
+      name: '摸魚',
+      desc: '使裝備者的暴擊傷害提高#1[i]%，能量恢復效率提高#2[i]%。裝備者施放普攻時，獲得【零食】，持續2回合。持有【零食】時，裝備者的攻擊力提高#3[i]%。裝備者戰鬥開始時或施放終結技時，獲得【冰飲】，持續3回合。持有【冰飲】時，裝備者造成的普攻和終結技傷害無視目標#4[i]%的防禦力。同時持有【零食】和【冰飲】時，額外獲得【好心情】，造成的普攻和終結技傷害額外無視目標#5[i]%的防禦力。',
+      params: [
+        [0.24, 0.12, 0.2, 0.12, 0.12],
+        [0.28, 0.14, 0.23, 0.14, 0.14],
+        [0.32, 0.16, 0.26, 0.16, 0.16],
+        [0.36, 0.18, 0.28, 0.18, 0.18],
+        [0.4, 0.2, 0.32, 0.2, 0.2],
+      ],
+    },
+  },
+  '23067': {
+    name: '閃亮如她',
+    skill: {
+      name: '詠唱',
+      desc: '使裝備者的攻擊力提高#1[i]%，裝備者施放終結技後，使我方全體行動提前#2[i]%，同時裝備者獲得【你我的旋律】，使我方全體的暴擊傷害提高#3[i]%，持續#4[i]回合。',
+      params: [
+        [0.36, 0.24, 0.4, 4],
+        [0.45, 0.24, 0.5, 4],
+        [0.54, 0.24, 0.6, 4],
+        [0.63, 0.24, 0.7, 4],
+        [0.72, 0.24, 0.8, 4],
+      ],
+    },
+  },
+};
 const lightCones: JsonObj = {};
 for (const [id, lc] of Object.entries<any>(fb.lightCones)) {
   const sr = srLc[id];
   const rank = srLcRanks[id];
+  const manual = MANUAL_LIGHT_CONES[id];
   lightCones[id] = {
     id,
-    name: sr?.name ?? lc.name,
+    name: sr?.name ?? manual?.name ?? lc.name,
     nameEn: lc.name,
     rarity: lc.rarity,
     path: lc.path,
     stats: { ...lc.stats },
-    skill: rank ? { name: rank.skill, desc: rank.desc, params: rank.params ?? [] } : undefined,
+    skill: rank ? { name: rank.skill, desc: rank.desc, params: rank.params ?? [] } : manual ? { ...manual.skill } : undefined,
   };
 }
 let lcMissingSkill = 0;
@@ -649,10 +692,21 @@ for (const [pid, mon] of Object.entries<any>(monsters)) {
 measures.checks.push({ check: 'enemies: bilibili wiki page matched by name', value: enemyWikiMatched, of: Object.keys(enemies).length });
 
 // ---------------------------------------------------------------------------------------------
-// 5. enemy skill data: Dimbreath raw MonsterConfig + MonsterSkillConfig + TextMap
+// 5. enemy skill data & official Dimbreath ExcelOutput tables
 // ---------------------------------------------------------------------------------------------
+const SPECIAL_ENERGY_GAUGES: Record<string, { label: string; threshold: number; maxCap: number }> = {
+  '1308': { label: '殘夢', threshold: 9, maxCap: 9 },
+  '1220': { label: '飛黃', threshold: 6, maxCap: 12 },
+  '1407': { label: '新蕊', threshold: 34000, maxCap: 34000 },
+  '1408': { label: '火種', threshold: 12, maxCap: 12 },
+  '1415': { label: '追憶', threshold: 24, maxCap: 27 },
+  '1506': { label: '隱藏分', threshold: 60, maxCap: 300 },
+  '1511': { label: '願力', threshold: 8, maxCap: 10 },
+};
+
 const dimbreathRoot = rawDir('dimbreath');
 const dimbreathManifestPath = path.join(dimbreathRoot, 'manifest.json');
+let officialDimbreath = emptyDimbreathOfficialBuildResult();
 let enemySkillsDatabase = {
   version: 'not-crawled',
   source: 'Dimbreath/TurnBasedGameData (run npm run crawl:enemy-skills)',
@@ -666,25 +720,30 @@ if (existsSync(dimbreathManifestPath)) {
     const revision = dimManifest.revision;
     if (revision) {
       const revisionDir = path.join(dimbreathRoot, revision);
+      const readDimbreathJson = (file: string): any =>
+        parseJsonPreservingHashIntegers(readFileSync(file, 'utf8'));
+      const textMapCHSPath = path.join(revisionDir, 'TextMap/TextMapCHS.json');
+      const textMapCHTPath = path.join(revisionDir, 'TextMap/TextMapCHT.json');
+      const sharedTextMapCHS: Record<string, unknown> = existsSync(textMapCHSPath) ? readDimbreathJson(textMapCHSPath) : {};
+      const sharedTextMapCHT: Record<string, unknown> = existsSync(textMapCHTPath) ? readDimbreathJson(textMapCHTPath) : {};
+
+      officialDimbreath = buildDimbreathOfficialTables(revisionDir, revision, {
+        cht: sharedTextMapCHT,
+        chs: sharedTextMapCHS,
+      });
+
       const required = [
         'ExcelOutput/MonsterConfig.json',
         'ExcelOutput/MonsterTemplateConfig.json',
         'ExcelOutput/MonsterSkillConfig.json',
-        'TextMap/TextMapCHS.json',
       ].map((relative) => path.join(revisionDir, relative));
-      if (required.every(existsSync)) {
-        // Dimbreath TextMap references are unsigned 64-bit hashes. Preserve them as
-        // strings before JSON.parse can round them beyond Number.MAX_SAFE_INTEGER.
-        const readDimbreathJson = (file: string): any =>
-          parseJsonPreservingHashIntegers(readFileSync(file, 'utf8'));
+      if (required.every(existsSync) && existsSync(textMapCHSPath)) {
         enemySkillsDatabase = buildEnemySkillsDatabase({
           monsterConfig: readDimbreathJson(required[0]) as any,
           monsterTemplateConfig: readDimbreathJson(required[1]) as any,
           monsterSkillConfig: readDimbreathJson(required[2]) as any,
-          textMapCHS: readDimbreathJson(required[3]) as Record<string, unknown>,
-          textMapCHT: existsSync(path.join(revisionDir, 'TextMap/TextMapCHT.json'))
-            ? readDimbreathJson(path.join(revisionDir, 'TextMap/TextMapCHT.json')) as Record<string, unknown>
-            : {},
+          textMapCHS: sharedTextMapCHS,
+          textMapCHT: sharedTextMapCHT,
           selectedEnemyIds: Object.keys(enemies),
           aiConfigs: (() => {
             const configs: Record<string, unknown> = {};
@@ -782,6 +841,58 @@ for (const [key, file] of [['moc', 'maze.json'], ['fiction', 'maze_extra.json'],
   modes[key] = Object.values<any>(raw).map((m) => ({ id: String(m.id), name: m.zh ?? '', nameEn: m.en ?? '', begin: m.begin ?? '', end: m.end ?? '' })).sort((a, b) => Number(a.id) - Number(b.id));
 }
 
+// Enrich characters & light cones with Dimbreath ExcelOutput official data & field-level provenance
+const characterFieldSources: Record<string, 'dimbreath_excel' | 'miyoushe_official' | 'starrailres'> = {};
+const lightConeFieldSources: Record<string, 'dimbreath_excel' | 'starrailres' | 'manual_override'> = {};
+for (const [id, char] of Object.entries<any>(characters)) {
+  const inDimbreath = officialDimbreath.avatarIds.has(id);
+  const source: 'dimbreath_excel' | 'miyoushe_official' | 'starrailres' = inDimbreath
+    ? 'dimbreath_excel'
+    : char.hasMiyousheData
+      ? 'miyoushe_official'
+      : 'starrailres';
+  characterFieldSources[id] = source;
+  char.dataSource = source;
+  // Prefer full-precision Dimbreath AvatarSkillConfig ParamList whenever present and non-empty.
+  for (const skill of Object.values<any>(char.skills ?? {})) {
+    if (!skill?.id) continue;
+    const officialParams = officialDimbreath.avatarSkillParams.get(String(skill.id));
+    if (officialParams && officialParams.length > 0 && officialParams[0].length > 0) {
+      skill.params = officialParams;
+      skill.maxLevel = officialParams.length;
+    }
+  }
+  // Skill tables from every source are authored float32 decimals (0.008 → 0.007999999) or doubles with
+  // accumulated error (0.027999999999999997); 6 decimal places restores the authored value without
+  // leaving float tails (values such as 0.40375 / 1.758125 stay exact).
+  for (const table of [char.skills, char.enhanced?.skills]) {
+    for (const skill of Object.values<any>(table ?? {})) {
+      if (!Array.isArray(skill?.params)) continue;
+      skill.params = skill.params.map((row: unknown) =>
+        Array.isArray(row) ? row.map((v) => (typeof v === 'number' && v !== 0 && Number.isFinite(v) ? Number(v.toFixed(6)) : v)) : row,
+      );
+    }
+  }
+  const special = SPECIAL_ENERGY_GAUGES[id];
+  char.energyGauge = special
+    ? { kind: 'special', label: special.label, threshold: special.threshold, maxCap: special.maxCap }
+    : { kind: 'standard', maxEnergy: char.maxSp };
+  const servantId = officialDimbreath.servants.byOwner[id];
+  const servant: ServantBuildData | null = servantId ? officialDimbreath.servants.servants[servantId] ?? null : null;
+  char.servant = servant;
+  char.servantId = servantId ?? null;
+}
+for (const [id, lc] of Object.entries<any>(lightCones)) {
+  const inDimbreath = Boolean(officialDimbreath.promotionCurves.lightCones[id]?.length);
+  const source: 'dimbreath_excel' | 'starrailres' | 'manual_override' = MANUAL_LIGHT_CONES[id]
+    ? 'manual_override'
+    : inDimbreath
+      ? 'dimbreath_excel'
+      : 'starrailres';
+  lightConeFieldSources[id] = source;
+  lc.dataSource = source;
+}
+
 // ---------------------------------------------------------------------------------------------
 // 6. write outputs
 // ---------------------------------------------------------------------------------------------
@@ -802,6 +913,11 @@ const sizes = {
   enemyTables: writeJson('enemyTables.json', { hardTable, eliteTable }),
   modes: writeJson('modes.json', { modes }),
   endgame: writeJson('endgame.json', endgameData),
+  elation: writeJson('elation.json', officialDimbreath.elation),
+  servants: writeJson('servants.json', officialDimbreath.servants),
+  promotionCurves: writeJson('promotionCurves.json', officialDimbreath.promotionCurves),
+  statusMeta: writeJson('statusMeta.json', officialDimbreath.statusMeta),
+  monsterExtra: writeJson('monsterExtra.json', officialDimbreath.monsterExtra),
   provenance: writeJson('provenance.json', {
     version: PINNED_DATA_VERSION,
     builtAt: new Date().toISOString(),
@@ -827,6 +943,16 @@ const sizes = {
       enemyAiProfiles: Object.keys(enemySkillsDatabase.aiProfiles).length,
       enemyAiDecisions: Object.values<any>(enemySkillsDatabase.enemies).reduce((sum, item) => sum + (item.aiDecisions?.length ?? 0), 0),
       enemiesWithNativeSkillSequence: Object.values<any>(enemySkillsDatabase.enemies).filter((item) => item.sequenceSkillIds?.length > 0).length,
+      servants: Object.keys(officialDimbreath.servants.servants).length,
+      elationLevels: Object.keys(officialDimbreath.elation.levelBaseDamage).length,
+      characterPromotionCurves: Object.keys(officialDimbreath.promotionCurves.characters).length,
+      lightConePromotionCurves: Object.keys(officialDimbreath.promotionCurves.lightCones).length,
+      statusMetaEntries: Object.keys(officialDimbreath.statusMeta.statuses).length,
+      monsterExtraPhaseTemplates: Object.keys(officialDimbreath.monsterExtra.extraPhases).length,
+    },
+    fieldSources: {
+      characters: characterFieldSources,
+      lightCones: lightConeFieldSources,
     },
     gaps: measures.gaps,
   }),

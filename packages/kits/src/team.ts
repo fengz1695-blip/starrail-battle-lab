@@ -1,6 +1,6 @@
 import type { Battle, BattleOptions, Kit, Module, Rules, Stats, UnitDef } from '../../engine/src/index.ts';
 import { addStats, createBattle } from '../../engine/src/index.ts';
-import { getCharacter, getEnemy, getEnemySkillSet, getLightCone, relicPieceStats, relicSetCounts, relicSetStats, relicStats, scalingParam, skillLevel, type CharacterData, type EndgameFictionStage, type EndgameMocStage, type RelicLoadout } from '../../data/src/index.ts';
+import { elationLevelBaseDamage, getCharacter, getEnemy, getEnemySkillSet, getLightCone, relicPieceStats, relicSetCounts, relicSetStats, relicStats, scalingParam, skillLevel, type CharacterData, type EndgameFictionStage, type EndgameMocStage, type RelicLoadout } from '../../data/src/index.ts';
 import { TEAM_FEATURE_MODULES, TEAM_SUMMON_BUILDERS } from './registry.ts';
 
 export const JY_TALENT_LL_ID = 'jingyuan-ll';
@@ -105,6 +105,7 @@ export const SIM_RULES: Partial<Rules> = {
   breakDelay: 0.25,
   nonWeaknessToughnessFactor: 0,
   breakHitUniversal: 0.9,
+  elationBase: elationLevelBaseDamage,
   breakElementScaling: { Physical: 2, Fire: 2, Ice: 1, Lightning: 1, Wind: 1.5, Quantum: 0.5, Imaginary: 0.5 },
   breakEffects: {
     // Official 4.x break effects (see VALIDATION §5 item 34).
@@ -128,6 +129,7 @@ const TAUNT_BY_PATH: Record<string, number> = {
   Nihility: 1,
   Abundance: 1,
   Remembrance: 1,
+  Elation: 1,
 };
 
 /** Technique categories that differ from the automatic text classification. */
@@ -155,6 +157,7 @@ export const TECHNIQUE_TYPE_OVERRIDE: Record<string, 'attack' | 'field' | 'buff'
   '1408': 'attack', // 終結之始：主動攻擊進戰才觸發全體傷害與全隊增益
   '1505': 'attack', // 落英•散者皆憶：主動攻擊進戰才觸發全體物理傷害與 20 好活當賞
   '1513': 'attack', // 於靜水掀起風浪：主動攻擊敵人進戰才觸發全體量子傷害、2 熱意與 20 好活當賞
+  '1514': 'attack', // 狩獵巡遊：主動攻擊敵人進入戰鬥才獲得咬合力、回能與全體冰傷
 };
 
 
@@ -273,11 +276,13 @@ function teamAuraModules(team: AllyBuildConfig[]): Module[] {
     out.push({
       id: 'aura:1303',
       name: '阮•梅·分型的螺旋',
-      stats: (ctx, self) => {
+      stats: (ctx) => {
         const rm = findRm(ctx);
         if (rm < 0) return undefined;
         const res: Stats = { BE: 0.2 };
-        if (self !== rm) {
+        const selfDef = ctx.def(self);
+        // Non-memosprite summons (神君, 帳帳, 浮元, 龍靈, 鯊牙布) have fixed/independent action bars.
+        if (self !== rm && (!selfDef.summon || selfDef.memosprite)) {
           const def = ctx.def(rm);
           const lvl = Math.min(15, skillLevel(rmChar, 'talent', def.skillLevels?.talent) + ((def.eidolon ?? 0) >= 3 ? 2 : 0));
           res.SPD_P = sv(rmChar, 'talent', lvl, 0);
@@ -419,7 +424,9 @@ function teamAuraModules(team: AllyBuildConfig[]): Module[] {
     out.push({
       id: 'aura:1217',
       name: '藿藿·禳命',
-      stats: (ctx) => {
+      stats: (ctx, self) => {
+        const sd = ctx.def(self);
+        if (sd.summon && !sd.memosprite) return undefined;
         for (let i = 0; i < ctx.count(); i++) {
           const d = ctx.def(i);
           if (d.kit.id === 'char:1217' && ctx.alive(i) && (d.eidolon ?? 0) >= 1 && ctx.status(i, 'huo:renling') !== undefined) return { SPD_P: 0.12 };
@@ -738,7 +745,7 @@ function teamAuraModules(team: AllyBuildConfig[]): Module[] {
       id: 'aura:1504a6',
       name: '不死途·頭狼',
       stats: (ctx, self) => {
-        if (ctx.def(self).kit.id === 'char:1504' || ctx.def(self).summon || !ctx.alive(self)) return undefined;
+        if (ctx.def(self).kit.id === 'char:1504' || (ctx.def(self).summon && !ctx.def(self).memosprite) || !ctx.alive(self)) return undefined;
         for (let i = 0; i < ctx.count(); i++) {
           const d = ctx.def(i);
           if (d.kit.id === 'char:1504' && ctx.alive(i)) return { CD: 0.4 };
@@ -830,6 +837,10 @@ function teamAuraModules(team: AllyBuildConfig[]): Module[] {
   if (ids.has('1506')) out.push(teamFeature<() => Module>('1506', 'yinlangFirewallAura')());
   // --- Aventurine • Waveflair (1513): 縱享驚濤 team 歡愉度 / ascension team SPD, E4 allies' DEF ignore ---
   if (ids.has('1513')) out.push(teamFeature<() => Module>('1513', 'shajinTeamAura')());
+  // --- Astra Yao (1515): 不夜巡演 DMG%, E2 切分音 CRIT DMG, E6 結界 RES PEN, talent Basic DMG per 切分音 ---
+  if (ids.has('1515')) out.push(teamFeature<() => Module>('1515', 'astraTeamAura')());
+  // --- Robin • Summeretto (1512): 【特邀嘉賓】 holder cannot advance other allies ---
+  if (ids.has('1512')) out.push(teamFeature<() => Module>('1512', 'robinSummerettoGuestAura')());
   // --- Cyrene (1415): talent DMG% for all allies and A3 (+20% DMG while her SPD is ≥ 180) ---
   if (ids.has('1415')) out.push(teamFeature<() => Module>('1415', 'cyreneTeamDmgAura')());
   // --- Evernight (1413) E6: while she is on the field, all allies gain +20% all-type RES PEN ---
@@ -847,6 +858,14 @@ function teamAuraModules(team: AllyBuildConfig[]): Module[] {
         return undefined;
       },
     });
+  }
+  // Attribute character-provided team auras to their provider so kits can count active buffs (e.g. Ellen A2).
+  for (const m of out) {
+    const match = /^aura:(\d{4})/.exec(m.id);
+    if (!match) continue;
+    let cid = match[1];
+    if (cid === '8005' && !team.some((a) => a.characterId === '8005') && team.some((a) => a.characterId === '8006')) cid = '8006';
+    m.providerKitId = `char:${cid}`;
   }
   return out;
 }
@@ -932,9 +951,10 @@ function hoolayWolfQueueDef(ownerKey: string, order: number, intervalRatio: numb
           } else {
             ctx.note('「召集狼群」行动：当前狼群已满员，本次不追加召唤。');
           }
-          // The raw P03 parameters expose queue timing candidates. They are used as a
-          // deterministic AV approximation until the separate timeline task schema is decoded.
-          ctx.scheduleExtraTurn(self, Math.max(1, ctx.rules.cycleAv * intervalRatio));
+          // The raw P03 parameters expose queue timing candidates. Convert the fraction against the
+          // queue marker's natural 100-SPD action bar (10000 / 100 = 100 AV), not raw cycleAv (10000).
+          const naturalBarAv = ctx.rules.cycleAv / Math.max(1, ctx.unit(self).spd || 100);
+          ctx.scheduleExtraTurn(self, Math.max(1, naturalBarAv * intervalRatio));
         },
       },
     },
@@ -968,20 +988,17 @@ export function buildTeamDefs(config: SimConfig): UnitDef[] {
   const scenario = config.scenario ?? {};
   const defs: UnitDef[] = [];
   const auras = teamAuraModules(config.team);
+  // Scenario buffs: shared by the characters and by every allied summon / memosprite.
+  const buff = scenario.allyDmgBoost ?? 0;
+  const dr = scenario.allyDmgReduction ?? 0;
+  const scenarioAlly: Module | undefined = buff || dr
+    ? { id: 'scenario:ally', name: '場景增益', stats: () => ({ DMG_P: buff, DMG_REDUCTION: dr }) }
+    : undefined;
 
   for (let i = 0; i < config.team.length; i++) {
     const cfg = config.team[i];
     const def = buildAllyUnit(cfg, i);
-    // Scenario buffs
-    const buff = scenario.allyDmgBoost ?? 0;
-    const dr = scenario.allyDmgReduction ?? 0;
-    if (buff || dr) {
-      def.modules!.push({
-        id: 'scenario:ally',
-        name: '場景增益',
-        stats: () => ({ DMG_P: buff, DMG_REDUCTION: dr }),
-      });
-    }
+    if (scenarioAlly) def.modules!.push(scenarioAlly);
     if (scenario.allySpdBonus) def.equipment.SPD_F = (def.equipment.SPD_F ?? 0) + scenario.allySpdBonus;
     // Team auras (character bonus abilities)
     def.modules!.push(...auras);
@@ -1039,13 +1056,15 @@ export function buildTeamDefs(config: SimConfig): UnitDef[] {
       defs.push(teamFeature<(master: number, level: number, char: CharacterData) => UnitDef>('1512', 'robinSummerettoCountdownDef')(i, 80, char));
     }
   }
-  const sundayE6Aura = auras.find((m) => m.id === 'aura:1313e6');
-  if (sundayE6Aura) {
-    for (const d of defs) {
-      if (d.side === 'ally' && d.summon && !d.countdown) {
-        d.modules = [...(d.modules ?? []), sundayE6Aura];
-      }
-    }
+  // Team auras and scenario ally buffs also cover every allied summon / memosprite (countdown
+  // markers excluded). Modules already on the unit (e.g. Sunday E6's aura, Evernight's memosprite
+  // aura) are not added twice.
+  for (const d of defs) {
+    if (d.side !== 'ally' || d.countdown || !(d.summon || d.memosprite)) continue;
+    const mods = d.modules ?? (d.modules = []);
+    const have = new Set(mods.map((m) => m.id));
+    for (const auraModule of auras) if (!have.has(auraModule.id)) { mods.push(auraModule); have.add(auraModule.id); }
+    if (scenarioAlly && !have.has(scenarioAlly.id)) mods.push(scenarioAlly);
   }
   // Evernight's E1 / E4 apply to every allied memosprite: attach the aura to all of them.
   if (config.team.some((cfg) => cfg.characterId === '1413')) {
@@ -1073,6 +1092,48 @@ export function buildTeamDefs(config: SimConfig): UnitDef[] {
       defs.push(def);
 
       const enemySkillSet = getEnemySkillSet(enemyCfg.enemyId);
+      // The Opportunistic Provocateur's MonsterConfig lists these two exact Lotus prototypes.
+      // Keep them predeclared and dormant so the boss can deploy them without mutating battle defs.
+      if (enemyCfg.enemyId === '801502204') {
+        const lotusIds = [...new Set(enemySkillSet?.summonIds ?? [])]
+          .filter((id) => /玄莲|玄蓮/.test(getEnemy(id)?.name ?? ''));
+        for (const summonId of lotusIds) {
+          const lotus = buildEnemyUnit({
+            enemyId: summonId,
+            level: enemyCfg.level ?? 85,
+            growth: enemyCfg.growth ?? 1,
+            atkMult: enemyCfg.atkMult ?? 1,
+            dmgBoost: enemyCfg.dmgBoost ?? 0,
+            dmgReduction: enemyCfg.dmgReduction ?? 0,
+          }, defs.length);
+          lotus.key = `${def.key}:lotus:${summonId}`;
+          // Apocalyptic Shadow difficulty-4 rows use 801502204 and enable 空花陽焰:
+          // Lotus Max HP +20% only after the boss enters phase 2.
+          const doomStageId = Number(scenario.stageId);
+          if (scenario.mode === 'doom' && [30034, 30064, 30134].includes(doomStageId)) {
+            const ownerKey = def.key;
+            const maxHpBlessing: Module = {
+              id: `scenario:lotus-max-hp:${ownerKey}`,
+              name: '空花陽焰',
+              stats: (ctx, self) => {
+                const owner = Array.from({ length: ctx.count() }, (_unused, index) => index)
+                  .find((index) => ctx.def(index).key === ownerKey);
+                return owner !== undefined && ctx.unit(owner).phase >= 1 ? { HP_P: 0.2 } : undefined;
+              },
+              on: (event, ctx, self) => {
+                if (event.type === 'phaseChange' && ctx.def(event.unit).key === ownerKey) ctx.touch(self);
+              },
+            };
+            lotus.modules = [...(lotus.modules ?? []), maxHpBlessing];
+          }
+          lotus.enemySummon = true;
+          lotus.enemySummonKind = 'other';
+          lotus.enemySummonOwnerKey = def.key;
+          lotus.initiallyDormant = true;
+          lotus.wave = -1;
+          defs.push(lotus);
+        }
+      }
       const hoolayP01 = enemySkillSet?.skills.find((skill) => skill.triggerKey === 'SkillP01');
       const hoolayP02 = enemySkillSet?.skills.find((skill) => skill.triggerKey === 'SkillP02');
       // Distinguish the classic 月狂 / 啸月之狼 Hoolay from other 203401x Lycan King encounters.

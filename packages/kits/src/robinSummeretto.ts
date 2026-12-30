@@ -1,4 +1,4 @@
-import type { Ability, ActionCommand, Ctx, Element, Kit, Stats, UnitDef } from '../../engine/src/index.ts';
+import type { Ability, ActionCommand, Ctx, Element, Kit, Module, Stats, UnitDef } from '../../engine/src/index.ts';
 import { addStats } from '../../engine/src/index.ts';
 import type { CharacterData } from '../../data/src/index.ts';
 import { eid, modState, skLevel, sv, type SkillKind } from './helpers.ts';
@@ -21,9 +21,9 @@ import { eid, modState, skLevel, sv, type SkillKind } from './helpers.ts';
  *     【特邀嘉賓】 holder's attacks (+2).
  *   - The Skill summons 貝茜; while 貝茜 is on the field 氣氛 ≥ 6 summons 啾米 and ≥ 12 summons 派丁 at once.
  *     With all three on stage the team enters 【Fever】: control debuffs are cleansed, a field makes allies
- *     ignore DEF (10–15% + 氣氛×0.5%), enemies take more DMG per member (4–11.2% each), 知更鳥•晴歌 and the
- *     「晴空樂手」 deal more DMG (30% + 氣氛 per point), the three 「晴空樂手」 and a 140-SPD countdown appear on
- *     the action bar and 知更鳥•晴歌 does not enter her own turns.
+ *     ignore DEF (10–15% + 氣氛×0.5%), enemies take more DMG by member count (4–11.2% / 6–16.8% / 8–22.4% with
+ *     1 / 2 / 3 「晴空樂手」), 知更鳥•晴歌 and the 「晴空樂手」 deal more DMG (30% + 氣氛 per point), the three
+ *     「晴空樂手」 and a 140-SPD countdown appear on the action bar and 知更鳥•晴歌 does not enter her own turns.
  *   - Each 「晴空樂手」 casts 嘰嘰啾啾四重奏 (75–150%–210% of its Max HP to all enemies, Lv1–10) on its turn start.
  *     The countdown takes 50% of the current 氣氛 (at least 12) at its turn start; at 0 氣氛 all three
  *     disappear and Fever ends.
@@ -62,18 +62,21 @@ const TECH_DMG = 'robinSummer:techDmg';
 
 /** 1151201 嘰嘰啾啾四重奏 (Memosprite Skill), levels 1–10: Max HP% to all enemies. */
 const MEMO_SKILL: number[] = [0.75, 0.9, 1.05, 1.2, 1.35, 1.5, 1.65, 1.8, 1.95, 2.1];
-/** 1151203 撲翅雀躍的和聲 (Memosprite Talent), levels 1–10: [DMG base, DMG per 氣氛 point, enemy vuln per member ... ]. */
+/**
+ * 1151203 撲翅雀躍的和聲 (Memosprite Talent), levels 1–10: [DMG base, DMG per 氣氛 point,
+ * enemy vulnerability for 1 / 2 / 3 晴空樂手 (params[2..4]), min 氣氛 deducted, 0, 0, countdown SPD, fraction deducted].
+ */
 const MEMO_TALENT: number[][] = [
   [0.3, 0.01, 0.04, 0.06, 0.08, 12, 0, 0, 140, 0.5],
-  [0.36, 0.012, 0.048, 0.06, 0.08, 12, 0, 0, 140, 0.5],
-  [0.42, 0.014, 0.056, 0.06, 0.08, 12, 0, 0, 140, 0.5],
-  [0.48, 0.016, 0.064, 0.06, 0.08, 12, 0, 0, 140, 0.5],
-  [0.54, 0.018, 0.072, 0.06, 0.08, 12, 0, 0, 140, 0.5],
-  [0.6, 0.02, 0.08, 0.06, 0.08, 12, 0, 0, 140, 0.5],
-  [0.66, 0.022, 0.088, 0.06, 0.08, 12, 0, 0, 140, 0.5],
-  [0.72, 0.024, 0.096, 0.06, 0.08, 12, 0, 0, 140, 0.5],
-  [0.78, 0.026, 0.104, 0.06, 0.08, 12, 0, 0, 140, 0.5],
-  [0.84, 0.028, 0.112, 0.06, 0.08, 12, 0, 0, 140, 0.5],
+  [0.36, 0.012, 0.048, 0.072, 0.096, 12, 0, 0, 140, 0.5],
+  [0.42, 0.014, 0.056, 0.084, 0.112, 12, 0, 0, 140, 0.5],
+  [0.48, 0.016, 0.064, 0.096, 0.128, 12, 0, 0, 140, 0.5],
+  [0.54, 0.018, 0.072, 0.108, 0.144, 12, 0, 0, 140, 0.5],
+  [0.6, 0.02, 0.08, 0.12, 0.16, 12, 0, 0, 140, 0.5],
+  [0.66, 0.022, 0.088, 0.132, 0.176, 12, 0, 0, 140, 0.5],
+  [0.72, 0.024, 0.096, 0.144, 0.192, 12, 0, 0, 140, 0.5],
+  [0.78, 0.026, 0.104, 0.156, 0.208, 12, 0, 0, 140, 0.5],
+  [0.84, 0.028, 0.112, 0.168, 0.224, 12, 0, 0, 140, 0.5],
 ];
 /** 1151205 貼近海的心跳: Energy restored to 知更鳥•晴歌 when a 晴空樂手 is summoned (20 at every level). */
 const MEMO_SUMMON_ENERGY = 20;
@@ -234,7 +237,7 @@ function syncStatus(ctx: Ctx, target: number, id: string, name: string, kind: 'b
 
 /**
  * Fever statuses: ally DEF ignore (field), Fever DMG bonus on 知更鳥•晴歌 / 晴空樂手 and the enemies'
- * vulnerability by the number of on-field 晴空樂手 (4%–11.2% per member at 憶靈天賦 Lv1–10).
+ * vulnerability by the number of on-field 晴空樂手 (params[2..4]: 1 / 2 / 3 members, 4–22.4% at Lv1–10).
  */
 function syncFever(ctx: Ctx, master: number, char: CharacterData): void {
   if (syncing) return;
@@ -249,7 +252,7 @@ function syncFever(ctx: Ctx, master: number, char: CharacterData): void {
     const defBase = sv(char, 'talent', tl, 7);
     const defPer = sv(char, 'talent', tl, 8);
     const dmgBonus = row[0] + st.atmo * row[1];
-    const vuln = row[2] * members;
+    const vuln = members <= 0 ? 0 : row[Math.min(4, 2 + members - 1)];
     for (let i = 0; i < ctx.count(); i++) {
       const d = ctx.def(i);
       const alive = ctx.alive(i);
@@ -456,10 +459,16 @@ function memoStatsFrom(ctx: Ctx, self: number, pool: Readonly<Stats>, char: Char
   if (master < 0) return undefined;
   const md = ctx.def(master);
   const tl = rslLv(ctx, master, char, 'talent');
+  const st = stateOf(ctx, master);
+  const mk = modState<MemoState>(ctx, self, ctx.def(self).kit.id);
+  let spd = st.fever && mk.baseSpd > 0 ? mk.baseSpd : 0;
+  if (spd > 0 && eid(ctx, master) >= 4) spd *= 1 + E4_SPD + st.atmo * E4_SPD_PER_ATMO;
   return {
     ATK_C: md.base.ATK * (pool.ATK_P ?? 0),
     DEF_C: md.base.DEF * (pool.DEF_P ?? 0),
     HP_C: (ctx.unit(master).maxHp ?? 0) * sv(char, 'talent', tl, 0) * (pool.HP_P ?? 0),
+    // base.SPD is 0; percentage SPD buffs scale the derived 晴空樂手 speed.
+    SPD_C: spd * (pool.SPD_P ?? 0),
   };
 }
 
@@ -597,6 +606,29 @@ export function robinSummerettoCountdownDef(masterIndex: number, level: number, 
   };
 }
 
+/**
+ * 【特邀嘉賓】 restriction: the holder (and its summons) cannot make any other allied target
+ * gain action advance while the status is held.
+ */
+export function robinSummerettoGuestAura(): Module {
+  return {
+    id: 'aura:1512guest',
+    name: '知更鳥•晴歌·特邀嘉賓',
+    preventActionAdvance: (ctx, self, target) => {
+      if (ctx.def(target).side !== 'ally') return false;
+      let holder = -1;
+      if (ctx.status(self, GUEST)) holder = self;
+      else if (ctx.def(self).summon) {
+        // Use the live dynamic master (e.g. 龍靈's current 【同袍】), not the initial static owner.
+        const master = ctx.masterOf(self) ?? -1;
+        if (master >= 0 && ctx.status(master, GUEST)) holder = master;
+      }
+      if (holder < 0) return false;
+      return target !== holder && target !== self;
+    },
+  };
+}
+
 // ---------------------------------------------------------------------------------------------
 // 知更鳥•晴歌
 // ---------------------------------------------------------------------------------------------
@@ -660,7 +692,8 @@ export function robinSummerettoKit(char: CharacterData): Kit {
       if (target >= 0) {
         ctx.advance(target, Math.round(sv(char, 'ult', l, 0)));
         ctx.restoreEnergy(target, ctx.def(target).maxEnergy * sv(char, 'ult', l, 2), '躍入這片蔚藍狂想');
-        ctx.apply(target, { id: GUEST, name: '特邀嘉賓', kind: 'buff', turns: Math.round(sv(char, 'ult', l, 1)) }, self);
+        const guestTurns = Math.round(sv(char, 'ult', l, 1));
+        ctx.apply(target, { id: GUEST, name: '特邀嘉賓', kind: 'buff', turns: guestTurns, manualTurns: true, durationLabel: `${guestTurns} 回合（持有者回合開始遞減）` }, self);
       }
       // E6: during Fever the Ultimate stores a second cast.
       const st = stateOf(ctx, self);
@@ -732,13 +765,31 @@ export function robinSummerettoKit(char: CharacterData): Kit {
           }
           break;
         }
+        case 'turnStart': {
+          // 該角色每回合開始時持續回合數減1: decrement a holder's 【特邀嘉賓】 at its own natural turn start.
+          if (event.extra) break;
+          const guest = ctx.status(event.unit, GUEST);
+          if (guest) {
+            if (guest.remaining !== undefined) guest.remaining -= 1;
+            if (guest.remaining !== undefined && guest.remaining <= 0) {
+              ctx.removeStatus(event.unit, GUEST);
+              ctx.note(`${ctx.def(event.unit).name} 的【特邀嘉賓】結束`);
+            } else {
+              ctx.touch(event.unit);
+            }
+          }
+          break;
+        }
         case 'afterAttack': {
           if (!ctx.alive(self) || ctx.def(event.unit).side !== 'ally') break;
           const u = event.unit;
-          // 我方目標施放攻擊時：氣氛 +1.
-          gainAtmo(ctx, self, char, 1, u, false);
+          const ud = ctx.def(u);
+          // 我方目標施放攻擊時：氣氛 +1. E2: an ability cast (basic / skill / ult, or a memosprite skill) that
+          // grants the first 氣氛 of the turn gives 2 more (follow-up attacks and support triggers do not).
+          const viaSkill = event.kind === 'basic' || event.kind === 'skill' || event.kind === 'ult' || ud.memosprite === true;
+          gainAtmo(ctx, self, char, 1, u, viaSkill);
           // 特邀嘉賓: the holder and its summons give 2 more 氣氛.
-          const master = ctx.def(u).summon ? ctx.def(u).master ?? -1 : u;
+          const master = ud.summon ? ctx.masterOf(u) ?? -1 : u;
           if (master >= 0 && ctx.status(master, GUEST)) gainAtmo(ctx, self, char, 2, u, false);
           break;
         }

@@ -1,5 +1,5 @@
 import type { Ability, Ctx, Element, HitSpec, Kit, Stats } from '../../engine/src/index.ts';
-import type { CharacterData } from '../../data/src/index.ts';
+import { getCharacter, type CharacterData } from '../../data/src/index.ts';
 import { adjacentFoes, eid, modState, randomFoe, skLevel, sv, svp, type SkillKind } from './helpers.ts';
 
 /**
@@ -96,6 +96,134 @@ export interface MydeiState {
   e2Converted: number;
 }
 
+const MYDEI_KIT_ID = 'char:1404';
+
+function mydeiStateOf(ctx: Ctx, self: number): MydeiState {
+  return modState<MydeiState>(ctx, self, MYDEI_KIT_ID);
+}
+
+/** SKILL / TALENT / ULTIMATE / BASIC level with the eidolon bumps (E3: skill +2, basic +1; E5: ult +2, talent +2). */
+function mydeiLv(ctx: Ctx, self: number, char: CharacterData, kind: SkillKind): number {
+  const e = eid(ctx, self);
+  const base = skLevel(ctx, self, char, kind);
+  if (kind === 'basic') return Math.min(10, base + (e >= 3 ? 1 : 0));
+  if (kind === 'skill') return Math.min(15, base + (e >= 3 ? 2 : 0));
+  if (kind === 'ult') return Math.min(15, base + (e >= 5 ? 2 : 0));
+  return Math.min(15, base + (e >= 5 ? 2 : 0));
+}
+
+/** Charge needed for 弒神登神: Talent params[2] (150); E6 lowers it to 100. */
+function mydeiGodslayerCost(ctx: Ctx, self: number, char: CharacterData): number {
+  const need = Math.round(svp(GODSLAYER_TABLE, mydeiLv(ctx, self, char, 'skill'), 2));
+  // Approximation/interpretation: E6's "required Charge lowered to 100" is treated as both the
+  // trigger threshold and the amount consumed by 弒神登神 (the base skill consumes 150).
+  return eid(ctx, self) >= 6 ? Math.min(100, need) : need;
+}
+
+/** Blast attack: main target then its lineup neighbours (adjacency fixed before the first hit). */
+function mydeiBlast(
+  ctx: Ctx,
+  self: number,
+  main: number,
+  kind: 'skill' | 'ult',
+  name: string,
+  mainMult: number,
+  adjMult: number,
+  mainTough: number,
+  adjTough: number,
+): void {
+  const el: Element = 'Imaginary';
+  const adj = adjacentFoes(ctx, self, main);
+  const spec = (mult: number, toughness: number, hitName: string): HitSpec => ({
+    element: el,
+    kind,
+    scaling: { HP: mult },
+    toughness,
+    name: hitName,
+  });
+  ctx.attack(self, main, spec(mainMult, mainTough, name), kind, name);
+  for (const a of adj) {
+    if (ctx.alive(a)) ctx.attack(self, a, spec(adjMult, adjTough, `${name}·相鄰`), kind, `${name}·相鄰`);
+  }
+}
+
+/** 弒神登神: auto-cast; consumes Charge unless `opts.free` (昔漣's poem). */
+function castGodslayerImpl(ctx: Ctx, self: number, char: CharacterData, opts: { free?: boolean } = {}): void {
+  if (!ctx.alive(self)) return;
+  const st = mydeiStateOf(ctx, self);
+  const l = mydeiLv(ctx, self, char, 'skill');
+  const cost = mydeiGodslayerCost(ctx, self, char);
+  // "While this ability is in use, Charge cannot be accumulated."
+  st.castingGodslayer = true;
+  try {
+    if (!opts.free) {
+      st.charge = Math.max(0, st.charge - cost);
+      st.pendingGodslayer = false;
+      ctx.touch(self);
+    }
+    // Ultimate's latest designated target is prioritised once; then cleared. Fallback target is
+    // random (approximation: auto-cast targeting is not spelled out in the official text).
+    let main = st.godslayerTarget;
+    if (main < 0 || main >= ctx.count() || !ctx.alive(main) || !ctx.isEnemy(main)) main = randomFoe(ctx, self);
+    st.godslayerTarget = -1;
+    ctx.touch(self);
+    if (main < 0) return;
+    const mainMult = svp(GODSLAYER_TABLE, l, 0);
+    if (eid(ctx, self) >= 1) {
+      // E1 寒風雕琢不屈的脊樑: main-target multiplier +30%, and the hit becomes AoE at that
+      // multiplier to every enemy. Toughness: 30 to every enemy is an approximation (wiki lists
+      // 30 main / 20 adjacent for the base Blast; E1 does not specify toughness changes).
+      const mult = mainMult * 1.3;
+      ctx.attack(
+        self,
+        ctx.enemiesOf(self),
+        { element: 'Imaginary', kind: 'skill', scaling: { HP: mult }, toughness: GODSLAYER_TOUGHNESS.main, name: '弒神登神' },
+        'skill',
+        '弒神登神',
+      );
+    } else {
+      mydeiBlast(
+        ctx,
+        self,
+        main,
+        'skill',
+        '弒神登神',
+        mainMult,
+        svp(GODSLAYER_TABLE, l, 1),
+        GODSLAYER_TOUGHNESS.main,
+        GODSLAYER_TOUGHNESS.adjacent,
+      );
+    }
+  } finally {
+    st.castingGodslayer = false;
+  }
+}
+
+/**
+ * 昔漣 獻予「紛爭」之詩 (1141516): cleanse Mydei's control debuffs; in 【血仇】 he immediately uses
+ * 弒神登神 without consuming Charge, with +critDmgBonus CRIT DMG during that attack; otherwise advance 100%.
+ */
+export function mydeiApplyPoem(ctx: Ctx, self: number, critDmgBonus: number): void {
+  if (!ctx.alive(self)) return;
+  const char = getCharacter('1404');
+  if (!char) return;
+  for (const s of [...ctx.unit(self).statuses]) if (s.kind === 'control') ctx.removeStatus(self, s.id);
+  const st = mydeiStateOf(ctx, self);
+  if (st.vendetta) {
+    const temp = 'mydei:poemCd';
+    ctx.apply(self, { id: temp, name: '獻予「紛爭」之詩', kind: 'buff', stats: { CD: critDmgBonus }, manualTurns: true, durationLabel: '本次攻擊' }, self);
+    try {
+      castGodslayerImpl(ctx, self, char, { free: true });
+    } finally {
+      ctx.removeStatus(self, temp);
+    }
+    ctx.note('獻予「紛爭」之詩：自動施放 1 次不消耗充能的【弒神登神】');
+  } else {
+    ctx.advance(self, 1);
+    ctx.note('獻予「紛爭」之詩：萬敵行動提前 100%');
+  }
+}
+
 /**
  * 萬敵 Mydei (1404) — Destruction / Imaginary. HP-scaling attacker who consumes his own HP to
  * build Charge, enters 【血仇】 at 100 Charge (Max HP +50%, DEF 0, automated 弒王成王 turns), and at
@@ -111,23 +239,10 @@ export function mydeiKit(char: CharacterData): Kit {
   const id = `char:${char.id}`;
   const el: Element = 'Imaginary';
   // E3: Skill +2, Basic +1; E5: Ultimate +2, Talent +2.
-  const lv = (ctx: Ctx, self: number, kind: SkillKind): number => {
-    const e = eid(ctx, self);
-    const base = skLevel(ctx, self, char, kind);
-    if (kind === 'basic') return Math.min(10, base + (e >= 3 ? 1 : 0));
-    if (kind === 'skill') return Math.min(15, base + (e >= 3 ? 2 : 0));
-    if (kind === 'ult') return Math.min(15, base + (e >= 5 ? 2 : 0));
-    return Math.min(15, base + (e >= 5 ? 2 : 0));
-  };
-  const stateOf = (ctx: Ctx, self: number): MydeiState => modState<MydeiState>(ctx, self, id);
+  const lv = (ctx: Ctx, self: number, kind: SkillKind): number => mydeiLv(ctx, self, char, kind);
+  const stateOf = (ctx: Ctx, self: number): MydeiState => mydeiStateOf(ctx, self);
   const maxHpOf = (ctx: Ctx, self: number): number => ctx.unit(self).maxHp;
-  /** Charge needed for 弒神登神: Talent params[2] (150); E6 lowers it to 100. */
-  const godslayerCost = (ctx: Ctx, self: number): number => {
-    const need = Math.round(svp(GODSLAYER_TABLE, lv(ctx, self, 'skill'), 2));
-    // Approximation/interpretation: E6's "required Charge lowered to 100" is treated as both the
-    // trigger threshold and the amount consumed by 弒神登神 (the base skill consumes 150).
-    return eid(ctx, self) >= 6 ? Math.min(100, need) : need;
-  };
+  const godslayerCost = (ctx: Ctx, self: number): number => mydeiGodslayerCost(ctx, self, char);
 
   const enterVendetta = (ctx: Ctx, self: number, atBattleStart = false): void => {
     const st = stateOf(ctx, self);
@@ -188,7 +303,6 @@ export function mydeiKit(char: CharacterData): Kit {
     }
   };
 
-  /** Blast attack: main target then its lineup neighbours (adjacency fixed before the first hit). */
   const blast = (
     ctx: Ctx,
     self: number,
@@ -199,20 +313,7 @@ export function mydeiKit(char: CharacterData): Kit {
     adjMult: number,
     mainTough: number,
     adjTough: number,
-  ): void => {
-    const adj = adjacentFoes(ctx, self, main);
-    const spec = (mult: number, toughness: number, hitName: string): HitSpec => ({
-      element: el,
-      kind,
-      scaling: { HP: mult },
-      toughness,
-      name: hitName,
-    });
-    ctx.attack(self, main, spec(mainMult, mainTough, name), kind, name);
-    for (const a of adj) {
-      if (ctx.alive(a)) ctx.attack(self, a, spec(adjMult, adjTough, `${name}·相鄰`), kind, `${name}·相鄰`);
-    }
-  };
+  ): void => mydeiBlast(ctx, self, main, kind, name, mainMult, adjMult, mainTough, adjTough);
 
   /** 弒王成王: auto-cast during 【血仇】; consumes 35% current HP then blasts. */
   const castKingslayer = (ctx: Ctx, self: number): void => {
@@ -237,55 +338,7 @@ export function mydeiKit(char: CharacterData): Kit {
     );
   };
 
-  /** 弒神登神: auto-cast on its extra turn; consumes Charge (no HP cost). */
-  const castGodslayer = (ctx: Ctx, self: number): void => {
-    if (!ctx.alive(self)) return;
-    const st = stateOf(ctx, self);
-    const l = lv(ctx, self, 'skill');
-    const cost = godslayerCost(ctx, self);
-    // "While this ability is in use, Charge cannot be accumulated."
-    st.castingGodslayer = true;
-    try {
-      st.charge = Math.max(0, st.charge - cost);
-      st.pendingGodslayer = false;
-      ctx.touch(self);
-      // Ultimate's latest designated target is prioritised once; then cleared. Fallback target is
-      // random (approximation: auto-cast targeting is not spelled out in the official text).
-      let main = st.godslayerTarget;
-      if (main < 0 || main >= ctx.count() || !ctx.alive(main) || !ctx.isEnemy(main)) main = randomFoe(ctx, self);
-      st.godslayerTarget = -1;
-      ctx.touch(self);
-      if (main < 0) return;
-      const mainMult = svp(GODSLAYER_TABLE, l, 0);
-      if (eid(ctx, self) >= 1) {
-        // E1 寒風雕琢不屈的脊樑: main-target multiplier +30%, and the hit becomes AoE at that
-        // multiplier to every enemy. Toughness: 30 to every enemy is an approximation (wiki lists
-        // 30 main / 20 adjacent for the base Blast; E1 does not specify toughness changes).
-        const mult = mainMult * 1.3;
-        ctx.attack(
-          self,
-          ctx.enemiesOf(self),
-          { element: el, kind: 'skill', scaling: { HP: mult }, toughness: GODSLAYER_TOUGHNESS.main, name: '弒神登神' },
-          'skill',
-          '弒神登神',
-        );
-      } else {
-        blast(
-          ctx,
-          self,
-          main,
-          'skill',
-          '弒神登神',
-          mainMult,
-          svp(GODSLAYER_TABLE, l, 1),
-          GODSLAYER_TOUGHNESS.main,
-          GODSLAYER_TOUGHNESS.adjacent,
-        );
-      }
-    } finally {
-      st.castingGodslayer = false;
-    }
-  };
+  const castGodslayer = (ctx: Ctx, self: number): void => castGodslayerImpl(ctx, self, char);
 
   const basic: Ability = {
     id: 'basic',

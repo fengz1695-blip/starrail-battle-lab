@@ -104,7 +104,7 @@ export function tribbieKit(char: CharacterData): Kit {
     // E4 心意相契的安寧: during 【神啟】, all allies ignore 18% of the target's DEF.
     if (eid(ctx, self) >= 4) stats.DEF_PEN = 0.18;
     st.oracleTurns = turns;
-    for (const ally of ctx.alliesOf(self)) {
+    for (const ally of ctx.teamTargetsOf(self)) {
       ctx.apply(ally, { id: ORACLE, name: '神啟', kind: 'buff', stats: { ...stats }, turns, manualTurns: true }, self);
     }
     ctx.note(`緹寶獲得【神啟】（${turns} 回合）：我方全體全屬性抗性穿透 +${((stats.RES_PEN ?? 0) * 100).toFixed(0)}%`);
@@ -137,7 +137,7 @@ export function tribbieKit(char: CharacterData): Kit {
       return;
     }
     let sum = Math.max(0, (ctx.stats(self).HP ?? 0) - st.a4Flat);
-    for (const a of ctx.alliesOf(self)) if (a !== self) sum += ctx.stats(a).HP ?? 0;
+    for (const a of ctx.teamTargetsOf(self)) if (a !== self) sum += ctx.stats(a).HP ?? 0;
     const next = 0.09 * sum;
     if (Math.abs(next - st.a4Flat) > 1e-6) {
       st.a4Flat = next;
@@ -330,8 +330,20 @@ export function tribbieKit(char: CharacterData): Kit {
           if (ctx.alive(self)) ctx.restoreEnergy(self, 30, '岔路旁的小石子？');
           break;
         }
+        case 'memospriteSummon': {
+          if (!ctx.alive(self)) break;
+          // Memosprites summoned while 【神啟】 is up also receive it (and count toward A4's HP sum).
+          if (st.oracleTurns > 0) {
+            const l = lv(ctx, self, 'skill');
+            const stats: Stats = { RES_PEN: sv(char, 'skill', l, 0) };
+            if (eid(ctx, self) >= 4) stats.DEF_PEN = 0.18;
+            ctx.apply(event.unit, { id: ORACLE, name: '神啟', kind: 'buff', stats, turns: st.oracleTurns, manualTurns: true }, self);
+          }
+          if (st.zoneTurns > 0) refreshA4(ctx, self);
+          break;
+        }
         case 'turnStart': {
-          if (event.unit !== self || !ctx.alive(self)) break;
+          if (event.extra || event.unit !== self || !ctx.alive(self)) break;
           // 【神啟】: "自身每回合開始時持續回合數減 1".
           if (st.oracleTurns > 0) {
             st.oracleTurns -= 1;

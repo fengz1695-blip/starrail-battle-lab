@@ -12,6 +12,8 @@ import { loadCharacterDetailsForIds, loadAllCharacterDetails } from './character
 import { loadEnemyDetailsForIds, loadAllEnemyDetails } from './enemyData-loader.ts';
 export { loadEnemySkillDataForIds } from './enemySkills-loader.ts';
 import modesJson from './generated/modes.json' with { type: 'json' };
+import elationJson from './generated/elation.json' with { type: 'json' };
+import promotionCurvesJson from './generated/promotionCurves.json' with { type: 'json' };
 import provenanceJson from './generated/provenance.json' with { type: 'json' };
 
 export const DATA_VERSION: string = provenanceJson.version;
@@ -57,6 +59,43 @@ export interface EnhancedData {
   changes: { title: string; detail: string }[];
 }
 
+export type CharacterDataSource = 'dimbreath_excel' | 'miyoushe_official' | 'starrailres';
+export type LightConeDataSource = 'dimbreath_excel' | 'starrailres' | 'manual_override';
+
+export type CharacterEnergyGauge =
+  | { kind: 'standard'; maxEnergy: number }
+  | { kind: 'special'; label: string; threshold: number; maxCap: number };
+
+export interface ServantSkillData {
+  id: string;
+  name: string;
+  tag: string;
+  typeDesc: string;
+  desc: string;
+  category: string;
+  triggerKey: string;
+  attackType: string;
+  skillEffect: string;
+  damageType: Element | null;
+  toughnessDisplay: number;
+  showStanceList: number[];
+  energyGain: number;
+  spNeed: number;
+  maxLevel: number;
+  params: number[][];
+}
+
+export interface ServantData {
+  servantId: string;
+  ownerIds: string[];
+  name: string;
+  aggro: number;
+  hpInherit: { baseRef: string; inheritRef: string; skillId: string | null };
+  speedInherit: { baseRef: string; inheritRef: string; skillId: string | null };
+  skillIds: string[];
+  skills: Record<string, ServantSkillData>;
+}
+
 export interface CharacterData {
   id: string;
   /** Technique category classified from the official technique text. */
@@ -67,6 +106,14 @@ export interface CharacterData {
   path: string;
   element: Element;
   maxSp: number;
+  /** Explicit Ultimate gauge classification (standard Energy vs special meter). */
+  energyGauge?: CharacterEnergyGauge;
+  /** Primary data source tier for this character's parameters. */
+  dataSource?: CharacterDataSource;
+  /** Official servant ID when this character owns a Remembrance memosprite. */
+  servantId?: string | null;
+  /** Loaded official memosprite configuration and skill tables (populated by loadCharacterDataForIds or loadServantCatalog). */
+  servant?: ServantData | null;
   stats: { HP: number; ATK: number; DEF: number; SPD: number; 'CRIT Rate': number; 'CRIT DMG': number };
   traces: Stats;
   skills: Partial<Record<'basic' | 'skill' | 'ult' | 'talent' | 'technique', SkillData>>;
@@ -84,6 +131,7 @@ export interface LightConeData {
   nameEn: string;
   rarity: number;
   path: string;
+  dataSource?: LightConeDataSource;
   stats: { HP: number; ATK: number; DEF: number };
   skill?: { name: string; desc: string; params: number[][] };
 }
@@ -224,6 +272,7 @@ export async function loadCharacterDataForIds(ids: readonly string[]): Promise<v
     character.eidolons = details.eidolons;
     character.extraEidolon = details.extraEidolon;
     character.enhanced = details.enhanced as EnhancedData | null;
+    character.servant = (details.servant as ServantData | null | undefined) ?? character.servant ?? null;
     loadedCharacterDetails.add(id);
   });
 }
@@ -241,6 +290,7 @@ export async function loadAllCharacterData(): Promise<void> {
     character.eidolons = details.eidolons;
     character.extraEidolon = details.extraEidolon;
     character.enhanced = details.enhanced as EnhancedData | null;
+    character.servant = (details.servant as ServantData | null | undefined) ?? character.servant ?? null;
     loadedCharacterDetails.add(id);
   });
 }
@@ -579,3 +629,282 @@ export function searchEnemies(query: string, limit = 40): EnemyData[] {
 
 /** Ranks ordered weakest → strongest, for generic enemy AI. */
 export const ENEMY_RANK_POWER: Record<string, number> = { Minion: 1, MinionLv2: 2, Elite: 3, LittleBoss: 4, BigBoss: 5 };
+
+// ---------------------------------------------------------------------------------------------
+// Official Dimbreath ExcelOutput runtime APIs (M1: Elation, Promotion Curves, Servants, StatusMeta, MonsterExtra)
+// ---------------------------------------------------------------------------------------------
+export interface ElationOfficialData {
+  version: string;
+  revision: string;
+  levelBaseDamage: Record<string, number>;
+  consts: Record<string, number | string>;
+  skillPriorities: Record<string, number>;
+  modifiedAvatars: {
+    id: number;
+    specialAvatarId: string;
+    giftName: string;
+    tag: string;
+    energyCollectionDesc: string;
+    energyCollectionParams: number[];
+    beSkillDesc: string;
+    beSkillParams: number[];
+    modifiedSkillDesc: string;
+    modifiedSkillParams: number[];
+  }[];
+}
+
+export const ELATION_DATA: ElationOfficialData = elationJson as unknown as ElationOfficialData;
+
+/**
+ * Official Elation level base damage from `ElationBasicLevelDamage.json` (Lv 1–100).
+ * At Lv80 this is `7535.107` (matching `2 × breakBase(80)` within 1e-3).
+ */
+export function elationLevelBaseDamage(level: number): number {
+  const clamped = Math.max(1, Math.min(100, Math.round(level || 80)));
+  const exact = ELATION_DATA.levelBaseDamage[String(clamped)];
+  if (typeof exact === 'number' && exact > 0) return exact;
+  return 7535.1066;
+}
+
+/** Official Elation skill priority from `ElationSkill.json` (0 when unlisted, e.g. Aeon ★ Aha 151120). */
+export function getElationSkillPriority(skillId: string | number): number {
+  return ELATION_DATA.skillPriorities[String(skillId)] ?? 0;
+}
+
+type CharacterPromotionTuple = [number, number, number, number, number, number, number, number, number, number, number, number];
+type LightConePromotionTuple = [number, number, number, number, number, number, number, number];
+const PROMOTION_CURVES = promotionCurvesJson as unknown as {
+  characters: Record<string, CharacterPromotionTuple[]>;
+  lightCones: Record<string, LightConePromotionTuple[]>;
+};
+
+/** Valid promotion range `[minPromotion, maxPromotion]` for a level in `1..80`. */
+export function promotionBoundsForLevel(level: number): [number, number] {
+  const lv = Math.max(1, Math.min(80, Math.round(level)));
+  const minPromo = lv <= 20 ? 0 : Math.min(6, Math.ceil((lv - 20) / 10));
+  const maxPromo = lv < 20 ? 0 : Math.min(6, Math.floor((lv - 10) / 10));
+  return [minPromo, Math.max(minPromo, maxPromo)];
+}
+
+/** Resolve effective promotion tier (`0..6`) for `level` (`1..80`); defaults to ascended (`maxPromo`). */
+export function resolvePromotion(level: number, ascension?: number): number {
+  const [minPromo, maxPromo] = promotionBoundsForLevel(level);
+  if (ascension === undefined) return maxPromo;
+  return Math.max(minPromo, Math.min(maxPromo, Math.round(ascension)));
+}
+
+export interface ComputedCharacterBaseStats {
+  level: number;
+  ascension: number;
+  HP: number;
+  ATK: number;
+  DEF: number;
+  SPD: number;
+  'CRIT Rate': number;
+  'CRIT DMG': number;
+  aggro?: number;
+}
+
+/**
+ * Compute official character base stats at `level` (1–80) and `ascension` (0–6) using
+ * `AvatarPromotionConfig` (`Base + Add × (level - 1)`). Falls back to exact HSR promotion ratio
+ * `(1 + 0.4×p + 0.05×(L-1)) / 7.35` for collab characters not present in the 4.8 Excel snapshot.
+ */
+export function computeCharacterBaseStats(
+  characterId: string,
+  level = 80,
+  ascension?: number,
+): ComputedCharacterBaseStats | undefined {
+  const char = CHARACTERS[characterId];
+  if (!char) return undefined;
+  const lv = Math.max(1, Math.min(80, Math.round(level)));
+  const promo = resolvePromotion(lv, ascension);
+  const baseId = characterId.endsWith('b1') ? characterId.slice(0, -2) : characterId;
+  const curve = PROMOTION_CURVES.characters[characterId] ?? PROMOTION_CURVES.characters[baseId];
+  const row = curve?.find((r) => r[0] === promo) ?? curve?.[curve.length - 1];
+  if (row) {
+    const step = lv - 1;
+    return {
+      level: lv,
+      ascension: row[0],
+      HP: row[2] + row[3] * step,
+      ATK: row[4] + row[5] * step,
+      DEF: row[6] + row[7] * step,
+      SPD: row[8],
+      'CRIT Rate': row[9],
+      'CRIT DMG': row[10],
+      aggro: row[11],
+    };
+  }
+  const ratio = lv === 80 && promo === 6 ? 1 : (1 + 0.4 * promo + 0.05 * (lv - 1)) / 7.35;
+  return {
+    level: lv,
+    ascension: promo,
+    HP: char.stats.HP * ratio,
+    ATK: char.stats.ATK * ratio,
+    DEF: char.stats.DEF * ratio,
+    SPD: char.stats.SPD,
+    'CRIT Rate': char.stats['CRIT Rate'],
+    'CRIT DMG': char.stats['CRIT DMG'],
+  };
+}
+
+/** Convenience wrapper matching the M1 spec's `{ level, ascension }` option object. */
+export function computeCharacterStats(
+  characterId: string,
+  opts: { level?: number; ascension?: number } = {},
+): ComputedCharacterBaseStats | undefined {
+  return computeCharacterBaseStats(characterId, opts.level ?? 80, opts.ascension);
+}
+
+/**
+ * Compute official light cone base HP/ATK/DEF at `level` (1–80) and `ascension` (0–6)
+ * using `EquipmentPromotionConfig` (`Base + Add × (level - 1)`).
+ */
+export function computeLightConeBaseStats(
+  lightConeId: string | null | undefined,
+  level = 80,
+  ascension?: number,
+): { level: number; ascension: number; HP: number; ATK: number; DEF: number } | undefined {
+  const lc = getLightCone(lightConeId);
+  if (!lc) return undefined;
+  const lv = Math.max(1, Math.min(80, Math.round(level)));
+  const promo = resolvePromotion(lv, ascension);
+  const curve = PROMOTION_CURVES.lightCones[lc.id];
+  const row = curve?.find((r) => r[0] === promo) ?? curve?.[curve.length - 1];
+  if (row) {
+    const step = lv - 1;
+    return {
+      level: lv,
+      ascension: row[0],
+      HP: row[2] + row[3] * step,
+      ATK: row[4] + row[5] * step,
+      DEF: row[6] + row[7] * step,
+    };
+  }
+  return { level: lv, ascension: promo, ...lc.stats };
+}
+
+export interface ServantCatalog {
+  version: string;
+  revision: string;
+  servants: Record<string, ServantData>;
+  byOwner: Record<string, string>;
+}
+
+let loadedServantCatalog: ServantCatalog | null = null;
+let servantCatalogPromise: Promise<ServantCatalog> | null = null;
+
+/** Load official `AvatarServantConfig` + `AvatarServantSkillConfig` catalog on demand. */
+export function loadServantCatalog(): Promise<ServantCatalog> {
+  if (!servantCatalogPromise) {
+    servantCatalogPromise = import('./generated/servants.json', { with: { type: 'json' } }).then((m) => {
+      loadedServantCatalog = m.default as unknown as ServantCatalog;
+      for (const [ownerId, servantId] of Object.entries(loadedServantCatalog.byOwner)) {
+        const char = CHARACTERS[ownerId];
+        if (char && !char.servant) char.servant = loadedServantCatalog.servants[servantId] ?? null;
+      }
+      return loadedServantCatalog;
+    });
+  }
+  return servantCatalogPromise;
+}
+
+/** Look up loaded servant data by owning character ID (`"1402"`, `"8007"`, `"8008"`) or servant ID (`"11402"`, `"18007"`). */
+export function getServantData(ownerOrServantId: string): ServantData | undefined {
+  const fromChar = CHARACTERS[ownerOrServantId]?.servant;
+  if (fromChar) return fromChar;
+  if (loadedServantCatalog) {
+    return loadedServantCatalog.servants[ownerOrServantId] ?? loadedServantCatalog.servants[loadedServantCatalog.byOwner[ownerOrServantId] ?? ''];
+  }
+  for (const char of Object.values(CHARACTERS)) {
+    if (char.servant && char.servant.servantId === ownerOrServantId) return char.servant;
+  }
+  return undefined;
+}
+
+export interface OfficialStatusMetaEntry {
+  id: string;
+  modifier: string;
+  name: string;
+  type: 'Buff' | 'Debuff' | 'Other';
+  canDispel: boolean;
+  sourceTable: 'avatar' | 'monster';
+}
+
+export interface OfficialStatusMetaCatalog {
+  version: string;
+  revision: string;
+  statuses: Record<string, OfficialStatusMetaEntry>;
+  byModifier: Record<string, string>;
+}
+
+let loadedStatusMeta: OfficialStatusMetaCatalog | null = null;
+let statusMetaPromise: Promise<OfficialStatusMetaCatalog> | null = null;
+
+/** Load official `StatusConfig` + `MonsterStatusConfig` (`CanDispel` & `StatusType`) metadata on demand. */
+export function loadStatusMeta(): Promise<OfficialStatusMetaCatalog> {
+  if (!statusMetaPromise) {
+    statusMetaPromise = import('./generated/statusMeta.json', { with: { type: 'json' } }).then((m) => {
+      loadedStatusMeta = m.default as unknown as OfficialStatusMetaCatalog;
+      return loadedStatusMeta;
+    });
+  }
+  return statusMetaPromise;
+}
+
+/** Look up an official status metadata entry by numeric `StatusID` or `ModifierName` once loaded. */
+export function getLoadedStatusMeta(idOrModifier: string | number): OfficialStatusMetaEntry | undefined {
+  if (!loadedStatusMeta) return undefined;
+  const key = String(idOrModifier);
+  return loadedStatusMeta.statuses[key] ?? loadedStatusMeta.statuses[loadedStatusMeta.byModifier[key] ?? ''];
+}
+
+export interface MonsterExtraPhaseData {
+  templateGroupId: string;
+  phaseId: number;
+  weaknesses: Element[];
+  debuffResist: Record<string, number>;
+  damageTypeResistance: Partial<Record<Element, number>>;
+}
+
+export interface MonsterUniqueData {
+  monsterId: string;
+  templateId: string;
+  name: string;
+  eliteGroup: number;
+  hardLevelGroup: number;
+  weaknesses: Element[];
+  summonIds: string[];
+  skillIds: string[];
+  overrideAiPath: string;
+}
+
+export interface MonsterExtraCatalog {
+  version: string;
+  revision: string;
+  extraPhases: Record<string, MonsterExtraPhaseData[]>;
+  uniqueMonsters: Record<string, MonsterUniqueData>;
+}
+
+let loadedMonsterExtra: MonsterExtraCatalog | null = null;
+let monsterExtraPromise: Promise<MonsterExtraCatalog> | null = null;
+
+/** Load official `MonsterAtlasExtraPhase(s)` and `MonsterUniqueConfig` metadata on demand. */
+export function loadMonsterExtra(): Promise<MonsterExtraCatalog> {
+  if (!monsterExtraPromise) {
+    monsterExtraPromise = import('./generated/monsterExtra.json', { with: { type: 'json' } }).then((m) => {
+      loadedMonsterExtra = m.default as unknown as MonsterExtraCatalog;
+      return loadedMonsterExtra;
+    });
+  }
+  return monsterExtraPromise;
+}
+
+export function getLoadedMonsterExtraPhases(templateGroupId: string | number): MonsterExtraPhaseData[] | undefined {
+  return loadedMonsterExtra?.extraPhases[String(templateGroupId)];
+}
+
+export function getLoadedMonsterUnique(monsterId: string | number): MonsterUniqueData | undefined {
+  return loadedMonsterExtra?.uniqueMonsters[String(monsterId)];
+}

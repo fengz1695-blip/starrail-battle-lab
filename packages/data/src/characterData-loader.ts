@@ -4,6 +4,7 @@ export interface CharacterDetails {
   eidolons: { rank: number; name: string; desc: string; nameZhTw?: string; descZhTw?: string }[];
   extraEidolon: { name: string; desc: string } | null;
   enhanced: unknown;
+  servant?: unknown;
 }
 
 type ShardModule = { default: { characters: Record<string, CharacterDetails> } };

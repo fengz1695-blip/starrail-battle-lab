@@ -12,6 +12,8 @@ interface TrailblazerDestructionState {
   inUlt: boolean;
   /** True while the Blast Ultimate 全勝•安息全壘打 hits its designated target (A6 +25% DMG). */
   inUltBlast?: boolean;
+  /** Designated target of the current Skill (A6 +25% DMG applies to it only, not adjacent hits). */
+  skillTarget?: number;
 }
 
 /** A6 鬥志 (8001103): Skill / Blast Ultimate deal +25% DMG to the designated target only. */
@@ -78,7 +80,10 @@ export function trailblazerDestructionKit(char: CharacterData): Kit {
       if (t === undefined) return;
       const l = lv(ctx, self, 'skill');
       const mult = sv(char, 'skill', l, 0);
+      const st = stateOf(ctx, self);
+      st.skillTarget = t;
       ctx.attack(self, t, atkHit(el, 'skill', mult, 20), 'skill', char.skills.skill?.name);
+      st.skillTarget = -1;
       const adjacent = adjacentFoes(ctx, self, t).filter((a) => ctx.alive(a));
       if (adjacent.length) {
         for (const a of adjacent) {
@@ -148,7 +153,7 @@ export function trailblazerDestructionKit(char: CharacterData): Kit {
   return {
     id,
     name: char.name,
-    createState: (): TrailblazerDestructionState => ({ stacks: 0, e1Used: false, inUlt: false }),
+    createState: (): TrailblazerDestructionState => ({ stacks: 0, e1Used: false, inUlt: false, skillTarget: -1 }),
     abilities: { basic, skill, ult, ultBlast, technique },
     options: (ctx, self) => {
       const enemies = ctx.enemiesOf(self);
@@ -171,9 +176,9 @@ export function trailblazerDestructionKit(char: CharacterData): Kit {
       return { ability: 'basic', targets: [enemies[0]] };
     },
     modifyHit: (ctx, self, mods, target, hit) => {
-      // A6 鬥志: Skill and the Blast Ultimate's designated-target hit deal +25% DMG.
+      // A6 鬥志: Skill and the Blast Ultimate's designated-target hit deal +25% DMG (never splash hits).
       const st = stateOf(ctx, self);
-      if (ctx.isEnemy(target) && (hit.kind === 'skill' || st.inUltBlast)) mods.dmgBoost += DESTRUCTION_A6_DMG;
+      if (ctx.isEnemy(target) && ((hit.kind === 'skill' && st.skillTarget === target) || st.inUltBlast)) mods.dmgBoost += DESTRUCTION_A6_DMG;
       // E4 凝眸毀滅的瞬間: CRIT Rate +25% against Weakness-Broken enemies.
       if (eid(ctx, self) >= 4 && ctx.isEnemy(target) && ctx.unit(target).broken) mods.critRate += 0.25;
     },
@@ -190,8 +195,8 @@ export function trailblazerDestructionKit(char: CharacterData): Kit {
       } else if (event.type === 'unitDown') {
         if (event.unit === self) return;
         if (ctx.isEnemy(event.unit)) {
-          // E6 拓宇行天的意志: defeating an enemy also triggers the talent.
-          if (eid(ctx, self) >= 6) addTalentStack(ctx, self);
+          // E6 拓宇行天的意志: defeating an enemy also triggers the talent (only when Trailblazer lands the kill).
+          if (eid(ctx, self) >= 6 && event.source === self) addTalentStack(ctx, self);
           // E1 墜臨萬界的星芒: defeating an enemy with the Ultimate restores 10 Energy (once per attack).
           if (eid(ctx, self) >= 1 && st.inUlt && event.source === self && !st.e1Used) {
             st.e1Used = true;
@@ -500,7 +505,7 @@ export function trailblazerHarmonyKit(char: CharacterData): Kit {
       const st = stateOf(ctx, self);
       st.danceTurns = Math.round(sv(char, 'ult', l, 0));
       const be = sv(char, 'ult', l, 2);
-      for (const a of ctx.alliesOf(self)) {
+      for (const a of ctx.teamTargetsOf(self)) {
         if (ctx.alive(a)) ctx.apply(a, { id: 'tb:harmony:dance', name: '伴舞', kind: 'buff', stats: { BE: be }, manualTurns: true, durationLabel: `${st.danceTurns} 回合（開拓者回合開始遞減）` }, self);
       }
     },
@@ -537,7 +542,7 @@ export function trailblazerHarmonyKit(char: CharacterData): Kit {
       if (event.type === 'battleStart') {
         if (st.tech) {
           st.tech = false;
-          for (const a of ctx.alliesOf(self)) {
+          for (const a of ctx.teamTargetsOf(self)) {
             if (ctx.alive(a)) ctx.apply(a, { id: 'tb:harmony:tech', name: '即刻！獨奏團', kind: 'buff', stats: { BE: 0.3 }, turns: 2 }, self);
           }
         }

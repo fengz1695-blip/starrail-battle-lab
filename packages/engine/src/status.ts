@@ -61,6 +61,14 @@ export interface StatusSpec {
   manualTurns?: boolean;
   /** Free-form duration text shown when there is no numeric turn count (e.g. "協奏期間"). */
   durationLabel?: string;
+  /** Do not decrement at the end of the owner's current turn (for buffs granted during the owner's own turn). */
+  skipTick?: boolean;
+  /** True for encounter/mechanic statuses that cannot be removed by ally dispel/cleanse effects (`CanDispel: false`). */
+  uncleanseable?: boolean;
+  /** Explicit dispel/cleanse permission (`false` prevents both ally cleanse and buff dispel; defaults to `true` unless `uncleanseable` is set). */
+  dispelable?: boolean;
+  /** Elemental weaknesses maintained on the holder for as long as this status remains active (reference-counted across multiple sources). */
+  implantedElements?: readonly Element[];
   control?: Control;
   /** Damage over time; ticks at the start of the owner's turn. */
   dot?: DotSpec;
@@ -68,6 +76,8 @@ export interface StatusSpec {
   breakDamage?: number;
   /** Heal over time; ticks at the start of the owner's turn. */
   hot?: { scaling?: Scaling; flat?: number };
+  /** Maximum fraction of max HP the unit can be healed up to while this status is active. Lowest active ratio wins. */
+  healableHpCapRatio?: number;
   tags?: string[];
 }
 
@@ -90,6 +100,8 @@ export interface StatusInstance {
   breakDamage?: number;
   /** Heal over time; ticks at the start of the owner's turn. */
   hot?: { scaling?: Scaling; flat?: number };
+  /** Maximum fraction of max HP the unit can be healed up to while this status is active. Lowest active ratio wins. */
+  healableHpCapRatio?: number;
   /** Remaining shield value, absorbed before HP damage (shield statuses only). */
   shield?: number;
   tags: string[];
@@ -99,9 +111,20 @@ export interface StatusInstance {
   seq: number;
   /** Do not decrement at the end of the turn in which it was applied (end-of-turn effects). */
   skipTick?: boolean;
+  /** True for encounter/mechanic statuses that cannot be removed by ally dispel/cleanse effects. */
+  uncleanseable?: boolean;
+  /** Explicit dispel/cleanse permission (`false` prevents removal by cleanse/dispel). */
+  dispelable?: boolean;
+  /** Elemental weaknesses maintained on the holder while this status is active. */
+  implantedElements?: Element[];
+}
+
+export function isStatusDispelable(status: Pick<StatusInstance, 'dispelable' | 'uncleanseable'>): boolean {
+  return status.dispelable !== false && !status.uncleanseable;
 }
 
 export function toInstance(spec: StatusSpec, source: number, seq: number): StatusInstance {
+  const locked = spec.uncleanseable === true || spec.dispelable === false;
   return {
     id: spec.id,
     name: spec.name ?? spec.id,
@@ -113,10 +136,15 @@ export function toInstance(spec: StatusSpec, source: number, seq: number): Statu
     refresh: spec.refresh ?? true,
     manualTurns: spec.manualTurns === true ? true : undefined,
     durationLabel: spec.durationLabel,
+    skipTick: spec.skipTick === true ? true : undefined,
+    uncleanseable: locked ? true : undefined,
+    dispelable: locked ? false : undefined,
+    implantedElements: spec.implantedElements?.length ? [...spec.implantedElements] : undefined,
     control: spec.control,
     dot: spec.dot ? { ...spec.dot } : undefined,
     breakDamage: spec.breakDamage,
     hot: spec.hot ? { ...spec.hot } : undefined,
+    healableHpCapRatio: spec.healableHpCapRatio,
     tags: spec.tags ? [...spec.tags] : [],
     source,
     seq,

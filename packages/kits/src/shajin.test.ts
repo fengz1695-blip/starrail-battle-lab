@@ -25,7 +25,7 @@ type St = {
 };
 const st = (b: Battle): St => b.st.units[0].mods[0] as St;
 /** Elation DMG base: 2 × breakBase(80) × scaling × (1 + ELATION) × (1 + MERRYMAKE) × (1 + 5P/(P + 240)). */
-const elation = (b: Battle, scaling: number, el: number, pl = 0, merry = 0): number => 2 * b.rules.breakBase(80) * scaling * (1 + el) * (1 + merry) * (1 + (5 * pl) / (pl + 240));
+const elation = (b: Battle, scaling: number, el: number, pl = 0, merry = 0): number => (b.rules.elationBase?.(80) ?? 2 * b.rules.breakBase(80)) * scaling * (1 + el) * (1 + merry) * (1 + (5 * pl) / (pl + 240));
 
 function onlyTurn(b: Battle, unit: number): void {
   for (let i = 0; i < b.defs.length; i++) b.st.units[i].av = i === unit ? 0 : 50;
@@ -131,8 +131,8 @@ describe('Aventurine • Waveflair (1513)', () => {
     act(b, 0, { ability: 'skill', targets: [] });
     const skEl = hitsSince(b, mark, '拋注，聽深淵回響·戰技');
     expect(skEl).toHaveLength(2);
-    // 笑點 at the hit = 4 (the Skill's own +4 punchlines happen before the attack).
-    expect(skEl[0].data.base).toBeCloseTo(elation(b, 0.4, 0.1, 4), 3);
+    // P = Certified Banger held by 砂金•戲浪 (10), independent of current 笑點.
+    expect(skEl[0].data.base).toBeCloseTo(elation(b, 0.4, 0.1, 10), 3);
     mark = b.st.log.length;
     b.st.units[0].energy = 130;
     advance(b, { ults: () => [{ unit: 0, ability: 'ult', targets: [] }], action: () => { throw new Error('no turn expected'); } });

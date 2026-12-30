@@ -73,18 +73,32 @@ export function dahliaKit(char: CharacterData): Kit {
     const bonus = 0.24 * (ctx.stats(self).BE ?? 0) + 0.5;
     for (const a of ctx.alliesOf(self)) if (a !== self) ctx.apply(a, { id: 'dahlia:a2', name: '又一場葬禮', kind: 'buff', stats: { BE: bonus }, turns }, self);
   };
-  /** 敗謝: DEF down plus the Weakness types of both 共舞者, for `turns` of the enemy's turns. */
-  const applyWilt = (ctx: Ctx, self: number, target: number, turns: number): void => {
-    if (!ctx.alive(target) || ctx.status(target, WILT)) return;
+  /**
+   * 敗謝: DEF down plus the Weakness types of both 共舞者, for `turns` of the enemy's turns.
+   * The Ultimate refreshes an active 敗謝 to its full duration; E2's entry-triggered 敗謝 never
+   * shortens one that is already on the target.
+   */
+  const applyWilt = (ctx: Ctx, self: number, target: number, turns: number, refresh = false): void => {
+    if (!ctx.alive(target)) return;
+    const st = stateOf(ctx, self);
+    const existing = ctx.status(target, WILT);
+    if (existing && !refresh) return;
+    if (!existing) {
+      const elements: Element[] = [el];
+      const partnerEl = ctx.def(st.partner)?.element;
+      if (partnerEl !== undefined && partnerEl !== el) elements.push(partnerEl);
+      const added: Element[] = [];
+      const enemy = ctx.def(target).enemy;
+      for (const element of elements) {
+        if (enemy?.weaknesses.includes(element)) continue;
+        ctx.implantWeakness(target, element, self);
+        added.push(element);
+      }
+      st.wilt[target] = added;
+    }
     const defDown = sv(char, 'ult', lv(ctx, self, 'ult'), 2);
     // 敗謝 is not subject to a hit check.
     ctx.apply(target, { id: WILT, name: '敗謝', kind: 'debuff', stats: { DEF_P: -defDown }, turns }, self);
-    const elements: Element[] = [el];
-    const partnerEl = ctx.def(stateOf(ctx, self).partner)?.element;
-    if (partnerEl !== undefined && partnerEl !== el) elements.push(partnerEl);
-    const added: Element[] = [];
-    for (const element of elements) if (ctx.implantWeakness(target, element, self)) added.push(element);
-    stateOf(ctx, self).wilt[target] = added;
   };
   /** Drop the Weakness types 敗謝 implanted once the status itself is gone. */
   const expireWilts = (ctx: Ctx, self: number): void => {
@@ -92,8 +106,9 @@ export function dahliaKit(char: CharacterData): Kit {
     for (const key of Object.keys(st.wilt)) {
       const t = Number(key);
       if (ctx.alive(t) && ctx.status(t, WILT)) continue;
-      const u = ctx.unit(t);
-      u.extraWeaknesses = u.extraWeaknesses.filter((e) => !st.wilt[key]!.includes(e));
+      if (t >= 0 && t < ctx.count()) {
+        for (const element of st.wilt[key]!) ctx.removeWeaknessImplant(t, element);
+      }
       delete st.wilt[key];
     }
   };
@@ -147,7 +162,7 @@ export function dahliaKit(char: CharacterData): Kit {
       const enemies = ctx.enemiesOf(self);
       if (!enemies.length) return;
       const l = lv(ctx, self, 'ult');
-      for (const t of enemies) applyWilt(ctx, self, t, sv(char, 'ult', l, 1));
+      for (const t of enemies) applyWilt(ctx, self, t, sv(char, 'ult', l, 1), true);
       // One multiplier split evenly between all enemies.
       ctx.attack(self, enemies, { element: el, kind: 'ult', scaling: { ATK: sv(char, 'ult', l, 0) / enemies.length }, toughness: char.skills.ult?.toughness ?? 20, name: char.skills.ult?.name }, 'ult', char.skills.ult?.name);
     },
@@ -164,8 +179,6 @@ export function dahliaKit(char: CharacterData): Kit {
       const l = lv(ctx, self, 'talent');
       const hits = sv(char, 'talent', l, 1) + (e >= 4 ? 5 : 0);
       const tough = char.skills.talent?.toughness ?? 3;
-      // E4: enemies take +12% DMG for 2 turns.
-      if (e >= 4) for (const t of ctx.enemiesOf(self)) ctx.apply(t, { id: 'dahlia:e4', name: '燼土葬禮', kind: 'debuff', stats: { VULN: 0.12 }, turns: 2 }, self);
       let hitCount = 0;
       for (let i = 0; i < hits; i++) {
         const t = randomFoe(ctx, self);
@@ -176,6 +189,8 @@ export function dahliaKit(char: CharacterData): Kit {
         // Each hit on an already-broken enemy converts its own toughness reduction into Super Break DMG.
         const effTough = dealt.reduce((sum, r) => sum + (r.toughness ?? 0), 0);
         if (brokenBefore && effTough > 0 && ctx.alive(t)) dealSuperBreak(ctx, self, t, effTough, sv(char, 'talent', l, 2), '誰在害怕康士坦絲？•超擊破', { fixedToughness: true });
+        // E4 「每次擊中時使目標受到的傷害提高12%」: the debuff lands on the target that was hit, after the hit.
+        if (e >= 4 && ctx.alive(t)) ctx.apply(t, { id: 'dahlia:e4', name: '燼土葬禮', kind: 'debuff', stats: { VULN: 0.12 }, turns: 2 }, self);
       }
       if (hitCount > 0) ctx.gainEnergy(self, (char.skills.talent?.energy ?? 2) * hitCount, '誰在害怕康士坦絲？');
       // A4: every second talent follow-up restores 1 Skill Point.
