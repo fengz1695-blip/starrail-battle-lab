@@ -13,7 +13,9 @@
 > V13 補完其餘 set B 變體（54 份腳本／127 個怪物 id）的記錄見 [docs/V13_RELEASE_NOTES.md](docs/V13_RELEASE_NOTES.md)；
 > V14 補上高頻未腳本化的終局小怪與精英（78 份腳本／151 個怪物 id）的記錄見 [docs/V14_RELEASE_NOTES.md](docs/V14_RELEASE_NOTES.md)；
 > V15 行為腳本框架補完（分攤、行動延後、敵方給笑點、敵方被消滅時立即行動；11 份腳本、19 個技能鍵轉為有建模）的記錄見 [docs/V15_RELEASE_NOTES.md](docs/V15_RELEASE_NOTES.md)。
-> V15.1 基線整理（GitHub Actions 自動測試／型別檢查／建置、文件數字差異註記）的記錄見 [docs/V15_1_BASELINE.md](docs/V15_1_BASELINE.md)；V16 敵人 AI 與 Boss 深化計畫見 [docs/V16_DEVELOPMENT_PLAN.md](docs/V16_DEVELOPMENT_PLAN.md)。
+> V15.1 基線整理（本機驗證流程固定、文件數字差異註記）的記錄見 [docs/V15_1_BASELINE.md](docs/V15_1_BASELINE.md)；V16 敵人 AI 與 Boss 深化計畫見 [docs/V16_DEVELOPMENT_PLAN.md](docs/V16_DEVELOPMENT_PLAN.md)。
+> **專案全景脈絡與五大子系統架構總覽**見 [docs/PROJECT_OVERVIEW.md](docs/PROJECT_OVERVIEW.md)；**從目前基線到 v1.0 完整完成的工程規劃規格書（Spec）**見 [docs/COMPLETION_SPEC.md](docs/COMPLETION_SPEC.md)。
+> 2026-12-30 已完成 **Sprint 1（M1 官方 `ExcelOutput` 接入 `build-data` ＋ M2 戰鬥引擎基礎原語）**：新增憶靈／歡愉／1–80 成長曲線／狀態元資料／怪物額外階段生成表、雙向驅散與 `statusRemoved`、憶靈技／反擊易傷、多來源弱點植入、動態刷怪、助戰技窗口、特殊計量契約與多種子蒙地卡羅評估器；詳細記錄見 [docs/VALIDATION.md](docs/VALIDATION.md) §95。
 > 已建模與未建模範圍列在 [docs/COVERAGE.md](docs/COVERAGE.md)；
 > 敵方行動、終局環境與其他機制的詳細缺口盤點與補完順序見 [docs/GAPS.md](docs/GAPS.md)。
 
@@ -21,7 +23,7 @@
 
 ```bash
 npm install
-npm test                    # 1001 個測試（94 檔；2026-12-29 本機驗證）：引擎公式、行動值、狀態、4.x 七屬性擊破、Boss 分階段、秘技規則（場地互斥／攻擊先手）、終局場景資料、四大終局模式機制（記憶紊流、戰意值／爆裂、堅防守備、異相關卡機制；全部賽季在自動腳本下跑完整場戰鬥的冒煙）、護盾／HoT、逐件遺器與動態門檻條件、星魂等級加成、配速分析、角色腳本、尋優、回放與 bug 回歸
+npm test                    # 1025 個測試（96 檔；2026-12-30 本機驗證）：引擎公式、行動值、狀態、4.x 七屬性擊破、Boss 分階段、秘技規則（場地互斥／攻擊先手）、終局場景資料、四大終局模式機制（記憶紊流、戰意值／爆裂、堅防守備、異相關卡機制；全部賽季在自動腳本下跑完整場戰鬥的冒煙）、護盾／HoT、逐件遺器與動態門檻條件、星魂等級加成、配速分析、角色腳本、尋優、回放、M1/M2 官方表與引擎原語與 bug 回歸
 npm run typecheck           # tsc --noEmit（全專案 strict）
 npm run dev                 # 啟動 Vite 開發伺服器（預設 http://localhost:5173）
 npm run build               # 產出 dist/web
@@ -57,7 +59,7 @@ packages/optimizer 尋優器：optimizeActions（beam search）、planDriver、s
 apps/web           React + Vite 介面（App.tsx、styles.css）
 tools/crawl/*      各來源爬蟲    tools/build-data/  資料合併
 tools/validate/    完整性與交叉校驗
-docs/              VALIDATION.md、COVERAGE.md、GAPS.md、V*_RELEASE_NOTES.md、data-report.json
+docs/              PROJECT_OVERVIEW.md、COMPLETION_SPEC.md、VALIDATION.md、COVERAGE.md、GAPS.md、V*_RELEASE_NOTES.md、data-report.json
 ```
 
 ## 資料來源與授權
@@ -78,7 +80,7 @@ docs/              VALIDATION.md、COVERAGE.md、GAPS.md、V*_RELEASE_NOTES.md�
 ## 設計要點
 
 - **引擎**：`createBattle(defs, options, rules)` 時就完成開場（HP、能量、秘技、`battleStart` 事件、行動值），之後每次 `advance(battle, driver)` 只做一個決策（窗口期終結技，或某單位的整個回合）。`cloneBattle` 只複製可變狀態（`structuredClone(b.st)`），因此搜尋分支成本低；相同 seed 與決策下結果位元一致（有測試）。
-- **driver**：`ults(b, nextUnit)` 回傳此刻要插入的終結技；`action(b, unit)` 決定回合行動。`autoDriver()` 按角色腳本的 `decide` 自動打；尋優器自己枚舉分支；`planDriver(plan)` 回放方案，非方案單位由自動策略處理。
+- **driver**：`ults(b, nextUnit)` 回傳此刻要插入的終結技；`assists?(b, nextUnit)` 是 M2 的助戰技手動決策窗口（`assistMode: 'manual'`）；`action(b, unit)` 決定回合行動。`autoDriver()` 按角色腳本的 `decide` 自動打；尋優器自己枚舉分支；`planDriver(plan)` 回放方案，非方案單位由自動策略處理。
 - **屬性堆疊**：`最終 = 基礎 × (1 + 百分比總和) + 固定值總和`（基礎＝角色基礎＋光錐基礎；遺器主副詞條、行跡固定值與固定速度皆不加乘；速度百分比只乘基礎速度）；速度變動會按 `新AV = 舊AV × 舊速 ÷ 新速` 換算等待中的單位；角色自己回合中的行動提前記在 `nextAdvance`，於回合結束重設行動值時生效。UI 的「屬性來源明細」逐列顯示基礎／行跡／光錐被動／遺器主副詞條／套裝／其他條件式的有效貢獻。
 - **傷害乘區**：`defMulti = (200 + 10×攻方等級) ÷ (受擊方DEF×(1−無視防禦−穿防) + 200 + 10×攻方等級)`（敵人 Lv85 的 DEF＝1050＝10×(85+20)，由設定表 210×5 驗證）；抗性 `1 − clamp(抗性 − 抗穿, −1, 0.9)`；易傷無硬上限；另有獨立虛弱乘區 `(1 − 虛弱)`；減傷以乘算合併；未擊破 ×0.9（超擊破 ×1.0）；擊破傷害 `3767.5533 × 屬性係數 × (0.5 + 韌性/120) × (1+擊破特攻)` 不再吃增傷與暴擊；附加傷害與一般攻擊相同（可暴擊、吃全屬性與屬性增傷；明示「不受加成影響」者與真實傷害除外）。
 - **狀態**：`apply` 同 id 同來源疊層並刷新；`turns` 以持有者回合計，於回合結束倒數（套用當回合也算一回合）；`'turnEnd'` 在套用當回合結束即失效；回合結束時才套用的狀態跳過當次倒數；控制（凍結／震懾）跳過行動但 DoT 仍在回合開始跳。

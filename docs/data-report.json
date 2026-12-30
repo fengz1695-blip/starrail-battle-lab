@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-29T10:49:49.324Z",
+  "generatedAt": "2026-12-30T06:15:32.858Z",
   "integrity": {
     "mar7th": {
       "ok": 48,
@@ -52,7 +52,13 @@
     "relicSets": 64,
     "enemies": 2791,
     "enemyWikiTitles": 245,
-    "enemiesWithWikiEntry": 2251
+    "enemiesWithWikiEntry": 2251,
+    "servants": 7,
+    "charactersWithServant": 8,
+    "elationLevels": 101,
+    "characterPromotionCurves": 95,
+    "lightConePromotionCurves": 174,
+    "statusMetaEntries": 3630
   },
   "crossChecks": {
     "skillMultiplierLevel1": {

@@ -125,6 +125,41 @@ tree blob id (SHA-256, byte size, URL and blob id are recorded in the manifest p
 requires `git` on `PATH`. On a fresh cache, running `crawl:all` pulls the two ~53 MB TextMaps
 once for `crawl:enemy-skills` and then reuses them here.
 
+## Build-time integration (M1, 2026-12-30)
+
+`tools/build-data/index.ts` now invokes `buildDimbreathOfficialTables` from
+`tools/build-data/dimbreath-tables.ts` on the pinned revision, turning the official tables into
+runtime datasets under `packages/data/src/generated/`:
+
+- `servants.json`: 7 `AvatarServantConfig` rows (衣匠 11402, 死龍 11407, 小伊卡 11409, 長夜 11413,
+  德謨歌 11415, 晴空樂手 11512, 迷迷 18007), each with owner IDs, aggro, HP/speed inheritance
+  references and all `AvatarServantSkillConfig` levels (`ParamList`, display toughness ÷3,
+  energy gain, SP need, damage element). The same record is also embedded as `servant` in the
+  character detail shards (`characterDetailShards`), while the light index carries `servantId`.
+- `elation.json`: `ElationBasicLevelDamage` (101 levels), `ElationBattleConstCommon`,
+  `ElationSkill` priorities and the 6 `ElationBattleModifiedAvatar` rows with resolved text.
+- `promotionCurves.json`: every `AvatarPromotionConfig` (95 characters) and
+  `EquipmentPromotionConfig` (174 light cones) row as `[promotion, maxLevel, hpBase, hpAdd,
+  atkBase, atkAdd, defBase, defAdd, ...]` tuples for 1–80 base-stat queries.
+- `statusMeta.json`: 3,630 merged `StatusConfig` + `MonsterStatusConfig` entries with
+  `StatusType`, `CanDispel`, `ModifierName`, resolved name and a `byModifier` index.
+- `monsterExtra.json`: `MonsterAtlasExtraPhase(s)` phase weaknesses/resistances (10 template
+  groups) and `MonsterUniqueConfig` summon/skill/AI metadata (35 rows).
+- `provenance.json`: `fieldSources.characters` (111 entries) and `fieldSources.lightCones`
+  (174 entries), plus coverage counts for the new tables; `characters.json` carries
+  `dataSource`, `energyGauge` (7 special Ultimate gauges) and `servantId`.
+- Skill `ParamList` values prefer official `AvatarSkillConfig` rows. Values stored as float32
+  (e.g. `0.008` arrives as `0.007999999`) are normalized to 6 decimal places during build so
+  authored decimals are restored without leaving float32 tails.
+
+`packages/data/src/index.ts` exposes synchronous lookups (`elationLevelBaseDamage`,
+`getElationSkillPriority`, `computeCharacterBaseStats`／`computeCharacterStats`,
+`computeLightConeBaseStats`) and lazy loaders (`loadServantCatalog`, `getServantData`,
+`loadStatusMeta`, `getLoadedStatusMeta`, `loadMonsterExtra`, `getLoadedMonsterExtraPhases`,
+`getLoadedMonsterUnique`). Limits: `statusMeta` is not yet consulted automatically by every
+enemy status and `monsterExtra` is generated/queryable but the enemy AI does not consume it yet
+(tracked as M3 work in `COMPLETION_SPEC.md`).
+
 ## Local snapshot and verification (2026-12-29)
 
 - Pinned revision `dde48a73…` (game data 4.8). The crawler's table list now holds 44 entries
