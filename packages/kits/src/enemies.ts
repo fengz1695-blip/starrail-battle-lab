@@ -56,9 +56,9 @@ function isCombatSkill(skill: SkillLite): boolean {
 }
 
 function skillsForPhase(enemy: EnemyData, wiki: EnemyWikiData | undefined, phaseIndex: number): RuntimeEnemySkill[] {
-  // Lotus are encounter objects with utility / conditional skills. Their wiki tags do not
-  // describe a generic damage rotation, and the raw snapshot is incomplete for their AI.
-  // Keep them out of the generic skill fallback until their dedicated kits are modelled.
+  // Lotus are encounter objects with utility / conditional skills. Their dedicated kits handle
+  // the currently mapped cooperation abilities; never feed their incomplete Wiki skill tags into
+  // the generic damage fallback.
   if (enemy.id === '8012204' || enemy.id === '8012214') return [];
   const wikiSkills = skillsAtPhase(wiki, phaseIndex).filter(isCombatSkill);
   const skillSet = getEnemySkillSet(enemy.id);
