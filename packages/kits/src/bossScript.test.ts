@@ -937,7 +937,7 @@ describe('boss behaviour scripts', () => {
         stats: { DMG_P: 0.2 },
       });
     }
-    expect(b.ctx.status(boss, 'enemy:lotus:chosen-abundance')).toBeDefined();
+    expect(b.ctx.unit(boss).mods[1]).toBe('abundance');
 
     // The opposing Lotus may still die, but this encounter only allows one blessing path.
     const destruction = b.defs.findIndex((def) => def.key.endsWith(':lotus:8012214'));
@@ -981,7 +981,7 @@ describe('boss behaviour scripts', () => {
         stats: { BE: 0.25 },
       });
     }
-    expect(b.ctx.status(boss, 'enemy:lotus:chosen-destruction')).toBeDefined();
+    expect(b.ctx.unit(boss).mods[1]).toBe('destruction');
   });
 
   it('Destruction Lotus guard reduces damage before break, delays on break, and increases damage taken after break', () => {
