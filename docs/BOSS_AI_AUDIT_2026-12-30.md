@@ -4,7 +4,7 @@
 
 - 分支：`dev/v15.1-baseline-v16`。
 - 資料：`packages/data/src/generated/enemySkills.json`、`enemies.json`、`scenarios.json`。
-- 腳本：`packages/kits/src/bossScripts/setA.ts` 至 `setF.ts`。
+- 腳本：`packages/kits/src/bossScripts/setA.ts` 至 `setG.ts`。
 - 以六個腳本集合的 `ids` 宣告計數，不以文件舊數字推算。
 - 場景出場次數按 103 期場景 roster 中每個 monster 的 `count` 加總；同一 ID 跨賽季／波次重複出現會累計。
 - 「有參數」指該敵人至少一筆技能記錄的 `paramList` 非空；這只代表存在可供建模的原始參數，不代表參數語意已完全解讀。
@@ -13,14 +13,14 @@
 
 | 項目 | 實際數量 |
 |---|---:|
-| 腳本檔案 | 6（setA–setF） |
-| 腳本定義 | 78 |
-| 腳本涵蓋敵人 ID | 151 |
+| 腳本檔案 | 7（setA–setG） |
+| 腳本定義 | 79 |
+| 腳本涵蓋敵人 ID | 152 |
 | 生成敵人原型 | 2,791 |
 | 終局 roster 不重複敵人 ID | 284 |
 | 終局 roster 敵人出場總數（含 count） | 6,347 |
 
-目前腳本 ID 在終局 roster 中覆蓋 88／284 個不同 ID（31.0%），按出場數加權為 2,009／6,347（31.7%）。此指標包含小怪，不應拿來代替 Boss／精英專項覆蓋率。
+目前腳本 ID 在終局 roster 中覆蓋 89／284 個不同 ID（31.3%），按出場數加權為 2,012／6,347（31.7%）。此指標包含小怪，不應拿來代替 Boss／精英專項覆蓋率。
 
 ## 二、Boss／精英覆蓋率
 
@@ -30,21 +30,21 @@
 |---|---:|---:|---:|---:|
 | Elite | 84 | 83 | 49 | 59.0% |
 | LittleBoss | 90 | 90 | 27 | 30.0% |
-| BigBoss | 11 | 11 | 0 | 0.0% |
-| **合計** | **185** | **184** | **76** | **41.3%** |
+| BigBoss | 11 | 11 | 1 | 9.1% |
+| **合計** | **185** | **184** | **77** | **41.8%** |
 
 因此，COMPLETION_SPEC M3「具備原始 ParamList 的首領與精英腳本覆蓋率 ≥95%」尚未達標。另有 1 個 Elite 的技能資料沒有非空 `ParamList`；不應為湊覆蓋率而編造技能倍率。虛構集合體（8003060）亦屬已知資料缺口，生成技能記錄缺少可用 ParamList，應列入豁免清單而非假裝已建模。
 
 ## 三、腳本 ID 的 AI 資料品質
 
-151 個既有腳本 ID 對應生成 AI 資料如下：
+新增 setG 後，152 個腳本 ID 對應生成 AI 資料如下：
 
 | 欄位 | 狀態 | ID 數 |
 |---|---|---:|
-| AI Profile | matched | 20 |
+| AI Profile | matched | 21 |
 | AI Profile | mismatch | 14 |
 | AI Profile | generic | 117 |
-| AI Skill Link | complete | 95 |
+| AI Skill Link | complete | 96 |
 | AI Skill Link | none | 56 |
 | 可用 aiSkillCycles | — | 0 |
 
@@ -85,7 +85,7 @@
 
 ## 五、BigBoss 零腳本覆蓋
 
-目前終局 roster 中 11 個 BigBoss ID 全部沒有 bossScripts 腳本：
+本輪新增 setG 前，終局 roster 中 11 個 BigBoss ID 均沒有 bossScripts 腳本；新增 setG 後，801502204 已有基礎腳本，其餘 10 個仍未覆蓋：
 
 - 203501204 — 業火焚心的影將軍
 - 802501104 — 遮天蔽日的噬星蠹
@@ -174,7 +174,7 @@
 |---|---|---|---|
 | 203501204 | 影將軍；兩階段；召喚蚀月心獸；Skill03 額外行動，P2 Skill07 共鳴後接 Skill08；Skill09 施加厲咒並以浴血人狼替代角色 | generic / complete | 未找到對應原生 Boss 專屬路由或 bossScript。多部位共鳴、角色離場／替代及額外行動不可用簡單 rotation 代替。 |
 | 802501104 | 噬星蠹；兩階段；召喚蚀蛰虫／次蛰虫；蟲卵、同類相食、受擊召喚；P2 Skill05 蓄力接 Skill06 | generic / none | 未找到專屬路由或 bossScript。受擊觸發召喚、蟲卵資源與增殖狀態尚未建模。 |
-| 801502204 | 乘間抵隙的煽動者；兩階段；P1 豐饒／毀滅形態及雙玄蓮召喚；P2 虛數攻擊、全隊延後、鎖定後由玄蓮攻擊 | matched / complete | 未找到專屬路由或 bossScript。原始技能名稱與 triggerKey 連結完整，是目前最適合優先建立可驗證腳本的候選；形態、玄蓮協同與鎖定仍須明列未建模。 |
+| 801502204 | 乘間抵隙的煽動者；兩階段；P1 形態與雙玄蓮召喚；P2 虛數攻擊、全隊延後、鎖定後由玄蓮攻擊 | matched / complete | 已新增 setG 基礎腳本：可執行攻擊倍率、10% 行動延後與兩階段 rotation；玄蓮、形態被動、鎖定與變倍率終結技仍未建模。 |
 | 801501204 | 滅星獸；兩階段；三個部位未全數消滅前本體不可直接攻擊；部位受傷同步扣本體生命 | generic / none | 未找到專屬路由或 bossScript。核心是多部位目標選取、共享傷害與擊殺門檻，單一本體攻擊腳本不足以覆蓋。 |
 | 302501304 | 萬籟齊響的指揮家；召喚四個舊夢回聲；蓄力技能依回聲行動；P2 具有太初有力狀態及多次行動效果 | matched / none | 未找到專屬路由或 bossScript。雖 AI Profile matched，但 Skill Link none；召喚物傷害轉移、回聲韌性恢復與額外行動需獨立處理。 |
 | 503501202 | 貪歡的神顱；多階段；抓取角色與命運之手、賭局／開槍、笑點／瘋狂點、贪欢时刻及多段復活／生命上限規則 | generic / none | 未找到專屬路由或 bossScript。屬完整狀態機型首領，不應先以簡化輪替宣稱完整覆蓋。 |
@@ -187,7 +187,20 @@
 ### 本輪結論與優先順序
 
 - 11 個 ID 均未登記於 bossScripts；在 `enemyKit()` 可見的專屬辨識條件中，也未找到能直接接管這 11 個 ID 的原生 Boss 路由。這不排除 scenario 層或召喚物自身 kit 已覆蓋部分機制，後續需逐一檢查場景組裝與部位原型。
-- 第一個腳本候選為 801502204「乘間抵隙的煽動者」：AI Profile matched、AI Skill Link complete，兩階段主動技能資料較完整；但不能把其形態切換、玄蓮協同、鎖定及額外攻擊視為已完成。
+- 第一個腳本候選 801502204「乘間抵隙的煽動者」已在 M3 第六輪新增 setG 基礎腳本：AI Profile matched、AI Skill Link complete，兩階段主動攻擊與可解讀的行動延後已建模；形態被動、玄蓮協同、鎖定及變倍率終結技仍未完成。
 - 802501003「碎星王蟲（擬造）」可作為下一個候選：蓄力／全體攻擊鏈清楚，但增殖與受擊召喚需要事件級機制，應先評估引擎能力。
 - 203501204、801501204、302501304、503501202、801503006、403501001、401501101 等含多部位／共享生命／戰鬥失敗／複合資源的首領，不應以只包含主動傷害技能的 rotation 取得虛假的「完整覆蓋」。
 - 本輪只做原始資料與程式路由靜態核對，未新增戰鬥行為，未執行 Vitest、typecheck 或 build。
+
+
+## 九、乘間抵隙的煽動者基礎腳本（M3 第六輪）
+
+新增 `packages/kits/src/bossScripts/setG.ts` 並登記至 `bossScripts/index.ts`，覆蓋 BigBoss 801502204。腳本資料與原始 SkillTriggerKey／ParamList 對照，AI Profile 為 matched、AI Skill Link 為 complete；但 Decision 是 predicate-based，沒有已驗證的有序循環，因此 `rotationSource` 保留 `inferred`，不將 weight 當作機率。
+
+- 第一階段：單體風／雷攻擊、全體風／雷攻擊、兩種玄蓮協同技能與雙玄蓮召喚入口。Skill03／04 的 0.1 依描述建模為受擊目標行動延後 10%；玄蓮協同攻擊本身沒有被虛構出來。
+- 第二階段：虛數擴散、全體攻擊、全隊延後 10%，以及召喚／鎖定技能入口。
+- Skill08／11 召喚、Skill13 鎖定、Skill14 按鎖定目標數變化的傷害均保留為 skip；沒有猜測召喚物行動、鎖定狀態或變倍率公式。
+- Skill06／07 的形態切換、PassiveSkill02／03 與 SkillEX 被動效果仍列為未建模；當前腳本只處理可確認的直接傷害。
+- 新增回歸測試覆蓋腳本資料匹配、腳本 kit 路由、第一階段單體攻擊、第二階段 rotation、全體延後與召喚／鎖定技能的明確未建模紀錄。
+- 統計更新：7 個腳本檔案、79 個腳本定義、152 個腳本 ID；終局 roster 覆蓋 89/284（31.3%），按出場數 2,012/6,347（31.7%）；具參數 Elite／LittleBoss／BigBoss 覆蓋 77/184（41.8%），BigBoss 1/11（9.1%）。
+- 本輪新增測試尚未執行；Vitest、typecheck、build 與瀏覽器視覺檢查均未宣稱通過。
