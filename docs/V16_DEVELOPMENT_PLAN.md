@@ -156,3 +156,26 @@
 - `npm run validate:data`：未執行（缺完整 `.cache/raw` 與 manifest 的重新核對），不宣稱 hash 驗證結果。
 - 本分支同時完成審計清單 P0–P2 與清單三的內容建模（1514 艾蓮、1515 耀嘉音、零號連線與鯊牙布、光錐 23066／23067、昔漣五首黃金裔詩篇、晴歌【特邀嘉賓】限制、Archer 2 戰技點與米遊社表格解析），並完成 Gemini 審查第一至四階段修正（引擎行動條與憶靈 Buff、昔漣詩篇／聯動角、Boss 腳本與專屬首領 AI、終局環境與前端配裝），其後並修正藿藿【禳命】淨化次數與 ≤50% 判定時機，並完成全角色官方文本稽核（`docs/TEXT_AUDIT_2026-12-29.md`），詳細逐條記錄見 `docs/VALIDATION.md` §83–§92。
 
+
+
+## M3 進度：Boss AI 與終局腳本覆蓋基線稽核（2026-12-30）
+
+已新增 [Boss AI 與終局腳本覆蓋稽核報告](BOSS_AI_AUDIT_2026-12-30.md)，直接按目前生成資料、六組腳本 ID 與 103 期終局 roster 重新計數。此輪只做靜態資料稽核與文件更新，未改變戰鬥行為。
+
+主要結果：
+
+- 現有 bossScripts 為 78 份定義、151 個敵人 ID；生成敵人原型 2,791 個。
+- 103 期終局 roster 有 284 個不同敵人 ID、按出場 count 加總 6,347 次；既有腳本涵蓋其中 88 個 ID（31.0%），按出場數加權為 31.7%。此數字包含小怪，不等同 Boss／精英覆蓋率。
+- 按 rank 篩選 Elite／LittleBoss／BigBoss，184 個 ID 至少有一筆非空 ParamList；其中只有 76 個已有 bossScripts（41.3%）。細分為 Elite 49/83（59.0%）、LittleBoss 27/90（30.0%）、BigBoss 0/11（0%）。因此 M3 規格要求的 ≥95% 尚未達標。
+- 151 個既有腳本 ID 的 AI Profile：matched 20、mismatch 14、generic 117；AI Skill Link complete 95、none 56。這些狀態需要逐一核對，不把 generic 或 mismatch 自動解讀成腳本錯誤。
+- 全部生成資料有 24 個原型、62 個階段循環；目前 151 個 bossScripts ID 中沒有直接對應到這些 aiSkillCycles 的記錄。不可將這些循環直接套到現有 rotation。
+- 目前 11 個 BigBoss ID 均沒有 bossScripts；但其中多個具有多部位、召喚、共鳴、特殊資源或失敗條件，應先核對原生 kit／scenario 是否已處理，再決定是否建立腳本。
+
+本輪沒有執行 Vitest、typecheck 或 build；統計為 2026-12-30 生成資料快照的靜態計數，不是 `bossScriptAiAudit()` 的執行輸出。
+
+### 下一批 M3 工作
+
+1. 盤點呼雷、可可利亞、詭弈砂金、傑帕德的實際原型 ID 與原生 kit 覆蓋，先排除重複建模。
+2. 對 14 個既有腳本 AI Profile mismatch 做變體／模板來源稽核。
+3. 優先選取高頻、ParamList 可解讀且尚未覆蓋的 BigBoss／LittleBoss／Elite，建立技能資料與行為測試。
+4. 再設計可由原始資料驗證的條件式 predicate；不把 decision weight 當機率，也不把 generic AI 摘要當作實體條件。
