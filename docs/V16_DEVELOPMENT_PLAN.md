@@ -179,3 +179,11 @@
 2. 對 14 個既有腳本 AI Profile mismatch 做變體／模板來源稽核。
 3. 優先選取高頻、ParamList 可解讀且尚未覆蓋的 BigBoss／LittleBoss／Elite，建立技能資料與行為測試。
 4. 再設計可由原始資料驗證的條件式 predicate；不把 decision weight 當機率，也不把 generic AI 摘要當作實體條件。
+
+
+### M3 第二輪：擴充 AI 軸與 PhaseList 稽核
+
+- `BossAiAudit` 新增 `decisionAxes`，保留原始 decision name／weight／axis type／skillName／initialCd／cd／checkScore／successScore，供後續判斷哪些條件可被可靠映射；沒有把 weight 轉成機率。
+- 新增 `phaseMismatches`，檢查每個 rotation 技能與蓄力後續技能的原始 `phaseList` 是否包含 rotation 所在階段。沒有 PhaseList 的資料不作錯誤判定。
+- 新增測試 fixture，刻意設置階段 1 rotation 引用僅適用階段 2 的技能，並檢查 charge follow-up 的階段不符；同時確認 decision axis 原始欄位完整保留。
+- 這批仍是唯讀稽核，不改變實際敵人出招；新增測試尚未執行，未宣稱通過。
