@@ -415,3 +415,9 @@
 - 難度三「枯木逢春」對應 Boss `801502203`／stageId 30033、30063、30133，一階段切換形態時玄蓮回復 25% HP；目前尚未接線，因本輪先完成已註冊 801502204 的難度四場景效果。
 - 「移花接木」的韌性保護可用現有 `Kit.toughnessImmune` 原語表達，但保護解除後額外削韌值仍未由 generated `801502219` 提供；尚未接線，避免猜數值。
 - 新增測試尚未執行；Vitest／typecheck／build 未驗證。
+
+### 本機驗證回報後修正（2026-12-30）
+- 使用者回報 Vitest 96 個測試檔中 95 個通過、1 個失敗；1,043 項中 1,039 通過、4 失敗。失敗集中於玄蓮 kit 測試錯用不存在的 `skill`／`basic` ability key、煽動者測試未先部署玄蓮，以及噬命測試把 `dispelable: true` 當成 StatusInstance 的實際儲存值（引擎以未鎖定狀態表示可驅散）。
+- 已將玄蓮測試改用 `lotus-cooperate`／`lotus-wait` 專屬能力、修正召喚測試前置部署，並以 `uncleanseable` 未鎖定及實際 cleanse 成功驗證可驅散性。
+- TypeScript 回報兩個 `bossScriptFor()` 可能為 undefined 的錯誤，已在已確認腳本存在的測試位置加上非空斷言；`team.ts` 空花陽焰 stats hook 移除未使用的 `self` 參數。
+- 使用者回報 `npm run build` 成功。以上修正尚未重新執行 Vitest／typecheck；不得視為已通過。
