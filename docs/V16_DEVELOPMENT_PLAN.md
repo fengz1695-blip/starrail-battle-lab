@@ -402,3 +402,9 @@
 - 對照 generated enemySkills：801502219 SkillEX02「移花接木」沒有 ParamList；801502220 SkillEX03「枯木逢春」有 [0.2,0.25]；801502221 SkillEX04「空花陽焰」有 [0]。外部場景資料將枯木逢春／空花陽焰效果分別列於難度 3／4，並以 ParamFix [0.2,0.25] 對應 20%／25%；這是場景側難度效果，不應直接套用至所有一般遭遇。
 - 現有 ScenarioContext 可帶 seasonId／stageId，但本輪尚未建立該場景特性與煽動者單位的可靠綁定；移花接木額外削韌量也未由生成技能記錄提供。故本輪只記錄可確認規則與資料缺口，不改戰鬥行為。
 - 來源交叉參照：BWiki 場景規則、17173 攻略、Firefly_Srtools as.cn.json，以及本專案 generated enemySkills。測試／typecheck／build 未執行。
+### M3 第二十五輪：末日幻影難度四「空花陽焰」接線
+
+- 從 generated endgame.json 精確定位煽動者難度四 stageId：30034、30064、30134 均包含 Boss 801502204；難度三 stageId 30033、30063、30133 使用 801502203。ScenarioContext 已提供 stageId，因此可做場景條件綁定。
+- 在 buildTeamDefs 為上述三個末日幻影難度四場景的玄蓮加上場景 Module：只有 Boss 真正進入第二階段後才提供 HP_P +20%；phaseChange 事件會觸碰玄蓮使 stats cache 重算。二階段之後才召喚的玄蓮亦會自動套用。
+- 沒有把效果套用至非 doom 模式、其他 stageId 或第一階段。新增測試覆蓋第一階段無加成、真實換階段後既有玄蓮 +20%，以及二階段重召玄蓮同樣 +20%。
+- 難度三「枯木逢春」的 25% 形態切換治療屬 801502203／stageId 30033、30063、30133，尚未接線；移花接木的額外削韌值也仍待精確來源。測試尚未執行，Vitest／typecheck／build 未驗證。
