@@ -1107,6 +1107,25 @@ export function buildTeamDefs(config: SimConfig): UnitDef[] {
             dmgReduction: enemyCfg.dmgReduction ?? 0,
           }, defs.length);
           lotus.key = `${def.key}:lotus:${summonId}`;
+          // Apocalyptic Shadow difficulty-4 rows use 801502204 and enable 空花陽焰:
+          // Lotus Max HP +20% only after the boss enters phase 2.
+          const doomStageId = Number(scenario.stageId);
+          if (scenario.mode === 'doom' && [30034, 30064, 30134].includes(doomStageId)) {
+            const ownerKey = def.key;
+            const maxHpBlessing: Module = {
+              id: `scenario:lotus-max-hp:${ownerKey}`,
+              name: '空花陽焰',
+              stats: (ctx, self) => {
+                const owner = Array.from({ length: ctx.count() }, (_unused, index) => index)
+                  .find((index) => ctx.def(index).key === ownerKey);
+                return owner !== undefined && ctx.unit(owner).phase >= 1 ? { HP_P: 0.2 } : undefined;
+              },
+              on: (event, ctx, self) => {
+                if (event.type === 'phaseChange' && ctx.def(event.unit).key === ownerKey) ctx.touch(self);
+              },
+            };
+            lotus.modules = [...(lotus.modules ?? []), maxHpBlessing];
+          }
           lotus.enemySummon = true;
           lotus.enemySummonKind = 'other';
           lotus.enemySummonOwnerKey = def.key;
