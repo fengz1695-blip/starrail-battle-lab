@@ -559,6 +559,29 @@ describe('boss behaviour scripts', () => {
     expect(b.st.log.slice(lockLog).filter((entry) => entry.text.includes('未建模')).length).toBe(2);
   });
 
+  it('set G — Skill08 and Skill11 deploy the source-defined Abundance and Destruction Lotuses as owned enemy summons', () => {
+    const id = '801502204';
+    const b = battleWith(id);
+    const foe = enemyOf(b, id);
+    const ownerKey = b.defs[foe]!.key;
+    const lotuses = b.defs.map((def, index) => ({ def, index }))
+      .filter(({ def }) => def.enemySummonOwnerKey === ownerKey && def.key.includes(':lotus:'));
+    expect(lotuses.map(({ def }) => def.key.split(':').at(-1)).sort()).toEqual(['8012204', '8012214']);
+    expect(lotuses.every(({ def }) => def.enemySummon && def.initiallyDormant)).toBe(true);
+    expect(lotuses.every(({ index }) => !b.ctx.alive(index))).toBe(true);
+
+    castRecording(b, foe, 'Skill08');
+    expect(lotuses.every(({ index }) => b.ctx.alive(index) && b.st.units[index]!.deployed)).toBe(true);
+    const deployedCount = lotuses.filter(({ index }) => b.ctx.alive(index)).length;
+    expect(deployedCount).toBe(2);
+
+    b.ctx.unit(foe).phase = 1;
+    scriptState(b, foe).step = 0;
+    castRecording(b, foe, 'Skill11');
+    expect(lotuses.filter(({ index }) => b.ctx.alive(index))).toHaveLength(2);
+    expect(b.st.log.filter((entry) => entry.text.includes('召喚玄蓮')).length).toBe(2);
+  });
+
   it('set F — the endgame minions are scripted with their own records (王下一桶, 器元士, 银鬃炮手, 灯昼龙鱼, 魔仙棒, 永冬灾影, 气泡锂犬, 阅读物, 基层员工, 我心支离破碎)', () => {
     for (const id of ['300205006', '1002030', '2012010', '2022060', '4032050', '5012010', '4032030', '3002030', '1022010', '3012020', '8032020', '5012030', '302401204', '100402014', '100401012', '1003010']) {
       expect(buildEnemyUnit({ enemyId: id }, 4).kit.id, id).toBe('enemy-script');
