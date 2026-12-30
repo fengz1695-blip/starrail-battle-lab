@@ -689,6 +689,7 @@ describe('boss behaviour scripts', () => {
     const b = battleWith('801502204');
     const boss = enemyOf(b, '801502204');
     castRecording(b, boss, 'Skill03');
+    expect(b.st.fuaQueue).toHaveLength(0);
     expect(b.st.log.some((entry) => entry.kind === 'action'
       && (entry.data as { via?: string } | undefined)?.via === 'fua')).toBe(false);
   });
