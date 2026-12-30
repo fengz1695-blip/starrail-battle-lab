@@ -461,7 +461,7 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
           ctx.note(`${enemy.name}死亡：${blessingName}參數缺失，未套用增益。`);
           return;
         }
-        const statValue = { [blessingStat]: blessingAmount };
+        const statValue = abundance ? { DMG_P: blessingAmount } : { BE: blessingAmount };
         let affected = 0;
         for (const target of ctx.enemiesOf(self)) {
           ctx.apply(target, {
