@@ -129,6 +129,42 @@ describe('stats stacking', () => {
   });
 });
 
+describe('healable HP cap statuses', () => {
+  it('limits healing to a fraction of max HP without reducing current HP', () => {
+    const b = duel();
+    b.st.units[0].hp = 1000;
+    b.ctx.apply(0, { id: 'life-drain', name: '噬命', kind: 'debuff', healableHpCapRatio: 0.6 }, 1);
+    near(b.ctx.heal(1, 0, { HP: 1 }), 3800);
+    near(b.st.units[0].hp, 4800);
+
+    b.ctx.removeStatus(0, 'life-drain');
+    near(b.ctx.heal(1, 0, { HP: 1 }), 3200);
+    near(b.st.units[0].hp, 8000);
+  });
+
+  it('uses the strictest active cap and restores the looser cap when the strict status is removed', () => {
+    const b = duel();
+    b.st.units[0].hp = 1000;
+    b.ctx.apply(0, { id: 'cap-a', kind: 'debuff', healableHpCapRatio: 0.8 }, 1);
+    b.ctx.apply(0, { id: 'cap-b', kind: 'debuff', healableHpCapRatio: 0.5 }, 1);
+    near(b.ctx.heal(1, 0, { HP: 1 }), 3000);
+    near(b.st.units[0].hp, 4000);
+
+    b.ctx.removeStatus(0, 'cap-b');
+    near(b.ctx.heal(1, 0, { HP: 1 }), 2400);
+    near(b.st.units[0].hp, 6400);
+  });
+
+  it('does not lower HP already above the active healing cap', () => {
+    const b = duel();
+    b.st.units[0].hp = 6000;
+    b.ctx.apply(0, { id: 'life-drain', kind: 'debuff', healableHpCapRatio: 0.4 }, 1);
+    expect(b.st.units[0].hp).toBe(6000);
+    expect(b.ctx.heal(1, 0, { HP: 1 })).toBe(0);
+    expect(b.st.units[0].hp).toBe(6000);
+  });
+});
+
 describe('damage formula', () => {
   it('multiplies every zone in order', () => {
     const b = duel({ atk: 1000 }, { def: 1150, enemy: { maxToughness: 1e6 } }, {}, { critMode: 'expectation' });
