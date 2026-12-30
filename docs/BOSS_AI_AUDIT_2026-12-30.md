@@ -142,13 +142,13 @@
 | 上游模板來源 | 敵人 ID | 名稱 | Skill Link | 核對結果 |
 |---|---|---|---|---|
 | W3 Sam → W4 Boss | 3024030 | 示死禍源：深魘蝗災 | none | 無可用決策技能名稱；保留身份警告 |
-| W3 Sam → W4 Boss | 3024031 | 示死禍源：深魇蝗灾 | complete | 決策技能名稱可對應本敵人 triggerKey |
-| W3 Sam → W4 Boss | 3024032 | 示死禍源：深魇蝗灾 | complete | 決策技能名稱可對應本敵人 triggerKey |
-| W3 Sam → W4 Boss | 3024033 | 示死禍源：深魇蝗灾（完整） | complete | 決策技能名稱可對應本敵人 triggerKey |
-| W3 Sam → W4 Boss | 3024034 | 示死禍源：深魇蝗灾 | none | 無可用決策技能名稱；保留身份警告 |
-| W3 Sam → W4 Boss | 302403001 | 示死禍源：深魇蝗灾 | none | 無可用決策技能名稱；保留身份警告 |
+| W3 Sam → W4 Boss | 3024031 | 示死禍源：深魘蝗災 | complete | 決策技能名稱可對應本敵人 triggerKey |
+| W3 Sam → W4 Boss | 3024032 | 示死禍源：深魘蝗災 | complete | 決策技能名稱可對應本敵人 triggerKey |
+| W3 Sam → W4 Boss | 3024033 | 示死禍源：深魘蝗災（完整） | complete | 決策技能名稱可對應本敵人 triggerKey |
+| W3 Sam → W4 Boss | 3024034 | 示死禍源：深魘蝗災 | none | 無可用決策技能名稱；保留身份警告 |
+| W3 Sam → W4 Boss | 302403001 | 示死禍源：深魘蝗災 | none | 無可用決策技能名稱；保留身份警告 |
 | W4 Unicorn → W4 SunGriffin | 4023020 | 月夜天馬 | complete | 決策技能名稱可對應本敵人 triggerKey |
-| W4 Unicorn → W4 SunGriffin | 4053020 | 飓風大母 | none | 無可用決策技能名稱；保留身份警告 |
+| W4 Unicorn → W4 SunGriffin | 4053020 | 颶風大母 | none | 無可用決策技能名稱；保留身份警告 |
 | W4 Unicorn → W4 SunGriffin | 402302001 | 月夜天馬 | complete | 決策技能名稱可對應本敵人 triggerKey |
 | W4 Unicorn → W4 SunGriffin | 402302002 | 月夜天馬 | complete | 決策技能名稱可對應本敵人 triggerKey |
 | W3 TV → W4 Boss | 5012010 | 全自動魔仙棒 | none | 無可用決策技能名稱；保留身份警告 |
