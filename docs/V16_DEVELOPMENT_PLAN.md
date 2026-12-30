@@ -382,4 +382,4 @@
 - 交叉核對新原型 801502204 的 Skill13／Skill14 與 statusMeta：兩技能的 extraEffectIds／modifierList 均為空；現有 280150202／207／209 等鎖定 modifier 屬舊版 Huanlong 本體，280150204／206／208 屬舊版 HuanlongPart，沒有證據可直接套用至新原型。
 - Skill13 ParamList [2] 未證實為持續回合；Skill14 ParamList [5.5,5.5,6,6] 未證實為鎖定目標數倍率表。維持 skip，不虛構鎖定狀態、命令排程或傷害公式。
 - 後續要接通此機制，需先取得新原型鎖定狀態及生命週期的可靠連結，建立玄蓮下次自然行動指定技能的命令通道，再校準鎖定人數對應傷害。
-- 本輪只更新腳本原因與資料稽核文件；未改變戰鬥行為，未執行 Vitest／typecheck／build。
+- 新增回歸斷言，確認 Skill13／Skill14 沒有生成資料中的狀態 modifier 連結且維持 skip；測試尚未執行。本輪未改變戰鬥行為，未執行 Vitest／typecheck／build。
