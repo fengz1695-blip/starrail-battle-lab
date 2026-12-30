@@ -76,6 +76,8 @@ export interface StatusSpec {
   breakDamage?: number;
   /** Heal over time; ticks at the start of the owner's turn. */
   hot?: { scaling?: Scaling; flat?: number };
+  /** Maximum fraction of max HP the unit can be healed up to while this status is active. Lowest active ratio wins. */
+  healableHpCapRatio?: number;
   tags?: string[];
 }
 
@@ -98,6 +100,8 @@ export interface StatusInstance {
   breakDamage?: number;
   /** Heal over time; ticks at the start of the owner's turn. */
   hot?: { scaling?: Scaling; flat?: number };
+  /** Maximum fraction of max HP the unit can be healed up to while this status is active. Lowest active ratio wins. */
+  healableHpCapRatio?: number;
   /** Remaining shield value, absorbed before HP damage (shield statuses only). */
   shield?: number;
   tags: string[];
@@ -140,6 +144,7 @@ export function toInstance(spec: StatusSpec, source: number, seq: number): Statu
     dot: spec.dot ? { ...spec.dot } : undefined,
     breakDamage: spec.breakDamage,
     hot: spec.hot ? { ...spec.hot } : undefined,
+    healableHpCapRatio: spec.healableHpCapRatio,
     tags: spec.tags ? [...spec.tags] : [],
     source,
     seq,
