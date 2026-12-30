@@ -911,4 +911,21 @@ describe('boss behaviour scripts', () => {
     expect(scriptState(b, axe).step).toBe(step);
     expect(b.st.log.some((entry) => entry.text.includes('因敵方被消滅而立即行動'))).toBe(true);
   });
+
+  it('Destruction Lotus death passive cleanses all living player-team debuffs', () => {
+    const b = battleWith('801502204');
+    const boss = enemyOf(b, '801502204');
+    castRecording(b, boss, 'Skill08');
+    const lotus = b.defs.findIndex((def) => def.key.endsWith(':lotus:8012214'));
+    const allies = b.defs.map((def, index) => ({ def, index }))
+      .filter(({ def, index }) => def.side === 'ally' && b.ctx.unit(index).alive)
+      .map(({ index }) => index);
+    expect(allies.length).toBeGreaterThan(0);
+    for (const target of allies) {
+      b.ctx.apply(target, { id: `test:lotus-death:${target}`, name: '測試負面效果', kind: 'debuff', turns: 3 }, lotus);
+    }
+    b.ctx.emit({ type: 'unitDown', unit: lotus, source: allies[0]! });
+    for (const target of allies) expect(b.ctx.status(target, `test:lotus-death:${target}`)).toBeUndefined();
+    expect(b.st.log.some((entry) => entry.text.includes('玄氣歸身') && entry.text.includes('驅散我方全隊'))).toBe(true);
+  });
 });
