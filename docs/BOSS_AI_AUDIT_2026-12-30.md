@@ -303,3 +303,14 @@
 - 玄蓮自然行動仍選擇等待命令；獨立 AI、玄蓮死亡被動、形態效果及 Skill13 鎖定／萬劫不復仍未建模。
 - 豐饒玄蓮目標目前沿用 pickAlly 的既有仇恨選敵規則，與來源 AI target selector 不完全等同，保留近似註記。
 - 新增測試覆蓋 Skill03／04／12 對應召喚物與指定 ability 的排程，以及豐饒玄蓮扣除 5 點普通能量。測試僅新增，尚未執行；Vitest、typecheck、build 均未宣稱通過。
+
+
+## 十九、玄蓮協同 FUA 的引擎結算路徑核對（M3 第十六輪）
+
+本輪重新追蹤 `queueFua` 在引擎內的實際執行，而不再只以 spy 確認命令有排入佇列：
+
+- `Ctx.queueFua` 將單位、指定 ability 與目標寫入 `BattleState.fuaQueue`；`perform()` 在目前 ability 的攻擊結算後呼叫 `drainFua()`，依序取出工作並以 `perform(..., 'fua')` 執行召喚物的專屬 ability。因此 FUA 會在 Boss 當前技能攻擊完成後立即結算，不需要等玄蓮自己的自然行動。
+- FUA 會發出 `abilityStart`／`abilityEnd`，並以 `via: 'fua'` 記錄行動；不會走自然回合的 `beforeAction`／`afterAction`／`turnStart`／`turnEnd` 流程，也不會消耗玄蓮自己的自然行動軸回合。若 FUA ability 自身再排入 FUA，引擎會繼續 drain，並以 50 次 guard 防止無限遞迴。
+- 新增真實引擎整合測試：先部署玄蓮，再將 Boss Skill03 設為下一次腳本行動，透過 `advance()` 與 `autoDriver()` 執行完整 Boss turn，檢查豐饒玄蓮的 `lotus-cooperate` 以 `via: 'fua'` 實際出現在戰鬥日誌，且確實執行「不生」扣能效果。
+- 另新增未召喚玄蓮不會被排入 FUA 的回歸測試。這輪新增的整合測試仍未執行；Vitest、typecheck、build 尚未宣稱通過。
+- 本輪未變更 FUA 引擎實作，只增加測試與文件。破滅玄蓮噬命仍因原始 ParamList 欄位映射未確證而保持未建模；倒下／dismissed 召喚物的排程排除仍依現有 `alive()` guard 與 BossScript 的存活／owner 篩選，後續仍可再補專項回歸。
