@@ -394,7 +394,27 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
       },
     };
     const wait: Ability = { id: 'lotus-wait', name: '等待本體命令', kind: 'skill', energy: 0, sp: 0, use: (ctx) => ctx.note(`${enemy.name}等待本體協同命令；獨立行動 AI 尚未建模。`) };
-    return { id: `enemy-lotus-${enemy.id}`, name: enemy.name, abilities: { 'lotus-cooperate': cooperate, 'lotus-wait': wait }, decide: () => ({ ability: 'lotus-wait', targets: [] }), options: () => [{ ability: 'lotus-wait', targets: [] }] };
+    return {
+      id: `enemy-lotus-${enemy.id}`,
+      name: enemy.name,
+      abilities: { 'lotus-cooperate': cooperate, 'lotus-wait': wait },
+      decide: () => ({ ability: 'lotus-wait', targets: [] }),
+      options: () => [{ ability: 'lotus-wait', targets: [] }],
+      on: (event, ctx, self) => {
+        // The current 8012214 PassiveSkill01 explicitly says its lethal defeat cleanses
+        // the whole player team. Healing and boss-damage parameter mappings remain unresolved.
+        if (enemy.id !== '8012214' || event.type !== 'unitDown' || event.unit !== self) return;
+        let cleansed = 0;
+        for (let target = 0; target < ctx.count(); target++) {
+          if (ctx.def(target).side !== 'ally' || !ctx.unit(target).alive) continue;
+          for (let n = 0; n < 32; n++) {
+            if (ctx.cleanse(target, 1) <= 0) break;
+            cleansed++;
+          }
+        }
+        ctx.note(`破滅玄蓮「玄氣歸身」觸發：驅散我方全隊可解除的負面效果（${cleansed} 個）。全隊治療、對本體固定傷害及毀滅增益提升的參數映射仍未確認。`);
+      },
+    };
   }
   const isFullAventurineDice = isAventurineDice && (skillSet?.skills ?? []).some((skill) => /生命值最低为1/.test(skill.desc));
   const isCocoliaSpear = /无尽寒冬之槊|无尽寒冬之矛/.test(enemy.name);
