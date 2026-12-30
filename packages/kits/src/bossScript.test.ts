@@ -209,11 +209,11 @@ describe('boss behaviour scripts', () => {
     const ally = b.defs.findIndex((def) => def.side === 'ally');
     expect(ally).toBeGreaterThanOrEqual(0);
     b.st.units[ally]!.energy = 50;
-    b.defs[lotus].kit.abilities.skill.use(b.ctx, lotus, []);
+    b.defs[lotus].kit.abilities['lotus-cooperate']!.use(b.ctx, lotus, []);
     expect(b.st.units[ally]!.energy).toBe(45);
   });
 
-  it('Lotus generic fallback blocks invented special attacks but keeps the ordinary basic attack', () => {
+  it('Lotus dedicated kits expose only cooperation and wait abilities without inventing attacks', () => {
     for (const id of ['8012204', '8012214']) {
       const b = battleWith(id);
       const lotus = enemyOf(b, id);
@@ -225,13 +225,12 @@ describe('boss behaviour scripts', () => {
         return original(src, targets, specs, kind, name);
       };
       try {
-        b.defs[lotus].kit.abilities.skill.use(b.ctx, lotus, []);
-        expect(attacks, `${id} special fallback`).toEqual([]);
-        b.defs[lotus].kit.abilities.basic.use(b.ctx, lotus, []);
+        expect(Object.keys(b.defs[lotus].kit.abilities).sort()).toEqual(['lotus-cooperate', 'lotus-wait']);
+        b.defs[lotus].kit.abilities['lotus-wait']!.use(b.ctx, lotus, []);
       } finally {
         ctx.attack = original;
       }
-      expect(attacks, `${id} basic attack`).toEqual([{ kind: 'basic' }]);
+      expect(attacks, `${id} wait ability`).toEqual([]);
     }
   });
 
@@ -594,6 +593,7 @@ describe('boss behaviour scripts', () => {
     }
 
     const summonLog = b.st.log.length;
+    castRecording(b, foe, 'Skill08');
     castRecording(b, foe, 'Skill11');
     expect(b.st.log.slice(summonLog).some((entry) => entry.text.includes('召喚玄蓮'))).toBe(true);
     expect(b.defs.some((def, index) => def.key.startsWith('enemy:801502204:lotus:') && b.ctx.alive(index))).toBe(true);
@@ -607,8 +607,8 @@ describe('boss behaviour scripts', () => {
     const lockSkills = getEnemySkillSet(id)!.skills.filter((skill) => skill.triggerKey === 'Skill13' || skill.triggerKey === 'Skill14');
     expect(lockSkills).toHaveLength(2);
     expect(lockSkills.every((skill) => skill.extraEffectIds.length === 0 && skill.modifierList.length === 0)).toBe(true);
-    expect(bossScriptFor(id).skills.Skill13).toMatchObject({ kind: 'skip' });
-    expect(bossScriptFor(id).skills.Skill14).toMatchObject({ kind: 'skip' });
+    expect(bossScriptFor(id)!.skills.Skill13).toMatchObject({ kind: 'skip' });
+    expect(bossScriptFor(id)!.skills.Skill14).toMatchObject({ kind: 'skip' });
   });
 
   it('set G — Skill08 and Skill11 deploy the source-defined Abundance and Destruction Lotuses as owned enemy summons', () => {
@@ -739,7 +739,7 @@ describe('boss behaviour scripts', () => {
       name: '噬命',
       kind: 'debuff',
       healableHpCapRatio: 0.6,
-      dispelable: true,
+      uncleanseable: undefined,
     });
     b.ctx.unit(target).hp = 1000;
     b.ctx.heal(lotus, target, { HP: 1 });
