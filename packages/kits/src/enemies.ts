@@ -359,8 +359,7 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
     const blessingTurns = blessingParams[1];
     const blessingId = abundance ? 'enemy:lotus:abundance-blessing' : 'enemy:lotus:destruction-blessing';
     const blessingName = abundance ? '豐饒增益' : '毀滅增益';
-    const chosenPathId = abundance ? 'enemy:lotus:chosen-abundance' : 'enemy:lotus:chosen-destruction';
-    const opposingPathId = abundance ? 'enemy:lotus:chosen-destruction' : 'enemy:lotus:chosen-abundance';
+    const chosenPath = abundance ? 'abundance' : 'destruction';
     const blessingStat = abundance ? 'DMG_P' as const : 'BE' as const;
     const cooperate: Ability = {
       id: 'lotus-cooperate',
@@ -449,13 +448,14 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
           ? Array.from({ length: ctx.count() }, (_unused, index) => index).find((index) => ctx.def(index).key === ownerKey) ?? -1
           : -1;
         if (owner < 0) return;
-        if (ctx.status(owner, opposingPathId)) {
+        // The scripted Boss stores its rotation cursor in mods[0]; mods[1] is reserved
+        // for the encounter-wide Lotus blessing choice and survives phase/status resets.
+        const selectedPath = ctx.unit(owner).mods[1] as string | undefined;
+        if (selectedPath && selectedPath !== chosenPath) {
           ctx.note(`${enemy.name}倒下，但本場已選擇另一種玄蓮增益；兩類增益不能並存。`);
           return;
         }
-        if (!ctx.status(owner, chosenPathId)) {
-          ctx.apply(owner, { id: chosenPathId, name: `${blessingName}路線已選定`, kind: 'buff', uncleanseable: true }, self);
-        }
+        if (!selectedPath) ctx.unit(owner).mods[1] = chosenPath;
         if (typeof blessingAmount !== 'number' || !Number.isFinite(blessingAmount) || blessingAmount < 0
           || typeof blessingTurns !== 'number' || !Number.isFinite(blessingTurns) || blessingTurns <= 0) {
           ctx.note(`${enemy.name}死亡：${blessingName}參數缺失，未套用增益。`);
