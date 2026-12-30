@@ -349,6 +349,38 @@ function enemyKit(enemy: EnemyData, type: 'normal' | 'elite' | 'boss', element: 
     && (skillSet.aiSkillCycles ?? []).some((cycle) => cycle.loop),
   );
   const isAventurineDice = /所有或一无所有/.test(enemy.name);
+  if (enemy.id === '8012204' || enemy.id === '8012214') {
+    const abundance = enemy.id === '8012204';
+    const skill = skillSet?.skills.find((entry) => entry.triggerKey === (abundance ? 'Skill01' : 'Skill03'));
+    const cooperate: Ability = {
+      id: 'lotus-cooperate',
+      name: abundance ? '不生' : '玄氣噬身（未建模）',
+      kind: 'skill',
+      energy: 0,
+      sp: 0,
+      use: (ctx, self) => {
+        if (!abundance) {
+          ctx.note('破滅玄蓮「玄氣噬身」已接通協同行動入口；噬命的命中率與持續時間尚未確認，本次不虛構效果。');
+          return;
+        }
+        const target = pickAlly(ctx, self);
+        if (target < 0) return;
+        const amount = skill?.paramList[0];
+        if (typeof amount !== 'number' || !Number.isFinite(amount) || amount < 0) {
+          ctx.note('豐饒玄蓮「不生」缺少可用的能量扣除參數。');
+          return;
+        }
+        if (!hasEnergyGauge(ctx.def(target))) {
+          ctx.note(`豐饒玄蓮「不生」選中的${ctx.def(target).name}沒有普通能量計量，未扣除能量。`);
+          return;
+        }
+        const drained = ctx.drainEnergy(target, amount, '豐饒玄蓮「不生」');
+        ctx.note(`豐饒玄蓮「不生」使${ctx.def(target).name}能量減少 ${drained}。`);
+      },
+    };
+    const wait: Ability = { id: 'lotus-wait', name: '等待本體命令', kind: 'skill', energy: 0, sp: 0, use: (ctx) => ctx.note(`${enemy.name}等待本體協同命令；獨立行動 AI 尚未建模。`) };
+    return { id: `enemy-lotus-${enemy.id}`, name: enemy.name, abilities: { 'lotus-cooperate': cooperate, 'lotus-wait': wait }, decide: () => ({ ability: 'lotus-wait', targets: [] }), options: () => [{ ability: 'lotus-wait', targets: [] }] };
+  }
   const isFullAventurineDice = isAventurineDice && (skillSet?.skills ?? []).some((skill) => /生命值最低为1/.test(skill.desc));
   const isCocoliaSpear = /无尽寒冬之槊|无尽寒冬之矛/.test(enemy.name);
   const isAventurine = Boolean(
